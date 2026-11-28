@@ -13,17 +13,15 @@ This repository is Preview-only. There is no exchange adapter, no API key, no pr
 - No automated approval, no unattended order submission, and no live trading.
 - Secrets must be scoped to this repository and Preview environment only.
 
-## Approval Gate status and limitations
-The Preview prototype now resolves reviewer identity through an injected `authenticatePrincipal(authContext)` function. Caller-supplied `principal` fields are ignored. The default authenticator rejects all approvals; tests inject a deterministic fake authenticator.
+## Preview HTTP server
+`src/preview-server.js` is an unexposed server factory, not a deployed service. It requires three trusted dependencies: a durable ledger, `authenticateRequest(req)`, and `getRiskState()`. It rejects unauthenticated callers, checks for the reviewer role, limits request bodies, does not accept identity claims from the JSON body, and uses no permissive CORS policy. It risk-checks proposals when creating tickets and re-runs the risk engine immediately before approval. Approval still requires the exact ticket phrase and idempotency key.
 
-This is still not production authentication:
-- The application server must obtain `authContext` from a trusted session boundary and provide a verifier that validates session signature, issuer, audience, expiry, revocation, and required reviewer role.
-- Never trust identity claims supplied in a request body or client-side state.
-- Tickets and consumed state are held in process memory. Restarting the process loses them, and multiple instances do not share state.
-- The in-memory single-use check is not a distributed atomic guarantee.
-- There is no durable append-only audit trail.
+The host's authenticator remains security-critical. Before any use outside isolated tests it must verify session/token signature, issuer, audience, expiry, revocation, reviewer role, and CSRF protection for cookie-based sessions. It must never trust identity fields from request bodies or unsigned client claims. The risk-state provider must return trusted server-side state. Tests use a fake bearer token only; no real identity provider or session integration exists.
 
-A separate SQLite ledger prototype now exists under `src/sqlite-approval-ledger.js`, with a migration under `migrations/001_approval_ledger.sql`. It uses `BEGIN IMMEDIATE`, a conditional single-use update, a unique ticket key, expiry and fingerprint checks, idempotent retry handling, and database triggers that reject audit updates/deletes. Tests cover reopening the database, two independent connections, idempotency, expiry, payload changes, and audit immutability.\n\nImportant boundary: `ApprovalGate` can now use the SQLite ledger when the application explicitly injects it; without that injection, the gate retains its in-memory Preview behavior. This repository still has no application server and no hosted database has been provisioned or migrated. SQLite is durable only when its database file is on a genuinely persistent filesystem with suitable backup, access control, and operational monitoring. It is not suitable as-is for ephemeral serverless storage or horizontally scaled hosts without a shared transactional database. The injected identity resolver must authenticate the reviewer before the gate calls the ledger. Before any execution adapter is considered, wire the gate into a real server boundary, validate trusted identity/session claims, test crash recovery and concurrent processes, and verify deployment storage guarantees. Fail closed if the ledger or identity provider is unavailable.
+## Durable ledger limitations
+`src/sqlite-approval-ledger.js` supports transactional single-use consumption, idempotency, expiry and fingerprint checks, and triggers that reject audit updates/deletes. Tests cover reopen persistence, independent database connections, idempotency, expiry, payload changes, and audit immutability.
+
+SQLite is durable only on a genuinely persistent filesystem with suitable backup, access control, and operational monitoring. It is not suitable as-is for ephemeral serverless storage or horizontally scaled hosts without a shared transactional database. Database triggers are not tamper-proof against a database owner or privileged administrator. No hosted database has been provisioned or migrated.
 
 ## Release gate
-Do not deploy or connect exchange credentials until security review, independent test evidence, explicit human review, and a documented rollback plan are complete. Production remains disabled.
+Do not deploy or connect exchange credentials until an actual trusted identity provider, persistent storage, independent security review, crash-recovery and multi-process tests, explicit human review, and a documented rollback plan are complete. Production remains disabled.
