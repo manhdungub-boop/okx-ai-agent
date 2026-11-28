@@ -6,7 +6,7 @@ const now = 1_800_000_000_000;
 const state = { equityUsdt: 50, openPositions: [] };
 const long = {
   instrumentId: "BTC-USDT-SWAP", side: "long", orderType: "limit", marginMode: "isolated",
-  leverage: 2, contracts: 0.001, contractValue: 1, entryPrice: 60000, markPrice: 60000,
+  leverage: 2, contracts: 0.0001, contractValue: 1, entryPrice: 60000, markPrice: 60000,
   stopLossPrice: 59000, takeProfitPrice: 63000, liquidationPrice: 57000,
   marketDataTimestamp: now
 };
