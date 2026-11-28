@@ -127,3 +127,12 @@ Official OKX API docs: [account and position risk snapshot](https://www.okx.com/
 - It fetches market data only for currently open allowlisted positions, checks configured isolated leverage against each position's reported leverage, and rejects mismatches.
 - A trusted strategy-loss ledger callback is mandatory and must return daily realized loss, weekly realized loss, and strategy drawdown. Missing metrics are rejected; the provider never assumes zero losses.
 - This provider is not wired into the Preview HTTP server. It is a tested composition boundary only; actual Demo credentials, secret storage, and a real account connection remain unconfigured.
+
+
+## Append-only strategy loss and equity ledger
+- `src/sqlite-strategy-ledger.js` stores realized PnL events and equity snapshots in a separate SQLite ledger. Database triggers reject UPDATE and DELETE; event IDs are idempotent, and reuse with different content is rejected.
+- Daily and weekly realized-loss metrics sum negative realized PnL events only (gross losses; profitable fills do not net away losses). The caller supplies explicit `dayStart`, `weekStart`, `now`, initial strategy equity, and snapshot freshness limit. No timezone or calendar boundary is silently assumed.
+- Strategy drawdown is the maximum observed peak-to-trough decline across recorded equity snapshots, including the configured initial-equity baseline. A fresh equity snapshot is mandatory; missing or stale snapshots fail closed.
+- `src/strategy-risk-metrics-provider.js` adapts this ledger to the Demo risk-state provider. The host must inject a trusted risk-window provider and must ingest verified realized-PnL and equity data from an authoritative source.
+- The ledger is not yet connected to OKX fill/history ingestion, and it is not wired into the Preview HTTP server. No exchange data is fabricated and no missing metric defaults to zero.
+- SQLite requires persistent storage, backups, restrictive filesystem permissions, and a single-host deployment model unless replaced with a shared transactional database. Append-only triggers protect against application-level mutation, not a privileged database administrator or filesystem tampering.
