@@ -56,6 +56,7 @@ export function createPreviewServer({
   authenticateRequest,
   getRiskState,
   policy = DEFAULT_POLICY,
+  evaluateRisk = (proposal, state, activePolicy, now) => evaluateProposal(proposal, state, activePolicy, now),
   clock = () => Date.now(),
   ttlMs = 60000
 } = {}) {
@@ -95,7 +96,7 @@ export function createPreviewServer({
         }
         const now = clock();
         const state = await getRiskState();
-        const risk = evaluateProposal(body.proposal, state, policy, now);
+        const risk = evaluateRisk(body.proposal, state, policy, now);
         if (!risk.approved) return json(res, 422, { error: "RISK_REJECTED", reasons: risk.reasons });
         const ticket = gate.createTicket(body.proposal);
         return json(res, 201, {
