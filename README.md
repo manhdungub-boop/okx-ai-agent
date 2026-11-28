@@ -7,6 +7,7 @@ This is a standalone private repository and is unrelated to AI Thực Chiến. D
 - Human Approval Gate with canonical payload fingerprint, exact confirmation phrase, expiry, and trusted identity resolver.
 - Optional SQLite approval ledger with transactional single-use consumption, idempotency keys, and append-only audit triggers.
 - Preview-only HTTP server factory in `src/preview-server.js`. It requires an injected durable ledger, a trusted request authenticator, and a trusted risk-state provider. It re-evaluates risk at ticket creation and immediately before approval.
+- Fail-closed OIDC/JWT Bearer verifier in `src/oidc-authenticator.js`: RS256 only, pinned issuer and audience, signature verification against an injected trusted JWKS provider, expiry/time checks, and reviewer-role enforcement.
 - GitHub Actions checks on Preview branches and pull requests.
 
 The HTTP server is a library module only. It is not listening, deployed, or exposed to the Internet by this repository. A host application must explicitly instantiate it and call `listen()`.
@@ -33,9 +34,11 @@ npm test
 ```
 
 ## Authentication contract
-The host must inject `authenticateRequest(req)`. It must validate the actual server-side session/token cryptographically, including issuer, audience, expiry, revocation, reviewer role, and CSRF protection where cookie sessions are used. It must not trust request-body identity fields or unsigned client claims. The Preview server only passes the returned trusted principal to its private Approval Gate instance. The included HTTP tests use a fake test-only bearer token; it is not a real identity provider.
+The host must inject `authenticateRequest(req)`. For OIDC Bearer tokens, use `createOidcBearerAuthenticator` with an explicitly configured issuer, audience, and a trusted `getJwks()` provider. The JWKS provider must use the configured issuer's trusted HTTPS JWKS endpoint, bounded caching, and key-rotation handling. Never derive a discovery/JWKS URL from JWT headers; `jku` and `x5u` are rejected. The verifier accepts RS256 only and requires a matching signing key, valid signature, issuer, audience, subject, issued-at, expiry, optional not-before, and reviewer role. Provider-specific role claim mapping must be configured explicitly.
+
+The authenticator does not implement OIDC discovery or network fetching itself. The host remains responsible for trusted JWKS retrieval/cache policy, token revocation/introspection requirements, and CSRF protection where cookie sessions are used. The included tests generate local ephemeral RSA keys and use a synthetic issuer; they do not connect to a real identity provider. The HTTP server's current integration tests still use a fake test-only bearer token.
 
 The host must inject `getRiskState()` from trusted simulated state, not from client input. The server refuses to start without a durable ledger, authenticator, and risk-state provider. SQLite must reside on persistent storage with backups and restrictive filesystem permissions; it is not suitable as-is for ephemeral serverless filesystems or multi-host deployments.
 
 ## Explicitly not implemented
-No OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
+No real identity-provider configuration, OIDC discovery/network JWKS client, OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
