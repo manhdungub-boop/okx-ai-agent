@@ -60,6 +60,14 @@ test("event ids are idempotent only for byte-equivalent business records",()=>{
   ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
 
+test("rejects duplicate exchange source references even when caller changes event id",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  ledger.appendRealizedPnl({eventId:"fill-a",occurredAt:100,pnlUsdt:-0.1,source:"exchange",sourceRef:"trade-same"});
+  assert.throws(()=>ledger.appendRealizedPnl({eventId:"fill-b",occurredAt:101,pnlUsdt:-0.1,source:"exchange",sourceRef:"trade-same"}));
+  assert.equal(ledger.getEvents().length,1);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
 test("ledger events survive reopening and audit triggers block mutation",()=>{
   const temp=makeDb();let ledger=temp.open();
   ledger.appendRealizedPnl({eventId:"fill-persist",occurredAt:100,pnlUsdt:-0.1,source:"exchange",sourceRef:"trade-persist"});
