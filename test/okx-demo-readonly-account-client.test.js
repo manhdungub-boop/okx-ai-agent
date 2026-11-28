@@ -47,6 +47,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     const path = new URL(url).pathname;
     if (path.endsWith("/balance")) return response([{ details: [], totalEq: "50" }]);
     if (path.endsWith("/positions")) return response([{ instId: "BTC-USDT-SWAP", pos: "0" }]);
+    if (path.endsWith("/account-position-risk")) return response([{ts:"1799999999000",balData:[],posData:[]}]);
     if (path.endsWith("/config")) return response([{ acctLv: "2", posMode: "long_short_mode" }]);
     if (path.endsWith("/leverage-info")) return response([{ instId: "BTC-USDT-SWAP", mgnMode: "isolated", posSide: "long", lever: "2" }]);
     throw new Error("UNEXPECTED_ENDPOINT");
@@ -54,13 +55,15 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
 
   const balance = await client.getBalance();
   const positions = await client.getPositions();
+  const combined = await client.getAccountPositionRisk();
   const config = await client.getAccountConfig();
   const leverage = await client.getLeverageInfo("BTC-USDT-SWAP");
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
+  assert.equal(combined.data[0].ts, "1799999999000");
   assert.equal(config.source, "OKX_DEMO_PRIVATE_REST");
   assert.equal(leverage.data[0].lever, "2");
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -80,6 +83,13 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   }
   assert.match(calls.find(c => new URL(c.url).pathname.endsWith("/positions")).url,
     /instId=BTC-USDT-SWAP%2CETH-USDT-SWAP/);
+  assert.match(calls.find(c => new URL(c.url).pathname.endsWith("/account-position-risk")).url,
+    /instType=SWAP/);
+});
+
+test("rejects malformed atomic account-position snapshot", async () => {
+  const client = makeClient(async () => response([{ts:"bad",balData:[],posData:[]}]));
+  await assert.rejects(() => client.getAccountPositionRisk(), /OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID/);
 });
 
 test("rejects unexpected instruments in the positions response", async () => {
@@ -98,5 +108,5 @@ test("fails closed on HTTP, content-type, and exchange API errors", async () => 
 
 test("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
-  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getBalance", "getLeverageInfo", "getPositions"]);
+  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getAccountPositionRisk", "getBalance", "getLeverageInfo", "getPositions"]);
 });
