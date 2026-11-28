@@ -4,7 +4,7 @@ This is a standalone private repository and is unrelated to AI Thực Chiến. D
 
 ## Current scope
 - Deterministic Risk Engine for simulated order proposals.
-- Human Approval Gate with immutable payload fingerprint, authenticated-principal requirement, exact confirmation phrase, expiry, and single-use tickets.
+- Human Approval Gate with canonical payload fingerprint, trusted server-side identity resolver interface, exact confirmation phrase, expiry, and in-memory single-use tickets.
 - GitHub Actions checks on Preview branches and pull requests.
 
 ## Initial simulation guardrails
@@ -31,4 +31,4 @@ npm test
 ## Explicitly not implemented
 No OKX API credentials, private account access, order placement/cancellation, trading adapter, production deployment, or live trading. No withdrawal permission is to be granted.
 
-The current approval gate is an in-memory Preview prototype. It is not durable and does not itself authenticate a human. A trusted server-side identity provider and durable atomic approval ledger are mandatory before any future execution capability can even be considered.
+The current approval gate is an in-memory Preview prototype. It calls an injected server-side identity resolver (the default rejects all approvals), but does not itself authenticate a human. Caller-supplied principal fields are ignored. Ticket state is not durable or shared across instances. A trusted server-side identity provider and durable atomic approval ledger with an append-only audit trail are mandatory before any future execution capability can even be considered.
