@@ -1,2 +1,1 @@
-# okx-ai-agent
-Standalone OKX AI Agent — isolated risk engine and human approval gate; demo-only, no production trading.
+# OKX AI Agent (isolated)\n\nStandalone private repository, unrelated to AI Thực Chiến. Demo-only project. No production trading, API keys, exchange permissions, or order execution.\n
