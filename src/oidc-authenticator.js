@@ -74,7 +74,7 @@ export function createOidcBearerAuthenticator({
 
     // Provider must be bound to configured issuer/JWKS URI and must implement
     // bounded caching/rotation. No token-controlled jku, x5u, or discovery URL.
-    const jwks = await getJwks();
+    const jwks = await getJwks({ kid: header.kid });
     if (!jwks || !Array.isArray(jwks.keys)) throw new Error("OIDC_JWKS_UNAVAILABLE");
     const matches = jwks.keys.filter(key => key?.kid === header.kid);
     if (matches.length !== 1 || !validJwk(matches[0], header.kid)) return null;
