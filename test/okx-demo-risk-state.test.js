@@ -8,7 +8,7 @@ const accountConfig={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,da
 const instruments={"BTC-USDT-SWAP":{instrumentId:"BTC-USDT-SWAP",contractType:"linear",settlementCurrency:"USDT",contractValue:0.01}};
 const marketSnapshots={"BTC-USDT-SWAP":{instrumentId:"BTC-USDT-SWAP",markPrice:61000,marketDataTimestamp:now-1000}};
 function run(o={}){return buildOkxDemoFuturesRiskState({mode:"demo",balance,positions,accountConfig,instruments,marketSnapshots,now,...o});}
-test("maps USDT equity and isolated positions into Futures Risk Engine state",()=>{const s=run();assert.equal(s.equityUsdt,48.5);assert.equal(s.openPositions[0].notionalUsdt,6.1);assert.equal(s.openPositions[0].marginUsdt,5);assert.equal(s.positionRisk[0].side,"long");assert.equal(s.positionRisk[0].liquidationPrice,57000);});
+test("maps USDT equity and isolated positions into Futures Risk Engine state",()=>{const s=run();assert.equal(s.equityUsdt,48.5);assert.ok(Math.abs(s.openPositions[0].notionalUsdt-6.1)<1e-9);assert.equal(s.openPositions[0].marginUsdt,5);assert.equal(s.positionRisk[0].side,"long");assert.equal(s.positionRisk[0].liquidationPrice,57000);});
 test("accepts empty positions",()=>{const s=run({positions:{...positions,data:[]}});assert.deepEqual(s.openPositions,[]);assert.equal(s.totalExposureUsdt,0);});
 test("rejects live mode and untrusted snapshots",()=>{assert.throws(()=>run({mode:"live"}),/DEMO_MODE_REQUIRED/);assert.throws(()=>run({balance:{...balance,mode:"live"}}),/UNTRUSTED_BALANCE_SNAPSHOT/);assert.throws(()=>run({positions:{...positions,readOnly:false}}),/UNTRUSTED_POSITIONS_SNAPSHOT/);});
 test("uses USDT eq rather than USD totalEq",()=>assert.equal(run().equityUsdt,48.5));
