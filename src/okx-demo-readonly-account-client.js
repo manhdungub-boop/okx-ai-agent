@@ -43,6 +43,31 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   }
   return tagged(data);
  }
+ async function getFillsHistory({instId,after,before,begin,end,limit=100}={}){
+  if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
+  for(const cursor of [after,before])if(cursor!==undefined&&(typeof cursor!=="string"||!/^\\d{1,24}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
+  if(after!==undefined&&before!==undefined&&BigInt(after)>=BigInt(before))fail("INVALID_HISTORY_RANGE");
+  for(const time of [begin,end])if(time!==undefined&&(typeof time!=="string"||!/^\\d{13}$/.test(time)))fail("INVALID_HISTORY_TIME");
+  if(begin!==undefined&&end!==undefined&&Number(begin)>Number(end))fail("INVALID_HISTORY_RANGE");
+  const params=new URLSearchParams({instType:"SWAP",instId,limit:String(limit)});
+  if(after!==undefined)params.set("after",after);
+  if(before!==undefined)params.set("before",before);
+  if(begin!==undefined)params.set("begin",begin);
+  if(end!==undefined)params.set("end",end);
+  const data=await requestJson(ctx,"/api/v5/trade/fills-history?"+params);
+  for(const row of data){
+   if(!row||row.instType!=="SWAP"||row.instId!==instId||
+      typeof row.billId!=="string"||!/^\\d+$/.test(row.billId)||
+      typeof row.tradeId!=="string"||!row.tradeId||
+      typeof row.fillTime!=="string"||!/^\\d{13}$/.test(row.fillTime)||
+      typeof row.fillPnl!=="string"||!row.fillPnl.trim()||!Number.isFinite(Number(row.fillPnl))||
+      typeof row.fee!=="string"||!row.fee.trim()||!Number.isFinite(Number(row.fee))||
+      row.feeCcy!=="USDT"||typeof row.subType!=="string"||!/^\\d+$/.test(row.subType)||
+      !["long","short","net"].includes(row.posSide))fail("OKX_DEMO_FILL_HISTORY_INVALID");
+  }
+  return tagged(data);
+ }
  async function getLeverageInfo(instId){if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");const q=new URLSearchParams({instId,mgnMode:"isolated"});const data=await requestJson(ctx,"/api/v5/account/leverage-info?"+q);if(!data.length||data.some(r=>!r||r.instId!==instId||r.mgnMode!=="isolated"||!["long","short","net"].includes(r.posSide)))fail("OKX_DEMO_LEVERAGE_INFO_INVALID");return tagged(data);}
- return Object.freeze({getBalance,getPositions,getPositionsHistory,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
+ return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
 }
