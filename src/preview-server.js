@@ -133,5 +133,5 @@ export function createPreviewServer({
     }
   });
 
-  return { server, gate };
+  return { server };
 }
