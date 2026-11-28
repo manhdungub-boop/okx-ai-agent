@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteApprovalLedger } from "../src/sqlite-approval-ledger.js";
 import { createPreviewServer } from "../src/preview-server.js";
+import { evaluateFuturesProposal, DEFAULT_FUTURES_POLICY } from "../src/futures-risk-engine.js";
 
 const now = 1800000000000;
 const proposal = {
@@ -17,7 +18,7 @@ const riskState = {
   strategyDrawdownUsdt: 0, openPositions: []
 };
 
-async function fixture({ authenticated = true, state = riskState } = {}) {
+async function fixture({ authenticated = true, state = riskState, evaluateRisk, policy } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "okx-preview-server-"));
   const ledger = new SqliteApprovalLedger({ filename: join(directory, "preview.sqlite") });
   const app = createPreviewServer({
@@ -27,7 +28,9 @@ async function fixture({ authenticated = true, state = riskState } = {}) {
       if (!authenticated || req.headers.authorization !== "Bearer preview-test-session") return null;
       return { subject: "preview-reviewer", roles: ["reviewer"] };
     },
-    getRiskState: async () => typeof state === "function" ? state() : state
+    getRiskState: async () => typeof state === "function" ? state() : state,
+    ...(evaluateRisk ? { evaluateRisk } : {}),
+    ...(policy ? { policy } : {})
   });
   const { server } = app;
   assert.equal(Object.hasOwn(app, "gate"), false);
@@ -128,4 +131,35 @@ test("approval endpoint rejects missing idempotency key", async () => {
 
 test("server refuses to start without durable ledger or auth verifier", () => {
   assert.throws(() => createPreviewServer({}), /DURABLE_LEDGER_REQUIRED/);
+});
+
+const futuresProposal = {
+  instrumentId: "BTC-USDT-SWAP", side: "long", orderType: "limit", marginMode: "isolated",
+  leverage: 2, contracts: 0.0001, contractValue: 1, entryPrice: 60000, markPrice: 60000,
+  stopLossPrice: 59000, takeProfitPrice: 63000, liquidationPrice: 57000,
+  marketDataTimestamp: now
+};
+
+test("preview approval gate can inject the isolated futures evaluator at ticket and approval time", async () => {
+  const f = await fixture({
+    evaluateRisk: evaluateFuturesProposal,
+    policy: DEFAULT_FUTURES_POLICY
+  });
+  try {
+    const created = await fetch(f.base + "/v1/tickets", {
+      method: "POST", headers: f.headers, body: JSON.stringify({ proposal: futuresProposal })
+    });
+    assert.equal(created.status, 201);
+    const ticket = await created.json();
+    assert.equal(ticket.risk.marginRequiredUsdt, 3);
+    assert.equal(ticket.risk.marginMode, "isolated");
+
+    const approved = await fetch(f.base + `/v1/tickets/${ticket.ticketId}/approve`, {
+      method: "POST",
+      headers: { ...f.headers, "idempotency-key": "futures-preview-0001" },
+      body: JSON.stringify({ proposal: futuresProposal, confirmationPhrase: ticket.confirmationPhrase })
+    });
+    assert.equal(approved.status, 200);
+    assert.equal((await approved.json()).approved, true);
+  } finally { await f.close(); }
 });
