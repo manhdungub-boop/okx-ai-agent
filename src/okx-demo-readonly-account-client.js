@@ -75,12 +75,13 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   if(after!==undefined&&before!==undefined&&BigInt(after)>=BigInt(before))fail("INVALID_HISTORY_RANGE");
   for(const time of [begin,end])if(time!==undefined&&(typeof time!=="string"||!/^\d{13}$/.test(time)))fail("INVALID_HISTORY_TIME");
   if(begin!==undefined&&end!==undefined&&Number(begin)>Number(end))fail("INVALID_HISTORY_RANGE");
-  const params=new URLSearchParams({instType:"SWAP",instId,ccy:"USDT",mgnMode:"isolated",ctType:"linear",type:"8",subType:"173,174",limit:String(limit)});
+  const params=new URLSearchParams({instType:"SWAP",instId,ccy:"USDT",mgnMode:"isolated",ctType:"linear",type:"8",limit:String(limit)});
   if(after!==undefined)params.set("after",after);
   if(before!==undefined)params.set("before",before);
   if(begin!==undefined)params.set("begin",begin);
   if(end!==undefined)params.set("end",end);
-  const data=await requestJson(ctx,"/api/v5/account/bills-archive?"+params);
+  const raw=await requestJson(ctx,"/api/v5/account/bills-archive?"+params);
+  const data=raw.filter(row=>row&&row.type==="8"&&["173","174"].includes(row.subType));
   for(const row of data){
    if(!row||row.instType!=="SWAP"||row.instId!==instId||row.ccy!=="USDT"||
       row.mgnMode!=="isolated"||row.type!=="8"||!["173","174"].includes(row.subType)||
