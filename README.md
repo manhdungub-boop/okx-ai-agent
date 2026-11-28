@@ -147,3 +147,13 @@ Official OKX reference for the read-only closed-position history endpoint: [Get 
 
 
 Official OKX reference for fill-level PnL and fee fields: [Get transaction details (last 3 months)](https://www.okx.com/docs-v5/en/#rest-api-trade-get-transaction-details-last-3-months). The adapter does not treat this partial data stream as complete strategy PnL until funding and any other account adjustments are reconciled.
+
+
+## Demo funding bills read-only retrieval
+- `getFundingBillsHistory({instId, after, before, begin, end, limit})` reads only `GET /api/v5/account/bills-archive` and is restricted to BTC/ETH USDT-SWAP, USDT currency, isolated margin, linear contracts, bill type `8`, and funding subtypes `173` (expense) / `174` (income).
+- It validates the bill ID, timestamp, signed `balChg`, `pnl`, instrument, settlement currency, margin mode, and subtype. A subtype/sign contradiction fails closed.
+- OKX documents `balChg` as the signed account-balance change; funding expense subtype `173` may use `pnl` for the fee payment. The adapter returns the raw tagged records for reconciliation only. It does not yet append them to the strategy ledger or infer completeness from one page.
+- Pagination remains caller-controlled and bounded to at most 100 rows per request. The endpoint covers the last three months; callers must persist cursors and reconcile overlapping pages before considering ingestion complete.
+- No API credentials are configured, no Demo account is connected, and this method is not wired to the Risk Engine or Preview HTTP server.
+
+Official OKX references: [Get bills details (last 3 months)](https://www.okx.com/docs-v5/en/#rest-api-account-get-bills-details-last-3-months) and [Get bill types](https://www.okx.com/docs-v5/en/#rest-api-account-get-bill-types).
