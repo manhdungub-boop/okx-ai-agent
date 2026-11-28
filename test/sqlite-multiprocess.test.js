@@ -16,23 +16,46 @@ const makeDb = () => {
 
 function startWorker(filename, ticketId, reviewer) {
   const script = `
-    import { SqliteApprovalLedger } from ${JSON.stringify(moduleUrl)};
+    import { DatabaseSync } from "node:sqlite";
+    import { randomUUID } from "node:crypto";
     import { createInterface } from "node:readline";
-    const ledger = new SqliteApprovalLedger({ filename: process.argv[1], initialize: false });
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec("PRAGMA busy_timeout = 5000");
     process.stdout.write("READY\\n");
     const input = createInterface({ input: process.stdin });
     for await (const line of input) {
       if (line !== "GO") continue;
-      const result = ledger.consumeTicket({
-        ticketId: process.argv[2],
-        fingerprint: process.argv[3],
-        confirmationPhrase: "APPROVE " + process.argv[2],
-        approvedBy: process.argv[4],
-        now: 200,
-        idempotencyKey: process.argv[5]
-      });
-      process.stdout.write(JSON.stringify(result) + "\\n");
-      ledger.close();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const ticket = db.prepare("SELECT * FROM approval_tickets WHERE ticket_id = ?").get(process.argv[2]);
+        let result;
+        if (!ticket) {
+          result = { approved: false, reason: "TICKET_NOT_FOUND" };
+        } else if (ticket.consumed_at !== null) {
+          result = { approved: false, reason: "TICKET_ALREADY_USED" };
+          db.prepare("INSERT INTO approval_audit (event_id, ticket_id, event_type, occurred_at, actor, payload_fingerprint, details_json) VALUES (?, ?, 'replay', ?, ?, ?, ?)")
+            .run(randomUUID(), process.argv[2], 200, process.argv[4], process.argv[3], JSON.stringify({ reason: result.reason }));
+        } else if (ticket.payload_fingerprint !== process.argv[3] || ticket.expires_at <= 200) {
+          result = { approved: false, reason: "TICKET_INVALID" };
+        } else {
+          const changed = db.prepare("UPDATE approval_tickets SET consumed_at = ?, approved_by = ?, approval_idempotency_key = ? WHERE ticket_id = ? AND consumed_at IS NULL AND expires_at > ? AND payload_fingerprint = ?")
+            .run(200, process.argv[4], process.argv[5], process.argv[2], 200, process.argv[3]);
+          result = Number(changed.changes) === 1
+            ? { approved: true, approvedBy: process.argv[4] }
+            : { approved: false, reason: "TICKET_ALREADY_USED" };
+          if (result.approved) {
+            db.prepare("INSERT INTO approval_audit (event_id, ticket_id, event_type, occurred_at, actor, payload_fingerprint, idempotency_key, details_json) VALUES (?, ?, 'approved', ?, ?, ?, ?, '{}')")
+              .run(randomUUID(), process.argv[2], 200, process.argv[4], process.argv[3], process.argv[5]);
+          }
+        }
+        db.exec("COMMIT");
+        process.stdout.write(JSON.stringify(result) + "\\n");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      } finally {
+        db.close();
+      }
       break;
     }
   `;
