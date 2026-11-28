@@ -68,5 +68,20 @@ No real identity-provider configuration or OIDC discovery, OKX API credentials, 
 - Simulated equity ceiling: 50 USDT; per-position notional cap: 25 USDT; aggregate exposure cap: 50 USDT.
 - Modeled stop loss includes configurable round-trip fee and funding reserves; default reserve rates are conservative engineering placeholders, not live exchange fee/funding data.
 - Protective stop must remain beyond the supplied liquidation price by at least 2% of entry price. The liquidation price must come from a trusted simulated position/risk source; client-supplied values must never be trusted.
-- The evaluator does not calculate OKX's authoritative liquidation price, submit orders, read private account data, or connect to OKX. It is not wired into the HTTP Approval Gate yet.
+- The evaluator does not calculate OKX's authoritative liquidation price, submit orders, read private account data, or connect to OKX. It can be injected into the Preview HTTP Approval Gate through the `evaluateRisk` dependency; the gate runs it both when creating a ticket and immediately before approval.
 - Futures tests are isolated and do not enable execution. Live trading remains out of scope.
+
+Example Preview wiring for Futures (the host must supply a trusted simulated risk-state provider):
+```js
+import { createPreviewServer } from "./src/preview-server.js";
+import { evaluateFuturesProposal, DEFAULT_FUTURES_POLICY } from "./src/futures-risk-engine.js";
+
+const app = createPreviewServer({
+  ledger,
+  authenticateRequest,
+  getRiskState,
+  policy: DEFAULT_FUTURES_POLICY,
+  evaluateRisk: evaluateFuturesProposal
+});
+// Explicit reviewer approval is still required. This server does not submit an exchange order.
+```
