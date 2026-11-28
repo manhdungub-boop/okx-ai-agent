@@ -85,7 +85,7 @@ test("fails closed on HTTP, content type, JSON, key, and size errors", async () 
     [async () => response({ keys: [keyA] }, { status: 503 }), /JWKS_HTTP_ERROR/],
     [async () => response({ keys: [keyA] }, { contentType: "text/plain" }), /JWKS_CONTENT_TYPE_INVALID/],
     [async () => new Response("{bad", { status: 200, headers: { "content-type": "application/json" } }), /JWKS_JSON_INVALID/],
-    [async () => response({ keys: [{ ...keyA, use: "enc" }] }), /JWKS_DOCUMENT_INVALID/],
+    [async () => response({ keys: [{ ...keyA, use: "enc" }] }), /JWKS_KEYS_INVALID/],
     [async () => response({ keys: [keyA, { ...keyA }] }), /JWKS_KEYS_INVALID/],
     [async () => response({ keys: [keyA] }), /JWKS_RESPONSE_TOO_LARGE/]
   ];
