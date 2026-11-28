@@ -18,7 +18,7 @@ function startWorker(filename, ticketId, reviewer) {
   const script = `
     import { SqliteApprovalLedger } from ${JSON.stringify(moduleUrl)};
     import { createInterface } from "node:readline";
-    const ledger = new SqliteApprovalLedger({ filename: process.argv[1] });
+    const ledger = new SqliteApprovalLedger({ filename: process.argv[1], initialize: false });
     process.stdout.write("READY\\n");
     const input = createInterface({ input: process.stdin });
     for await (const line of input) {
