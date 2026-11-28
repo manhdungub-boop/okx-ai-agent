@@ -115,7 +115,7 @@ export function createPreviewServer({
       }
       const now = clock();
       const state = await getRiskState();
-      const risk = evaluateProposal(body.proposal, state, policy, now);
+      const risk = evaluateRisk(body.proposal, state, policy, now);
       if (!risk.approved) return json(res, 422, { error: "RISK_REJECTED", reasons: risk.reasons });
 
       const idempotencyKey = req.headers["idempotency-key"];
