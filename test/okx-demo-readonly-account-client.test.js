@@ -44,7 +44,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   const calls = [];
   const client = makeClient(async (url, options) => {
     calls.push({ url, options });
-    const path = new URL(url).pathname;
+    const parsed = new URL(url), path = parsed.pathname;
     if (path.endsWith("/balance")) return response([{ details: [], totalEq: "50" }]);
     if (path.endsWith("/positions")) return response([{ instId: "BTC-USDT-SWAP", pos: "0" }]);
     if (path.endsWith("/account-position-risk")) return response([{ts:"1799999999000",balData:[],posData:[]}]);
@@ -52,6 +52,10 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     if (path.endsWith("/leverage-info")) return response([{ instId: "BTC-USDT-SWAP", mgnMode: "isolated", posSide: "long", lever: "2" }]);
     if (path.endsWith("/positions-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.125",type:"2"}]);
     if (path.endsWith("/fills-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123456789012345678",tradeId:"456",fillTime:"1799999999000",fillPnl:"-0.2",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long"}]);
+    if (path.endsWith("/bills-archive")) return response([{
+      instType:"SWAP",instId:"BTC-USDT-SWAP",ccy:"USDT",mgnMode:"isolated",type:"8",subType:"173",
+      billId:"123456789012345679",ts:"1799999999000",balChg:"-0.0125",pnl:"-0.0125"
+    }]);
     throw new Error("UNEXPECTED_ENDPOINT");
   });
 
@@ -62,6 +66,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   const leverage = await client.getLeverageInfo("BTC-USDT-SWAP");
   const history = await client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"1700000000000",limit:50});
   const fills = await client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
+  const funding = await client.getFundingBillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
   assert.equal(combined.data[0].ts, "1799999999000");
@@ -69,7 +74,8 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.equal(leverage.data[0].lever, "2");
   assert.equal(history.data[0].realizedPnl, "-0.125");
   assert.equal(fills.data[0].feeCcy, "USDT");
-  assert.equal(calls.length, 7);
+  assert.equal(funding.data[0].balChg, "-0.0125");
+  assert.equal(calls.length, 8);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -101,6 +107,10 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.match(fillsCall.url, /after=123456789012345678/);
   assert.match(fillsCall.url, /begin=1799999990000/);
   assert.match(fillsCall.url, /end=1799999999999/);
+  const fundingCall = calls.find(c => new URL(c.url).pathname.endsWith("/bills-archive"));
+  for (const parameter of ["instType=SWAP","instId=BTC-USDT-SWAP","ccy=USDT","mgnMode=isolated","ctType=linear","type=8","subType=173%2C174","after=123456789012345678","limit=50"]) {
+    assert.ok(fundingCall.url.includes(parameter), parameter);
+  }
 });
 
 test("rejects malformed atomic account-position snapshot", async () => {
@@ -150,10 +160,26 @@ test("validates fill-history filters and rejects non-USDT or malformed fill rows
   await assert.rejects(() => invalid.getFillsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_FILL_HISTORY_INVALID/);
 });
 
+test("funding bills are limited to isolated USDT SWAP expenses and income", async () => {
+  const row = {instType:"SWAP",instId:"BTC-USDT-SWAP",ccy:"USDT",mgnMode:"isolated",type:"8",subType:"174",
+    billId:"123",ts:"1799999999000",balChg:"0.02",pnl:"0.02"};
+  const client = makeClient(async () => response([row]));
+  assert.equal((await client.getFundingBillsHistory({instId:"BTC-USDT-SWAP"})).data[0].subType, "174");
+  await assert.rejects(() => client.getFundingBillsHistory({instId:"DOGE-USDT-SWAP"}), /INSTRUMENT_NOT_ALLOWED/);
+  await assert.rejects(() => client.getFundingBillsHistory({instId:"BTC-USDT-SWAP",after:"bad"}), /INVALID_HISTORY_CURSOR/);
+  await assert.rejects(() => makeClient(async () => response([{...row,ccy:"BTC"}]))
+    .getFundingBillsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_FUNDING_BILL_INVALID/);
+  await assert.rejects(() => makeClient(async () => response([{...row,subType:"173",balChg:"0.02"}]))
+    .getFundingBillsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_FUNDING_SIGN_MISMATCH/);
+  await assert.rejects(() => makeClient(async () => response([{...row,mgnMode:"cross"}]))
+    .getFundingBillsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_FUNDING_BILL_INVALID/);
+});
+
 test("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
   assert.deepEqual(Object.keys(client).sort(), [
     "getAccountConfig", "getAccountPositionRisk", "getBalance",
-    "getFillsHistory", "getLeverageInfo", "getPositions", "getPositionsHistory"
+    "getFillsHistory", "getFundingBillsHistory", "getLeverageInfo",
+    "getPositions", "getPositionsHistory"
   ]);
 });
