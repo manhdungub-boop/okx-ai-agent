@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS strategy_ledger_events (
 );
 CREATE INDEX IF NOT EXISTS idx_strategy_events_type_time
   ON strategy_ledger_events(event_type, occurred_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_strategy_events_source_ref
+  ON strategy_ledger_events(event_type, source, source_ref);
 CREATE TRIGGER IF NOT EXISTS strategy_events_no_update
 BEFORE UPDATE ON strategy_ledger_events
 BEGIN SELECT RAISE(ABORT, 'strategy ledger is append-only'); END;
