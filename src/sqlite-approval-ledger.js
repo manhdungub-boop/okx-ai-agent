@@ -11,11 +11,17 @@ const validText = value => typeof value === "string" && value.trim().length > 0;
 export class SqliteApprovalLedger {
   #db;
 
-  constructor({ filename } = {}) {
-    if (!validText(filename)) throw new Error("INVALID_DATABASE_FILENAME");
+  constructor({ filename, initialize = true } = {}) {
+    if (!validText(filename) || typeof initialize !== "boolean") throw new Error("INVALID_DATABASE_CONFIGURATION");
     this.#db = new DatabaseSync(filename);
-    this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-    this.#db.exec(migrationSql);
+    this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+    // Schema/WAL initialization is a one-time setup operation. Existing worker
+    // processes open the already-initialized database without attempting to
+    // change journal mode or rerun DDL while peer connections are active.
+    if (initialize) {
+      this.#db.exec("PRAGMA journal_mode = WAL;");
+      this.#db.exec(migrationSql);
+    }
   }
 
   close() {
