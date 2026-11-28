@@ -41,4 +41,4 @@ The authenticator does not implement OIDC discovery or network fetching itself. 
 The host must inject `getRiskState()` from trusted simulated state, not from client input. The server refuses to start without a durable ledger, authenticator, and risk-state provider. SQLite must reside on persistent storage with backups and restrictive filesystem permissions; it is not suitable as-is for ephemeral serverless filesystems or multi-host deployments.
 
 ## Explicitly not implemented
-No real identity-provider configuration, OIDC discovery/network JWKS client, OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
+No real identity-provider configuration or OIDC discovery, OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
