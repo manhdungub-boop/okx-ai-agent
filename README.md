@@ -85,3 +85,18 @@ const app = createPreviewServer({
 });
 // Explicit reviewer approval is still required. This server does not submit an exchange order.
 ```
+
+
+## OKX public USDT-SWAP market data
+- `src/okx-public-swap-client.js` reads the public instruments, ticker, mark-price, and funding-rate endpoints without API credentials.
+- It accepts only BTC-USDT-SWAP and ETH-USDT-SWAP, and rejects contracts that are not live, linear, and USDT-settled.
+- It validates exchange response codes, JSON content type, response size, numeric fields, and request timeout; redirects are rejected.
+- It returns contract value/currency, lot/minimum/tick sizes, last/bid/ask/mark prices, funding rate, next funding time, and the oldest market-data timestamp.
+- This adapter is read-only public market data. It does not read account balances or positions, authenticate, submit/cancel orders, or distinguish demo from live account state.
+- Public market data is not a Demo account connection. Do not use its snapshot as trusted account equity, open-position state, or an authoritative liquidation price.
+
+Official endpoint references:
+- OKX [Get instruments](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-instruments)
+- OKX [Get ticker](https://www.okx.com/docs-v5/en/#rest-api-market-data-get-ticker)
+- OKX [Get mark price](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-mark-price)
+- OKX [Get funding rate](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-funding-rate)
