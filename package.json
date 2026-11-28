@@ -1,1 +1,1 @@
-{"name":"okx-ai-agent","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --test","check":"node --check src/risk-engine.js && node --check src/approval-gate.js && node --check src/sqlite-approval-ledger.js"},"engines":{"node":">=22"}}
+{"name":"okx-ai-agent","version":"0.1.0","private":true,"type":"module","scripts":{"test":"node --test","check":"node --check src/risk-engine.js && node --check src/approval-gate.js && node --check src/sqlite-approval-ledger.js && node --check src/preview-server.js"},"engines":{"node":">=22"}}
