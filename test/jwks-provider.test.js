@@ -20,6 +20,7 @@ function provider(fetchImpl, options = {}) {
 }
 
 test("requires an explicit pinned HTTPS JWKS URL and safe limits", () => {
+  assert.throws(() => createPinnedJwksProvider({ issuer: "http://identity.example.test/", jwksUri, fetchImpl: async () => response({ keys: [keyA] }) }), /INVALID_JWKS_CONFIGURATION/);
   assert.throws(() => createPinnedJwksProvider({ issuer, jwksUri: "http://identity.example.test/keys", fetchImpl: async () => response({ keys: [keyA] }) }), /INVALID_JWKS_CONFIGURATION/);
   assert.throws(() => createPinnedJwksProvider({ issuer, jwksUri: "https://user:pass@identity.example.test/keys", fetchImpl: async () => response({ keys: [keyA] }) }), /INVALID_JWKS_CONFIGURATION/);
   assert.throws(() => createPinnedJwksProvider({ issuer, jwksUri, fetchImpl: async () => response({ keys: [keyA] }), maxKeys: 129 }), /INVALID_JWKS_CONFIGURATION/);
@@ -62,6 +63,17 @@ test("refreshes once for an unknown kid and applies a cooldown", async () => {
   now += 5_001;
   await getJwks.getJwks({ kid: "unknown-kid" });
   assert.equal(calls, 3);
+});
+
+test("honors no-store and no-cache response directives", async () => {
+  let calls = 0;
+  const getJwks = provider(async () => {
+    calls++;
+    return response({ keys: [keyA] }, { cacheControl: "no-store" });
+  });
+  await getJwks.getJwks();
+  await getJwks.getJwks();
+  assert.equal(calls, 2);
 });
 
 test("expires cache using bounded max-age", async () => {
