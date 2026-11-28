@@ -27,6 +27,7 @@ function validateKey(key) {
 
 function parseMaxAge(value, fallback, ceiling) {
   if (typeof value !== "string") return fallback;
+  if (/(?:^|,)\s*(?:no-store|no-cache)\b/i.test(value)) return 0;
   const match = value.match(/(?:^|,)\s*max-age\s*=\s*(\d+)\s*(?:,|$)/i);
   if (!match) return fallback;
   const seconds = Number(match[1]);
@@ -84,9 +85,14 @@ export function createPinnedJwksProvider({
   unknownKidCooldownMs = DEFAULTS.unknownKidCooldownMs
 } = {}) {
   let url;
-  try { url = new URL(jwksUri); } catch { throw new Error("INVALID_JWKS_CONFIGURATION"); }
+  let issuerUrl;
+  try {
+    url = new URL(jwksUri);
+    issuerUrl = new URL(issuer);
+  } catch { throw new Error("INVALID_JWKS_CONFIGURATION"); }
   if (typeof issuer !== "string" || !issuer || typeof jwksUri !== "string" ||
-      url.protocol !== "https:" || url.username || url.password || url.hash ||
+      issuerUrl.protocol !== "https:" || issuerUrl.username || issuerUrl.password || issuerUrl.search || issuerUrl.hash ||
+      url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
       typeof fetchImpl !== "function" || typeof clock !== "function" ||
       !Number.isSafeInteger(ttlMs) || ttlMs < 1 ||
       !Number.isSafeInteger(maxTtlMs) || maxTtlMs < ttlMs ||
