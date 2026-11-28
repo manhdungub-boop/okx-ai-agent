@@ -31,8 +31,8 @@ const sameFingerprint = (a, b) => {
   return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 };
 
-// Preview-only: tickets remain in memory. authenticatePrincipal must be supplied
-// by a trusted server boundary; never pass caller-controlled identity claims here.
+// Preview-only: the default ticket store is in memory; an injected ledger provides
+// persistence. authenticatePrincipal must come from a trusted server boundary.
 export class ApprovalGate {
   #tickets = new Map();
   #authenticatePrincipal;
