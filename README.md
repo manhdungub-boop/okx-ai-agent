@@ -92,7 +92,7 @@ const app = createPreviewServer({
 
 ## OKX Demo private account read-only adapter
 - `src/okx-demo-readonly-account-client.js` is a separate, explicitly Demo-only adapter. It refuses to initialize unless `mode === "demo"`.
-- It exposes only fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, same-time account/position risk snapshot, account configuration, isolated leverage information, and bounded closed-position history retrieval for an allowlisted instrument.
+- It exposes only fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, same-time account/position risk snapshot, account configuration, isolated leverage information, bounded closed-position history retrieval, and USDT-settled fill-history retrieval for an allowlisted instrument.
 - Every request includes the OKX Demo header `x-simulated-trading: 1`, uses the fixed official API host, signs the exact GET request path, rejects redirects, and validates HTTP/API responses and payload size.
 - Supply `apiKey`, `secretKey`, and `passphrase` from a secret manager or protected runtime environment only. Never place credentials in chat, source files, client requests, logs, or GitHub commits.
 - Create a dedicated OKX Demo API key with **Read-only** permission only. Do not grant Trade or Withdraw. The adapter contains no order placement, order cancellation, transfer, or withdrawal method.
@@ -125,6 +125,10 @@ Official OKX API docs: [account and position risk snapshot](https://www.okx.com/
 - `src/okx-demo-risk-state-provider.js` composes the Demo-only private read adapter, public instrument/mark-price client, isolated leverage-info lookup, and pure reconciler into a server-side `getRiskState()` provider.
 - It reads OKX `account-position-risk` for same-time balance/position identity and uses its `ts` with a strict 5-second freshness limit. Because that endpoint exposes a reduced position shape, it separately reads detailed positions for margin, entry, mark, and liquidation fields, then compares instrument, side, margin mode, margin currency, and contract size. Any mismatch is rejected.
 - It fetches market data only for currently open allowlisted positions, checks configured isolated leverage against each position's reported leverage, and rejects mismatches.
+
+- The Demo adapter exposes read-only `getFillsHistory()` for the allowlisted USDT-margined SWAPs. It validates the bill ID, trade ID, fill timestamp, realized `fillPnl`, fee, position side, and requires `feeCcy=USDT`. OKX defines `fillPnl` as realized PnL from close-position fills (zero for opening fills); trading fees are separate and negative when charged.
+- Fill history is currently a read-only reconciliation source, not an automatic ledger importer. Funding fees are not part of the fill record's `fillPnl + fee`; they must be reconciled from account bills before a complete realized-loss stream can be trusted. No risk metric is populated from incomplete fill-only data.
+
 - The Demo adapter also exposes read-only `getPositionsHistory()` for allowlisted SWAP instruments, with validated cursors and pagination limits. OKX documents this endpoint as a last-three-month position-history feed and defines `realizedPnl` as PnL plus fees, funding fees, liquidation penalties, and settled PnL. These records are exposed for reconciliation only; no automatic importer is enabled because repeated/partial position-history updates must not be double-counted as separate realized-PnL events.
 - A trusted strategy-loss ledger callback is mandatory and must return daily realized loss, weekly realized loss, and strategy drawdown. Missing metrics are rejected; the provider never assumes zero losses.
 - This provider is not wired into the Preview HTTP server. It is a tested composition boundary only; actual Demo credentials, secret storage, and a real account connection remain unconfigured.
@@ -140,3 +144,6 @@ Official OKX API docs: [account and position risk snapshot](https://www.okx.com/
 
 
 Official OKX reference for the read-only closed-position history endpoint: [Get positions history](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions-history). The endpoint returns updated position-history records for the last three months; `realizedPnl` is an aggregate of PnL, fees, funding fees, liquidation penalties, and settled PnL. The implementation intentionally does not ingest these records automatically until cumulative/partial-close semantics are reconciled.
+
+
+Official OKX reference for fill-level PnL and fee fields: [Get transaction details (last 3 months)](https://www.okx.com/docs-v5/en/#rest-api-trade-get-transaction-details-last-3-months). The adapter does not treat this partial data stream as complete strategy PnL until funding and any other account adjustments are reconciled.
