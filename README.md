@@ -58,3 +58,15 @@ The host must inject `getRiskState()` from trusted simulated state, not from cli
 
 ## Explicitly not implemented
 No real identity-provider configuration or OIDC discovery, OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
+
+
+## Futures Preview guardrails (isolated, simulated only)
+- Separate evaluator: `src/futures-risk-engine.js`; the existing Spot evaluator remains unchanged.
+- USDT-margined linear contract assumptions only; allowlisted instruments: BTC-USDT-SWAP and ETH-USDT-SWAP.
+- Isolated margin only; cross margin is rejected.
+- Maximum leverage: 2x; Limit proposals only.
+- Simulated equity ceiling: 50 USDT; per-position notional cap: 25 USDT; aggregate exposure cap: 50 USDT.
+- Modeled stop loss includes configurable round-trip fee and funding reserves; default reserve rates are conservative engineering placeholders, not live exchange fee/funding data.
+- Protective stop must remain beyond the supplied liquidation price by at least 2% of entry price. The liquidation price must come from a trusted simulated position/risk source; client-supplied values must never be trusted.
+- The evaluator does not calculate OKX's authoritative liquidation price, submit orders, read private account data, or connect to OKX. It is not wired into the HTTP Approval Gate yet.
+- Futures tests are isolated and do not enable execution. Live trading remains out of scope.
