@@ -1,10 +1,83 @@
-import {createHash,randomUUID,timingSafeEqual} from "node:crypto";
-const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
-const same=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.length===b.length&&timingSafeEqual(Buffer.from(a,"hex"),Buffer.from(b,"hex"));
-// Preview-only prototype: in-memory state, not durable and not an authentication provider.
-export class ApprovalGate{
- #tickets=new Map();
- constructor({ttlMs=60000,maxTtlMs=300000,clock=()=>Date.now()}={}){if(!Number.isInteger(ttlMs)||ttlMs<1||ttlMs>maxTtlMs)throw Error("INVALID_TTL");this.ttlMs=ttlMs;this.clock=clock;}
- createTicket(payload){if(!payload||typeof payload!=="object")throw Error("INVALID_PAYLOAD");const ticketId=randomUUID(),fingerprint=hash(payload),expiresAt=this.clock()+this.ttlMs;this.#tickets.set(ticketId,{fingerprint,expiresAt,consumed:false});return{ticketId,fingerprint,expiresAt,confirmationPhrase:"APPROVE "+ticketId};}
- approve({ticketId,payload,confirmationPhrase,principal}){const t=this.#tickets.get(ticketId);if(!t)return{approved:false,reason:"TICKET_NOT_FOUND"};if(t.consumed)return{approved:false,reason:"TICKET_ALREADY_USED"};if(this.clock()>=t.expiresAt)return{approved:false,reason:"TICKET_EXPIRED"};if(!principal?.authenticated||typeof principal.subject!=="string"||!principal.subject)return{approved:false,reason:"AUTHENTICATION_REQUIRED"};if(confirmationPhrase!=="APPROVE "+ticketId)return{approved:false,reason:"CONFIRMATION_MISMATCH"};if(!same(t.fingerprint,hash(payload)))return{approved:false,reason:"PAYLOAD_CHANGED"};t.consumed=true;return{approved:true,ticketId,approvedBy:principal.subject,approvedAt:this.clock(),fingerprint:t.fingerprint};}
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+
+function canonicalize(value, seen = new Set()) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "object") throw new Error("INVALID_PAYLOAD");
+  if (seen.has(value)) throw new Error("INVALID_PAYLOAD");
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map(item => canonicalize(item, seen));
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) throw new Error("INVALID_PAYLOAD");
+    const result = {};
+    for (const key of Object.keys(value).sort()) {
+      const item = value[key];
+      if (item === undefined || typeof item === "function" || typeof item === "symbol") throw new Error("INVALID_PAYLOAD");
+      result[key] = canonicalize(item, seen);
+    }
+    return result;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+const fingerprint = value => createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
+const sameFingerprint = (a, b) => {
+  if (typeof a !== "string" || typeof b !== "string" || !/^[a-f0-9]{64}$/.test(a) || !/^[a-f0-9]{64}$/.test(b)) return false;
+  return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+};
+
+// Preview-only: tickets remain in memory. authenticatePrincipal must be supplied
+// by a trusted server boundary; never pass caller-controlled identity claims here.
+export class ApprovalGate {
+  #tickets = new Map();
+  #authenticatePrincipal;
+
+  constructor({ ttlMs = 60000, maxTtlMs = 300000, clock = () => Date.now(), authenticatePrincipal = () => null } = {}) {
+    if (!Number.isInteger(ttlMs) || !Number.isInteger(maxTtlMs) || ttlMs < 1 || maxTtlMs < 1 || ttlMs > maxTtlMs) throw new Error("INVALID_TTL");
+    if (typeof authenticatePrincipal !== "function") throw new Error("INVALID_AUTHENTICATOR");
+    this.ttlMs = ttlMs;
+    this.clock = clock;
+    this.#authenticatePrincipal = authenticatePrincipal;
+  }
+
+  createTicket(payload) {
+    let digest;
+    try { digest = fingerprint(payload); } catch { throw new Error("INVALID_PAYLOAD"); }
+    const ticketId = randomUUID();
+    const now = this.clock();
+    if (!Number.isFinite(now)) throw new Error("INVALID_CLOCK");
+    const expiresAt = now + this.ttlMs;
+    if (!Number.isFinite(expiresAt)) throw new Error("INVALID_CLOCK");
+    this.#tickets.set(ticketId, { fingerprint: digest, expiresAt, consumed: false });
+    return { ticketId, fingerprint: digest, expiresAt, confirmationPhrase: "APPROVE " + ticketId };
+  }
+
+  approve({ ticketId, payload, confirmationPhrase, authContext } = {}) {
+    const ticket = this.#tickets.get(ticketId);
+    if (!ticket) return { approved: false, reason: "TICKET_NOT_FOUND" };
+    if (ticket.consumed) return { approved: false, reason: "TICKET_ALREADY_USED" };
+    const now = this.clock();
+    if (!Number.isFinite(now)) return { approved: false, reason: "INVALID_CLOCK" };
+    if (now >= ticket.expiresAt) return { approved: false, reason: "TICKET_EXPIRED" };
+
+    let principal;
+    try { principal = this.#authenticatePrincipal(authContext); } catch {
+      return { approved: false, reason: "AUTHENTICATION_REQUIRED" };
+    }
+    if (!principal || typeof principal.subject !== "string" || !principal.subject.trim()) {
+      return { approved: false, reason: "AUTHENTICATION_REQUIRED" };
+    }
+    if (confirmationPhrase !== "APPROVE " + ticketId) return { approved: false, reason: "CONFIRMATION_MISMATCH" };
+
+    let submittedFingerprint;
+    try { submittedFingerprint = fingerprint(payload); } catch {
+      return { approved: false, reason: "PAYLOAD_INVALID" };
+    }
+    if (!sameFingerprint(ticket.fingerprint, submittedFingerprint)) return { approved: false, reason: "PAYLOAD_CHANGED" };
+
+    ticket.consumed = true;
+    return { approved: true, ticketId, approvedBy: principal.subject, approvedAt: now, fingerprint: ticket.fingerprint };
+  }
 }
