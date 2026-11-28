@@ -11,24 +11,30 @@ function strategyMetrics(x){
  return {dailyRealizedLossUsdt:x.dailyRealizedLossUsdt,weeklyRealizedLossUsdt:x.weeklyRealizedLossUsdt,strategyDrawdownUsdt:x.strategyDrawdownUsdt};
 }
 /**
- * Server-side composition of the read-only Demo account client and public market client.
+ * Server-side composition using OKX's same-time account/position risk snapshot.
  * The caller must provide a trusted strategy-loss ledger; no zero-loss defaults are assumed.
  */
-export function createOkxDemoRiskStateProvider({mode,accountClient,publicClient,getStrategyRiskMetrics,clock=()=>Date.now(),maxMarketDataAgeMs=30000,maxLeverage=2}={}){
+export function createOkxDemoRiskStateProvider({mode,accountClient,publicClient,getStrategyRiskMetrics,clock=()=>Date.now(),maxMarketDataAgeMs=30000,maxAccountSnapshotAgeMs=5000,maxLeverage=2}={}){
  if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
- if(!accountClient||!["getBalance","getPositions","getAccountConfig","getLeverageInfo"].every(k=>typeof accountClient[k]==="function"))fail("DEMO_ACCOUNT_CLIENT_REQUIRED");
+ if(!accountClient||!["getAccountPositionRisk","getAccountConfig","getLeverageInfo"].every(k=>typeof accountClient[k]==="function"))fail("DEMO_ACCOUNT_CLIENT_REQUIRED");
  if(!publicClient||typeof publicClient.getInstrument!=="function"||typeof publicClient.getMarketSnapshot!=="function")fail("PUBLIC_MARKET_CLIENT_REQUIRED");
  if(typeof getStrategyRiskMetrics!=="function"||typeof clock!=="function")fail("STRATEGY_RISK_LEDGER_REQUIRED");
+ if(!Number.isFinite(maxAccountSnapshotAgeMs)||maxAccountSnapshotAgeMs<0)fail("INVALID_ACCOUNT_SNAPSHOT_AGE");
  return async function getRiskState(){
-  const [balance,positions,accountConfig]=await Promise.all([accountClient.getBalance(),accountClient.getPositions(),accountClient.getAccountConfig()]);
-  if(!trusted(balance)||!trusted(positions)||!trusted(accountConfig))fail("UNTRUSTED_DEMO_ACCOUNT_RESPONSE");
+  const [accountPositionRisk,accountConfig]=await Promise.all([accountClient.getAccountPositionRisk(),accountClient.getAccountConfig()]);
+  if(!trusted(accountPositionRisk)||accountPositionRisk.data.length!==1||!trusted(accountConfig)||accountConfig.data.length!==1)fail("UNTRUSTED_DEMO_ACCOUNT_RESPONSE");
+  const snapshot=accountPositionRisk.data[0],now=clock(),snapshotTimestamp=Number(snapshot.ts);
+  if(!Number.isFinite(now)||!Number.isSafeInteger(snapshotTimestamp)||snapshotTimestamp<=0||snapshotTimestamp>now||now-snapshotTimestamp>maxAccountSnapshotAgeMs)fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
+  if(!Array.isArray(snapshot.balData)||!Array.isArray(snapshot.posData))fail("OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID");
+  const balance=Object.freeze({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{details:snapshot.balData}]});
+  const positions=Object.freeze({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:snapshot.posData});
   const active=[...new Set(positions.data.filter(row=>row&&Number(row.pos)!==0).map(row=>{
    if(!ALLOWED.has(row.instId)||row.instType!=="SWAP")fail("UNSUPPORTED_OPEN_POSITION");
    return row.instId;
   }))];
   const instruments={},marketSnapshots={};
   await Promise.all(active.map(async instId=>{
-   const [instrument,snapshot,leverage]=await Promise.all([
+   const [instrument,marketSnapshot,leverage]=await Promise.all([
     publicClient.getInstrument(instId),publicClient.getMarketSnapshot(instId),accountClient.getLeverageInfo(instId)
    ]);
    if(!leverage||!trusted(leverage)||!leverage.data.length)fail("UNTRUSTED_LEVERAGE_RESPONSE");
@@ -39,9 +45,9 @@ export function createOkxDemoRiskStateProvider({mode,accountClient,publicClient,
     if(!match||numeric(match.lever)!==numeric(pos.lever)||!["long","short"].includes(side))fail("LEVERAGE_CONFIGURATION_MISMATCH");
    }
    instruments[instId]=instrument;
-   marketSnapshots[instId]=snapshot;
+   marketSnapshots[instId]=marketSnapshot;
   }));
-  const reconciled=buildOkxDemoFuturesRiskState({mode,balance,positions,accountConfig,instruments,marketSnapshots,now:clock(),maxMarketDataAgeMs,maxLeverage});
-  return Object.freeze({...reconciled,...strategyMetrics(await getStrategyRiskMetrics())});
+  const reconciled=buildOkxDemoFuturesRiskState({mode,balance,positions,accountConfig,instruments,marketSnapshots,now,maxMarketDataAgeMs,maxLeverage});
+  return Object.freeze({...reconciled,...strategyMetrics(await getStrategyRiskMetrics()),accountSnapshotTimestamp:snapshotTimestamp});
  };
 }
