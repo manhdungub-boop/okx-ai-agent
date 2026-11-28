@@ -27,7 +27,7 @@ async function fixture({ authenticated = true, state = riskState } = {}) {
       if (!authenticated || req.headers.authorization !== "Bearer preview-test-session") return null;
       return { subject: "preview-reviewer", roles: ["reviewer"] };
     },
-    getRiskState: async () => state
+    getRiskState: async () => typeof state === "function" ? state() : state
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -80,18 +80,21 @@ test("unauthenticated requests cannot create approval tickets", async () => {
 });
 
 test("risk is re-evaluated at approval and rejected if account state trips a stop", async () => {
-  const f = await fixture();
+  let currentState = riskState;
+  const f = await fixture({ state: () => currentState });
   try {
     const created = await fetch(f.base + "/v1/tickets", {
       method: "POST", headers: f.headers, body: JSON.stringify({ proposal })
     });
     const ticket = await created.json();
+    currentState = { ...riskState, dailyRealizedLossUsdt: 0.5 };
     const blocked = await fetch(f.base + `/v1/tickets/${ticket.ticketId}/approve`, {
       method: "POST",
       headers: { ...f.headers, "idempotency-key": "preview-approve-0002" },
       body: JSON.stringify({ proposal, confirmationPhrase: ticket.confirmationPhrase })
     });
-    assert.equal(blocked.status, 200);
+    assert.equal(blocked.status, 422);
+    assert.deepEqual((await blocked.json()).reasons, ["DAILY_LOSS_STOP"]);
   } finally { await f.close(); }
 });
 
