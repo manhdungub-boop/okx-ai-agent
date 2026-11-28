@@ -27,7 +27,7 @@ function validateKey(key) {
 
 function parseMaxAge(value, fallback, ceiling) {
   if (typeof value !== "string") return fallback;
-  const match = value.match(/(?:^|,)\\s*max-age\\s*=\\s*(\\d+)\\s*(?:,|$)/i);
+  const match = value.match(/(?:^|,)\s*max-age\s*=\s*(\d+)\s*(?:,|$)/i);
   if (!match) return fallback;
   const seconds = Number(match[1]);
   if (!Number.isSafeInteger(seconds)) return fallback;
@@ -104,20 +104,28 @@ export function createPinnedJwksProvider({
 
   async function fetchKeys() {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response;
+    let timer;
     try {
-      response = await fetchImpl(jwksUri, {
-        method: "GET",
-        headers: { accept: "application/json" },
-        redirect: "error",
-        signal: controller.signal
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("JWKS_FETCH_TIMEOUT"));
+        }, timeoutMs);
       });
+      const response = await Promise.race([
+        fetchImpl(jwksUri, {
+          method: "GET",
+          headers: { accept: "application/json" },
+          redirect: "error",
+          signal: controller.signal
+        }),
+        timeout
+      ]);
       if (!response || response.status !== 200 || response.ok !== true) {
         throw new Error("JWKS_HTTP_ERROR");
       }
       const contentType = response.headers?.get?.("content-type") ?? "";
-      if (!/^application\\/(?:[a-z0-9.+-]+\\+)?json(?:\\s*;|$)/i.test(contentType)) {
+      if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) {
         throw new Error("JWKS_CONTENT_TYPE_INVALID");
       }
       const bytes = await readBoundedBody(response, maxResponseBytes);
@@ -159,8 +167,9 @@ export function createPinnedJwksProvider({
     issuer,
     jwksUri,
     async getJwks({ kid } = {}) {
+      const hadCachedKeys = cached !== null;
       const keys = await load(false);
-      if (kid === undefined || keys.keys.some(key => key.kid === kid)) return keys;
+      if (!hadCachedKeys || kid === undefined || keys.keys.some(key => key.kid === kid)) return keys;
       const now = clock();
       if (!Number.isFinite(now)) throw new Error("INVALID_CLOCK");
       if (now - lastUnknownKidRefreshAt < unknownKidCooldownMs) return keys;
