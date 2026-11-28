@@ -4,7 +4,7 @@ This is a standalone private repository and is unrelated to AI Thực Chiến. D
 
 ## Current scope
 - Deterministic Risk Engine for simulated order proposals.
-- Human Approval Gate prototype with canonical payload fingerprint, trusted server-side identity resolver interface, exact confirmation phrase, and expiry.\n- Separate SQLite approval-ledger module with transactional single-use consumption, idempotency keys, and append-only audit triggers; this module is not yet wired into the in-memory Approval Gate.
+- Human Approval Gate prototype with canonical payload fingerprint, trusted server-side identity resolver interface, exact confirmation phrase, and expiry.\n- Optional SQLite approval-ledger integration with transactional single-use consumption, idempotency keys, and append-only audit triggers. The gate remains in-memory unless an application explicitly injects a configured ledger.
 - GitHub Actions checks on Preview branches and pull requests.
 
 ## Initial simulation guardrails
