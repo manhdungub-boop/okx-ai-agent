@@ -120,3 +120,9 @@ No real identity-provider configuration or OIDC discovery, Demo credentials or l
 - The reconciler is pure; trusted server-side code must assemble its inputs. It is not wired into the Preview HTTP server or any order execution path.
 
 Official OKX API docs: [balance](https://www.okx.com/docs-v5/en/#rest-api-account-get-balance), [positions](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions), [account configuration](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-configuration), and [leverage info](https://www.okx.com/docs-v5/en/#rest-api-account-get-leverage).
+
+## Demo risk-state provider composition
+- `src/okx-demo-risk-state-provider.js` composes the Demo-only private read adapter, public instrument/mark-price client, isolated leverage-info lookup, and pure reconciler into a server-side `getRiskState()` provider.
+- It fetches market data only for currently open allowlisted positions, checks configured isolated leverage against each position's reported leverage, and rejects mismatches.
+- A trusted strategy-loss ledger callback is mandatory and must return daily realized loss, weekly realized loss, and strategy drawdown. Missing metrics are rejected; the provider never assumes zero losses.
+- This provider is not wired into the Preview HTTP server. It is a tested composition boundary only; actual Demo credentials, secret storage, and a real account connection remain unconfigured.
