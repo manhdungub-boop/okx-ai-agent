@@ -34,9 +34,25 @@ npm test
 ```
 
 ## Authentication contract
-The host must inject `authenticateRequest(req)`. For OIDC Bearer tokens, use `createOidcBearerAuthenticator` with an explicitly configured issuer, audience, and a trusted `getJwks()` provider. The JWKS provider must use the configured issuer's trusted HTTPS JWKS endpoint, bounded caching, and key-rotation handling. Never derive a discovery/JWKS URL from JWT headers; `jku` and `x5u` are rejected. The verifier accepts RS256 only and requires a matching signing key, valid signature, issuer, audience, subject, issued-at, expiry, optional not-before, and reviewer role. Provider-specific role claim mapping must be configured explicitly.
+The host must inject `authenticateRequest(req)`. For OIDC Bearer tokens, compose `createPinnedJwksProvider` from `src/jwks-provider.js` with `createOidcBearerAuthenticator` from `src/oidc-authenticator.js`:
 
-The authenticator does not implement OIDC discovery or network fetching itself. The host remains responsible for trusted JWKS retrieval/cache policy, token revocation/introspection requirements, and CSRF protection where cookie sessions are used. The included tests generate local ephemeral RSA keys and use a synthetic issuer; they do not connect to a real identity provider. The HTTP server's current integration tests still use a fake test-only bearer token.
+```js
+const jwks = createPinnedJwksProvider({
+  issuer: process.env.OIDC_ISSUER,
+  jwksUri: process.env.OIDC_JWKS_URI
+});
+const authenticateRequest = createOidcBearerAuthenticator({
+  issuer: process.env.OIDC_ISSUER,
+  audience: process.env.OIDC_AUDIENCE,
+  getJwks: jwks.getJwks,
+  roleClaim: "roles",
+  reviewerRole: "reviewer"
+});
+```
+
+The host must set the exact issuer, audience, and HTTPS JWKS URL from its identity-provider configuration. The provider pins that URL, refuses redirects, limits response size, key count, and fetch time, caches with a bounded TTL, and performs a cooldown-limited refresh when an unknown `kid` is encountered. It accepts RSA signing keys usable for RS256 only. Never derive a discovery/JWKS URL from JWT headers; `jku` and `x5u` are rejected. The verifier requires a matching signing key, valid signature, issuer, audience, subject, issued-at, expiry, optional not-before, and reviewer role. Provider-specific role claim mapping must be configured explicitly.
+
+OIDC discovery is intentionally not implemented: the host must obtain and review the exact JWKS endpoint from its trusted IdP configuration. The host remains responsible for token revocation/introspection requirements and CSRF protection where cookie sessions are used. The included tests generate local ephemeral RSA keys and use mocked JWKS responses; they do not connect to a real identity provider. The HTTP server's current integration tests still use a fake test-only bearer token.
 
 The host must inject `getRiskState()` from trusted simulated state, not from client input. The server refuses to start without a durable ledger, authenticator, and risk-state provider. SQLite must reside on persistent storage with backups and restrictive filesystem permissions; it is not suitable as-is for ephemeral serverless filesystems or multi-host deployments.
 
