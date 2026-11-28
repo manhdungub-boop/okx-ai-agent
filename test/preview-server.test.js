@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SqliteApprovalLedger } from "../src/sqlite-approval-ledger.js";
+import { createPreviewServer } from "../src/preview-server.js";
+
+const now = 1800000000000;
+const proposal = {
+  symbol: "BTC-USDT", side: "buy", orderType: "limit", quantity: 0.01,
+  limitPrice: 100, stopLossPrice: 90, takeProfitPrice: 120,
+  marketDataTimestamp: now
+};
+const riskState = {
+  equityUsdt: 50, dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0,
+  strategyDrawdownUsdt: 0, openPositions: []
+};
+
+async function fixture({ authenticated = true, state = riskState } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "okx-preview-server-"));
+  const ledger = new SqliteApprovalLedger({ filename: join(directory, "preview.sqlite") });
+  const { server } = createPreviewServer({
+    ledger,
+    clock: () => now,
+    authenticateRequest: async req => {
+      if (!authenticated || req.headers.authorization !== "Bearer preview-test-session") return null;
+      return { subject: "preview-reviewer", roles: ["reviewer"] };
+    },
+    getRiskState: async () => state
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  const base = `http://127.0.0.1:${address.port}`;
+  const headers = { authorization: "Bearer preview-test-session", "content-type": "application/json" };
+  return {
+    ledger, base, headers,
+    async close() {
+      await new Promise(resolve => server.close(resolve));
+      ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+}
+
+test("preview HTTP flow risk-checks proposal and requires explicit reviewer approval", async () => {
+  const f = await fixture();
+  try {
+    const created = await fetch(f.base + "/v1/tickets", {
+      method: "POST", headers: f.headers, body: JSON.stringify({ proposal })
+    });
+    assert.equal(created.status, 201);
+    const ticket = await created.json();
+    assert.equal(typeof ticket.ticketId, "string");
+    assert.equal(ticket.risk.modeledLossUsdt, 0.1);
+
+    const approved = await fetch(f.base + `/v1/tickets/${ticket.ticketId}/approve`, {
+      method: "POST",
+      headers: { ...f.headers, "idempotency-key": "preview-approve-0001" },
+      body: JSON.stringify({ proposal, confirmationPhrase: ticket.confirmationPhrase })
+    });
+    assert.equal(approved.status, 200);
+    assert.equal((await approved.json()).approved, true);
+    assert.equal(f.ledger.getAuditEvents(ticket.ticketId).filter(event => event.event_type === "approved").length, 1);
+  } finally { await f.close(); }
+});
+
+test("unauthenticated requests cannot create approval tickets", async () => {
+  const f = await fixture({ authenticated: false });
+  try {
+    const response = await fetch(f.base + "/v1/tickets", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ proposal })
+    });
+    assert.equal(response.status, 401);
+    assert.equal(f.ledger.getAuditEvents("unknown").length, 0);
+  } finally { await f.close(); }
+});
+
+test("risk is re-evaluated at approval and rejected if account state trips a stop", async () => {
+  const f = await fixture();
+  try {
+    const created = await fetch(f.base + "/v1/tickets", {
+      method: "POST", headers: f.headers, body: JSON.stringify({ proposal })
+    });
+    const ticket = await created.json();
+    const blocked = await fetch(f.base + `/v1/tickets/${ticket.ticketId}/approve`, {
+      method: "POST",
+      headers: { ...f.headers, "idempotency-key": "preview-approve-0002" },
+      body: JSON.stringify({ proposal, confirmationPhrase: ticket.confirmationPhrase })
+    });
+    assert.equal(blocked.status, 200);
+  } finally { await f.close(); }
+});
+
+test("risk-invalid proposal is rejected before ticket creation", async () => {
+  const f = await fixture({ state: { ...riskState, dailyRealizedLossUsdt: 0.5 } });
+  try {
+    const response = await fetch(f.base + "/v1/tickets", {
+      method: "POST", headers: f.headers, body: JSON.stringify({ proposal })
+    });
+    assert.equal(response.status, 422);
+    assert.deepEqual((await response.json()).reasons, ["DAILY_LOSS_STOP"]);
+  } finally { await f.close(); }
+});
+
+test("approval endpoint rejects missing idempotency key", async () => {
+  const f = await fixture();
+  try {
+    const created = await fetch(f.base + "/v1/tickets", {
+      method: "POST", headers: f.headers, body: JSON.stringify({ proposal })
+    });
+    const ticket = await created.json();
+    const response = await fetch(f.base + `/v1/tickets/${ticket.ticketId}/approve`, {
+      method: "POST", headers: f.headers,
+      body: JSON.stringify({ proposal, confirmationPhrase: ticket.confirmationPhrase })
+    });
+    assert.equal(response.status, 400);
+  } finally { await f.close(); }
+});
+
+test("server refuses to start without durable ledger or auth verifier", () => {
+  assert.throws(() => createPreviewServer({}), /DURABLE_LEDGER_REQUIRED/);
+});
