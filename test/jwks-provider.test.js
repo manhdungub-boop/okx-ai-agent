@@ -82,7 +82,7 @@ test("expires cache using bounded max-age", async () => {
   const getJwks = provider(async () => {
     calls++;
     return response({ keys: [keyA] }, { cacheControl: "public, max-age=1" });
-  }, { clock: () => now, maxTtlMs: 10_000 });
+  }, { clock: () => now, ttlMs: 5_000, maxTtlMs: 10_000 });
   await getJwks.getJwks();
   now += 999;
   await getJwks.getJwks();
