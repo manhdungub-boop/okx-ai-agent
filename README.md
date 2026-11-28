@@ -92,7 +92,7 @@ const app = createPreviewServer({
 
 ## OKX Demo private account read-only adapter
 - `src/okx-demo-readonly-account-client.js` is a separate, explicitly Demo-only adapter. It refuses to initialize unless `mode === "demo"`.
-- It exposes only fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, same-time account/position risk snapshot, account configuration, and isolated leverage information for an allowlisted instrument.
+- It exposes only fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, same-time account/position risk snapshot, account configuration, isolated leverage information, and bounded closed-position history retrieval for an allowlisted instrument.
 - Every request includes the OKX Demo header `x-simulated-trading: 1`, uses the fixed official API host, signs the exact GET request path, rejects redirects, and validates HTTP/API responses and payload size.
 - Supply `apiKey`, `secretKey`, and `passphrase` from a secret manager or protected runtime environment only. Never place credentials in chat, source files, client requests, logs, or GitHub commits.
 - Create a dedicated OKX Demo API key with **Read-only** permission only. Do not grant Trade or Withdraw. The adapter contains no order placement, order cancellation, transfer, or withdrawal method.
@@ -125,6 +125,7 @@ Official OKX API docs: [account and position risk snapshot](https://www.okx.com/
 - `src/okx-demo-risk-state-provider.js` composes the Demo-only private read adapter, public instrument/mark-price client, isolated leverage-info lookup, and pure reconciler into a server-side `getRiskState()` provider.
 - It reads OKX `account-position-risk` for same-time balance/position identity and uses its `ts` with a strict 5-second freshness limit. Because that endpoint exposes a reduced position shape, it separately reads detailed positions for margin, entry, mark, and liquidation fields, then compares instrument, side, margin mode, margin currency, and contract size. Any mismatch is rejected.
 - It fetches market data only for currently open allowlisted positions, checks configured isolated leverage against each position's reported leverage, and rejects mismatches.
+- The Demo adapter also exposes read-only `getPositionsHistory()` for allowlisted SWAP instruments, with validated cursors and pagination limits. OKX documents this endpoint as a last-three-month position-history feed and defines `realizedPnl` as PnL plus fees, funding fees, liquidation penalties, and settled PnL. These records are exposed for reconciliation only; no automatic importer is enabled because repeated/partial position-history updates must not be double-counted as separate realized-PnL events.
 - A trusted strategy-loss ledger callback is mandatory and must return daily realized loss, weekly realized loss, and strategy drawdown. Missing metrics are rejected; the provider never assumes zero losses.
 - This provider is not wired into the Preview HTTP server. It is a tested composition boundary only; actual Demo credentials, secret storage, and a real account connection remain unconfigured.
 
@@ -134,5 +135,8 @@ Official OKX API docs: [account and position risk snapshot](https://www.okx.com/
 - Daily and weekly realized-loss metrics sum negative realized PnL events only (gross losses; profitable fills do not net away losses). The caller supplies explicit `dayStart`, `weekStart`, `now`, initial strategy equity, and snapshot freshness limit. No timezone or calendar boundary is silently assumed.
 - Strategy drawdown is the maximum observed peak-to-trough decline across recorded equity snapshots, including the configured initial-equity baseline. A fresh equity snapshot is mandatory; missing or stale snapshots fail closed.
 - `src/strategy-risk-metrics-provider.js` adapts this ledger to the Demo risk-state provider. The host must inject a trusted risk-window provider and must ingest verified realized-PnL and equity data from an authoritative source.
-- The ledger is not yet connected to OKX fill/history ingestion, and it is not wired into the Preview HTTP server. No exchange data is fabricated and no missing metric defaults to zero.
+- The ledger is not yet connected to OKX fill/history ingestion, and it is not wired into the Preview HTTP server. The private adapter's positions-history read is a reconciliation input only, not an automatic PnL importer. No exchange data is fabricated and no missing metric defaults to zero.
 - SQLite requires persistent storage, backups, restrictive filesystem permissions, and a single-host deployment model unless replaced with a shared transactional database. Append-only triggers protect against application-level mutation, not a privileged database administrator or filesystem tampering.
+
+
+Official OKX reference for the read-only closed-position history endpoint: [Get positions history](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions-history). The endpoint returns updated position-history records for the last three months; `realizedPnl` is an aggregate of PnL, fees, funding fees, liquidation penalties, and settled PnL. The implementation intentionally does not ingest these records automatically until cumulative/partial-close semantics are reconciled.
