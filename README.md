@@ -92,7 +92,7 @@ const app = createPreviewServer({
 
 ## OKX Demo private account read-only adapter
 - `src/okx-demo-readonly-account-client.js` is a separate, explicitly Demo-only adapter. It refuses to initialize unless `mode === "demo"`.
-- It exposes only fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, account configuration, and isolated leverage information for an allowlisted instrument.
+- It exposes only fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, same-time account/position risk snapshot, account configuration, and isolated leverage information for an allowlisted instrument.
 - Every request includes the OKX Demo header `x-simulated-trading: 1`, uses the fixed official API host, signs the exact GET request path, rejects redirects, and validates HTTP/API responses and payload size.
 - Supply `apiKey`, `secretKey`, and `passphrase` from a secret manager or protected runtime environment only. Never place credentials in chat, source files, client requests, logs, or GitHub commits.
 - Create a dedicated OKX Demo API key with **Read-only** permission only. Do not grant Trade or Withdraw. The adapter contains no order placement, order cancellation, transfer, or withdrawal method.
@@ -119,10 +119,11 @@ No real identity-provider configuration or OIDC discovery, Demo credentials or l
 - It rejects stale/missing market snapshots, mark-price divergence over 0.5%, cross margin, unsupported instruments, duplicate records, malformed values, and untrusted/non-Demo snapshots.
 - The reconciler is pure; trusted server-side code must assemble its inputs. It is not wired into the Preview HTTP server or any order execution path.
 
-Official OKX API docs: [balance](https://www.okx.com/docs-v5/en/#rest-api-account-get-balance), [positions](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions), [account configuration](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-configuration), and [leverage info](https://www.okx.com/docs-v5/en/#rest-api-account-get-leverage).
+Official OKX API docs: [account and position risk snapshot](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-and-position-risk), [balance](https://www.okx.com/docs-v5/en/#rest-api-account-get-balance), [positions](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions), [account configuration](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-configuration), and [leverage info](https://www.okx.com/docs-v5/en/#rest-api-account-get-leverage).
 
 ## Demo risk-state provider composition
 - `src/okx-demo-risk-state-provider.js` composes the Demo-only private read adapter, public instrument/mark-price client, isolated leverage-info lookup, and pure reconciler into a server-side `getRiskState()` provider.
+- It reads OKX `account-position-risk` for same-time balance/position identity and uses its `ts` with a strict 5-second freshness limit. Because that endpoint exposes a reduced position shape, it separately reads detailed positions for margin, entry, mark, and liquidation fields, then compares instrument, side, margin mode, margin currency, and contract size. Any mismatch is rejected.
 - It fetches market data only for currently open allowlisted positions, checks configured isolated leverage against each position's reported leverage, and rejects mismatches.
 - A trusted strategy-loss ledger callback is mandatory and must return daily realized loss, weekly realized loss, and strategy drawdown. Missing metrics are rejected; the provider never assumes zero losses.
 - This provider is not wired into the Preview HTTP server. It is a tested composition boundary only; actual Demo credentials, secret storage, and a real account connection remain unconfigured.
