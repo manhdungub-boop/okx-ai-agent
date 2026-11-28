@@ -59,13 +59,13 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   const combined = await client.getAccountPositionRisk();
   const config = await client.getAccountConfig();
   const leverage = await client.getLeverageInfo("BTC-USDT-SWAP");
+  const history = await client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"1700000000000",limit:50});
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
   assert.equal(combined.data[0].ts, "1799999999000");
   assert.equal(config.source, "OKX_DEMO_PRIVATE_REST");
   assert.equal(leverage.data[0].lever, "2");
-  const history = await client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"1700000000000",limit:50});
-  assert.equal(history.data.length, 1);
+  assert.equal(history.data[0].realizedPnl, "-0.125");
   assert.equal(calls.length, 6);
 
   for (const { url, options } of calls) {
@@ -88,6 +88,10 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     /instId=BTC-USDT-SWAP%2CETH-USDT-SWAP/);
   assert.match(calls.find(c => new URL(c.url).pathname.endsWith("/account-position-risk")).url,
     /instType=SWAP/);
+  const historyCall = calls.find(c => new URL(c.url).pathname.endsWith("/positions-history"));
+  assert.match(historyCall.url, /instId=BTC-USDT-SWAP/);
+  assert.match(historyCall.url, /after=1700000000000/);
+  assert.match(historyCall.url, /limit=50/);
 });
 
 test("rejects malformed atomic account-position snapshot", async () => {
@@ -109,7 +113,23 @@ test("fails closed on HTTP, content-type, and exchange API errors", async () => 
     /OKX_DEMO_API_ERROR/);
 });
 
-test("validates position-history filters and rejects untrusted history rows", async () => {\n  const client=makeClient(async()=>response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.1",type:"2"}]));\n  await assert.rejects(()=>client.getPositionsHistory({instId:"DOGE-USDT-SWAP"}),/INSTRUMENT_NOT_ALLOWED/);\n  await assert.rejects(()=>client.getPositionsHistory({instId:"BTC-USDT-SWAP",limit:101}),/INVALID_HISTORY_LIMIT/);\n  await assert.rejects(()=>client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"not-a-timestamp"}),/INVALID_HISTORY_CURSOR/);\n  const invalid=makeClient(async()=>response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"x",realizedPnl:"NaN",type:"2"}]));\n  await assert.rejects(()=>invalid.getPositionsHistory({instId:"BTC-USDT-SWAP"}),/OKX_DEMO_POSITION_HISTORY_INVALID/);\n});\n\ntest("does not expose any order, cancel, or withdrawal method", () => {
+test("validates position-history filters and rejects untrusted history rows", async () => {
+  const client = makeClient(async () => response([{
+    instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.1",type:"2"
+  }]));
+  await assert.rejects(() => client.getPositionsHistory({instId:"DOGE-USDT-SWAP"}), /INSTRUMENT_NOT_ALLOWED/);
+  await assert.rejects(() => client.getPositionsHistory({instId:"BTC-USDT-SWAP",limit:101}), /INVALID_HISTORY_LIMIT/);
+  await assert.rejects(() => client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"not-a-timestamp"}), /INVALID_HISTORY_CURSOR/);
+  const invalid = makeClient(async () => response([{
+    instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"x",realizedPnl:"NaN",type:"2"
+  }]));
+  await assert.rejects(() => invalid.getPositionsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_POSITION_HISTORY_INVALID/);
+});
+
+test("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
-  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getAccountPositionRisk", "getBalance", "getLeverageInfo", "getPositions", "getPositionsHistory"]);
+  assert.deepEqual(Object.keys(client).sort(), [
+    "getAccountConfig", "getAccountPositionRisk", "getBalance",
+    "getLeverageInfo", "getPositions", "getPositionsHistory"
+  ]);
 });
