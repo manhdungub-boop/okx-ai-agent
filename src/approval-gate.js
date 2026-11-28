@@ -56,18 +56,18 @@ export class ApprovalGate {
     if (!Number.isFinite(now)) throw new Error("INVALID_CLOCK");
     const expiresAt = now + this.ttlMs;
     if (!Number.isFinite(expiresAt)) throw new Error("INVALID_CLOCK");
-    if (this.#ledger) this.ledger.createTicket({ ticketId, fingerprint: digest, createdAt: now, expiresAt });
+    if (this.#ledger) this.#ledger.createTicket({ ticketId, fingerprint: digest, createdAt: now, expiresAt });
     else this.#tickets.set(ticketId, { fingerprint: digest, expiresAt, consumed: false });
     return { ticketId, fingerprint: digest, expiresAt, confirmationPhrase: "APPROVE " + ticketId };
   }
 
   approve({ ticketId, payload, confirmationPhrase, authContext, idempotencyKey } = {}) {
-    const ticket = this.ledger ? null : this.#tickets.get(ticketId);
-    if (!this.ledger && !ticket) return { approved: false, reason: "TICKET_NOT_FOUND" };
-    if (!this.ledger && ticket.consumed) return { approved: false, reason: "TICKET_ALREADY_USED" };
+    const ticket = this.#ledger ? null : this.#tickets.get(ticketId);
+    if (!this.#ledger && !ticket) return { approved: false, reason: "TICKET_NOT_FOUND" };
+    if (!this.#ledger && ticket.consumed) return { approved: false, reason: "TICKET_ALREADY_USED" };
     const now = this.clock();
     if (!Number.isFinite(now)) return { approved: false, reason: "INVALID_CLOCK" };
-    if (!this.ledger && now >= ticket.expiresAt) return { approved: false, reason: "TICKET_EXPIRED" };
+    if (!this.#ledger && now >= ticket.expiresAt) return { approved: false, reason: "TICKET_EXPIRED" };
 
     let principal;
     try { principal = this.#authenticatePrincipal(authContext); } catch {
@@ -82,9 +82,9 @@ export class ApprovalGate {
     try { submittedFingerprint = fingerprint(payload); } catch {
       return { approved: false, reason: "PAYLOAD_INVALID" };
     }
-    if (this.ledger) {
+    if (this.#ledger) {
       try {
-        return this.ledger.consumeTicket({
+        return this.#ledger.consumeTicket({
           ticketId, fingerprint: submittedFingerprint, confirmationPhrase,
           approvedBy: principal.subject, now, idempotencyKey: idempotencyKey ?? randomUUID()
         });
