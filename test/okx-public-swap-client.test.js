@@ -9,7 +9,7 @@ const instrument = {
 };
 const ticker = { instId, last: "60000", bidPx: "59999", askPx: "60001", ts: "1800000000000" };
 const mark = { instId, markPx: "60000", ts: "1800000000001" };
-const funding = { instId, fundingRate: "0.0001", fundingTime: "1800003600000" };
+const funding = { instId, fundingRate: "0.0001", fundingTime: "1800000000000", nextFundingTime: "1800003600000" };
 function response(data, { status = 200, code = "0", contentType = "application/json" } = {}) {
   return new Response(JSON.stringify({ code, msg: "", data }), { status, headers: { "content-type": contentType } });
 }
@@ -33,6 +33,7 @@ test("reads only allowlisted USDT linear SWAP public endpoints without credentia
   assert.equal(snapshot.contractValue, 0.01);
   assert.equal(snapshot.markPrice, 60000);
   assert.equal(snapshot.fundingRate, 0.0001);
+  assert.equal(snapshot.nextFundingTime, 1800003600000);
   assert.equal(snapshot.marketDataTimestamp, 1800000000000);
   assert.equal(snapshot.authenticated, false);
   assert.equal(calls.length, 4);
