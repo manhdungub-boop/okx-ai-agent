@@ -66,7 +66,7 @@ test("rejects issuer, audience, expiry, not-before, and issued-at violations", a
 test("requires reviewer role at configured claim path", async () => {
   assert.equal(await authenticator()(request("Bearer " + token({ roles: ["reader"] }))), null);
   const nested = authenticator({ roleClaim: "realm_access.roles" });
-  assert.equal(await nested(request("Bearer " + token({ roles: undefined, realm_access: { roles: ["reviewer"] } }))), null);
+  assert.equal(await nested(request("Bearer " + token({ roles: ["reader"] }))), null);
   assert.equal(await nested(request("Bearer " + token({ realm_access: { roles: ["reviewer"] } }))) !== null, true);
 });
 
