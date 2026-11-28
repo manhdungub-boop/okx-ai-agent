@@ -22,7 +22,10 @@ function canonicalize(value, seen = new Set()) {
   }
 }
 
-const fingerprint = value => createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
+const fingerprint = value => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_PAYLOAD");
+  return createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
+};
 const sameFingerprint = (a, b) => {
   if (typeof a !== "string" || typeof b !== "string" || !/^[a-f0-9]{64}$/.test(a) || !/^[a-f0-9]{64}$/.test(b)) return false;
   return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
