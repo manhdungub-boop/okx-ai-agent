@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/risk-engine.js && node --check src/futures-risk-engine.js && node --check src/approval-gate.js && node --check src/sqlite-approval-ledger.js && node --check src/preview-server.js && node --check src/oidc-authenticator.js && node --check src/jwks-provider.js"
+    "check": "node --check src/risk-engine.js && node --check src/futures-risk-engine.js && node --check src/okx-public-swap-client.js && node --check src/approval-gate.js && node --check src/sqlite-approval-ledger.js && node --check src/preview-server.js && node --check src/oidc-authenticator.js && node --check src/jwks-provider.js"
   },
   "engines": {
     "node": ">=22"
