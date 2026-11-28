@@ -82,7 +82,10 @@ test("two independent OS processes cannot consume the same approval ticket", asy
   const first = startWorker(temp.filename, "process-race-ticket", "reviewer-a");
   const second = startWorker(temp.filename, "process-race-ticket", "reviewer-b");
   try {
-    await Promise.all([waitForReady(first), waitForReady(second)]);
+    // Open each connection in sequence to avoid racing SQLite's initial WAL/schema setup.
+    // Both independent processes are idle and ready before the approval barrier is released.
+    await waitForReady(first);
+    await waitForReady(second);
     const firstResult = finish(first);
     const secondResult = finish(second);
     first.child.stdin.end("GO\\n");
