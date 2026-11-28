@@ -26,6 +26,23 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
  async function getPositions(){const q=new URLSearchParams({instType:"SWAP",instId:ALLOWED.join(",")});const data=await requestJson(ctx,"/api/v5/account/positions?"+q);if(data.some(r=>!r||!ALLOWED.includes(r.instId)))fail("OKX_DEMO_POSITIONS_INVALID");return tagged(data);}
  async function getAccountPositionRisk(){const data=await requestJson(ctx,"/api/v5/account/account-position-risk?instType=SWAP");if(data.length!==1||!data[0]||!Array.isArray(data[0].balData)||!Array.isArray(data[0].posData)||typeof data[0].ts!=="string"||!/^\d+$/.test(data[0].ts))fail("OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID");return tagged(data);}
  async function getAccountConfig(){const data=await requestJson(ctx,"/api/v5/account/config");if(data.length!==1||!data[0])fail("OKX_DEMO_ACCOUNT_CONFIG_INVALID");return tagged(data);}
+ async function getPositionsHistory({instId,after,before,limit=100}={}){
+  if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
+  for(const cursor of [after,before])if(cursor!==undefined&&(typeof cursor!=="string"||!/^\\d{1,16}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
+  if(after!==undefined&&before!==undefined&&Number(after)>=Number(before))fail("INVALID_HISTORY_RANGE");
+  const params=new URLSearchParams({instType:"SWAP",instId,limit:String(limit)});
+  if(after!==undefined)params.set("after",after);
+  if(before!==undefined)params.set("before",before);
+  const data=await requestJson(ctx,"/api/v5/account/positions-history?"+params);
+  for(const row of data){
+   if(!row||row.instType!=="SWAP"||row.instId!==instId||typeof row.posId!=="string"||!row.posId||
+      typeof row.uTime!=="string"||!/^\\d+$/.test(row.uTime)||
+      typeof row.realizedPnl!=="string"||!row.realizedPnl.trim()||!Number.isFinite(Number(row.realizedPnl))||
+      !["1","2","3","4","5","6"].includes(row.type))fail("OKX_DEMO_POSITION_HISTORY_INVALID");
+  }
+  return tagged(data);
+ }
  async function getLeverageInfo(instId){if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");const q=new URLSearchParams({instId,mgnMode:"isolated"});const data=await requestJson(ctx,"/api/v5/account/leverage-info?"+q);if(!data.length||data.some(r=>!r||r.instId!==instId||r.mgnMode!=="isolated"||!["long","short","net"].includes(r.posSide)))fail("OKX_DEMO_LEVERAGE_INFO_INVALID");return tagged(data);}
- return Object.freeze({getBalance,getPositions,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
+ return Object.freeze({getBalance,getPositions,getPositionsHistory,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
 }
