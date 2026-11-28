@@ -29,7 +29,7 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
  async function getPositionsHistory({instId,after,before,limit=100}={}){
   if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");
   if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
-  for(const cursor of [after,before])if(cursor!==undefined&&(typeof cursor!=="string"||!/^\\d{1,16}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
+  for(const cursor of [after,before])if(cursor!==undefined&&(typeof cursor!=="string"||!/^\d{1,16}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
   if(after!==undefined&&before!==undefined&&Number(after)>=Number(before))fail("INVALID_HISTORY_RANGE");
   const params=new URLSearchParams({instType:"SWAP",instId,limit:String(limit)});
   if(after!==undefined)params.set("after",after);
@@ -37,7 +37,7 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   const data=await requestJson(ctx,"/api/v5/account/positions-history?"+params);
   for(const row of data){
    if(!row||row.instType!=="SWAP"||row.instId!==instId||typeof row.posId!=="string"||!row.posId||
-      typeof row.uTime!=="string"||!/^\\d+$/.test(row.uTime)||
+      typeof row.uTime!=="string"||!/^\d+$/.test(row.uTime)||
       typeof row.realizedPnl!=="string"||!row.realizedPnl.trim()||!Number.isFinite(Number(row.realizedPnl))||
       !["1","2","3","4","5","6"].includes(row.type))fail("OKX_DEMO_POSITION_HISTORY_INVALID");
   }
