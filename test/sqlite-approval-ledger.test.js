@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { SqliteApprovalLedger } from "../src/sqlite-approval-ledger.js";
 
 const fingerprint = "a".repeat(64);
@@ -33,7 +34,6 @@ test("ticket and append-only audit survive closing and reopening the database", 
   }).reason, "TICKET_ALREADY_USED");
   const events = ledger.getAuditEvents("ticket-1");
   assert.deepEqual(events.map(event => event.event_type), ["created", "approved", "replay"]);
-  assert.throws(() => ledger.#db);
   ledger.close();
   rmSync(temp.directory, { recursive: true, force: true });
 });
@@ -100,7 +100,6 @@ test("database schema blocks audit update and deletion", () => {
   const events = ledger.getAuditEvents("ticket-audit");
   assert.equal(events.length, 1);
   // Exercise the append-only invariant through a separate SQLite connection.
-  const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(temp.filename);
   assert.throws(() => db.prepare("UPDATE approval_audit SET actor = 'tampered' WHERE ticket_id = ?").run("ticket-audit"));
   assert.throws(() => db.prepare("DELETE FROM approval_audit WHERE ticket_id = ?").run("ticket-audit"));
