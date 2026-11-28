@@ -50,6 +50,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     if (path.endsWith("/account-position-risk")) return response([{ts:"1799999999000",balData:[],posData:[]}]);
     if (path.endsWith("/config")) return response([{ acctLv: "2", posMode: "long_short_mode" }]);
     if (path.endsWith("/leverage-info")) return response([{ instId: "BTC-USDT-SWAP", mgnMode: "isolated", posSide: "long", lever: "2" }]);
+    if (path.endsWith("/positions-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.125",type:"2"}]);
     throw new Error("UNEXPECTED_ENDPOINT");
   });
 
@@ -63,7 +64,9 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.equal(combined.data[0].ts, "1799999999000");
   assert.equal(config.source, "OKX_DEMO_PRIVATE_REST");
   assert.equal(leverage.data[0].lever, "2");
-  assert.equal(calls.length, 5);
+  const history = await client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"1700000000000",limit:50});
+  assert.equal(history.data.length, 1);
+  assert.equal(calls.length, 6);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -106,7 +109,7 @@ test("fails closed on HTTP, content-type, and exchange API errors", async () => 
     /OKX_DEMO_API_ERROR/);
 });
 
-test("does not expose any order, cancel, or withdrawal method", () => {
+test("validates position-history filters and rejects untrusted history rows", async () => {\n  const client=makeClient(async()=>response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.1",type:"2"}]));\n  await assert.rejects(()=>client.getPositionsHistory({instId:"DOGE-USDT-SWAP"}),/INSTRUMENT_NOT_ALLOWED/);\n  await assert.rejects(()=>client.getPositionsHistory({instId:"BTC-USDT-SWAP",limit:101}),/INVALID_HISTORY_LIMIT/);\n  await assert.rejects(()=>client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"not-a-timestamp"}),/INVALID_HISTORY_CURSOR/);\n  const invalid=makeClient(async()=>response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"x",realizedPnl:"NaN",type:"2"}]));\n  await assert.rejects(()=>invalid.getPositionsHistory({instId:"BTC-USDT-SWAP"}),/OKX_DEMO_POSITION_HISTORY_INVALID/);\n});\n\ntest("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
-  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getAccountPositionRisk", "getBalance", "getLeverageInfo", "getPositions"]);
+  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getAccountPositionRisk", "getBalance", "getLeverageInfo", "getPositions", "getPositionsHistory"]);
 });
