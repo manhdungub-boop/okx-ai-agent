@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createOkxDemoRiskStateProvider} from "../src/okx-demo-risk-state-provider.js";
 const now=1800000000000;
-const balance={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{details:[{ccy:"USDT",eq:"48.5"}]}]};
-const positions={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{instType:"SWAP",instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",pos:"0.01",lever:"2",margin:"5",liqPx:"57000",avgPx:"60000",markPx:"61000"}]};
+const accountPositionRisk={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{ts:String(now-1000),balData:[{ccy:"USDT",eq:"48.5"}],posData:[{instType:"SWAP",instId:"BTC-USDT-SWAP",ccy:"USDT",mgnMode:"isolated",posSide:"long",pos:"0.01",lever:"2",margin:"5",liqPx:"57000",avgPx:"60000",markPx:"61000"}]}]};
 const accountConfig={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{acctLv:"2",posMode:"long_short_mode"}]};
 const leverage={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",lever:"2"}]};
 const instrument={instrumentId:"BTC-USDT-SWAP",contractType:"linear",settlementCurrency:"USDT",contractValue:0.01};
@@ -11,13 +10,13 @@ const snapshot={instrumentId:"BTC-USDT-SWAP",markPrice:61000,marketDataTimestamp
 const metrics={dailyRealizedLossUsdt:0.1,weeklyRealizedLossUsdt:0.2,strategyDrawdownUsdt:0.3};
 function clients(overrides={}){
  const calls=[];
- const accountClient={getBalance:async()=>balance,getPositions:async()=>positions,getAccountConfig:async()=>accountConfig,getLeverageInfo:async id=>{calls.push("lev:"+id);return leverage},...overrides.accountClient};
+ const accountClient={getAccountPositionRisk:async()=>accountPositionRisk,getAccountConfig:async()=>accountConfig,getLeverageInfo:async id=>{calls.push("lev:"+id);return leverage},...overrides.accountClient};
  const publicClient={getInstrument:async id=>{calls.push("instrument:"+id);return instrument},getMarketSnapshot:async id=>{calls.push("market:"+id);return snapshot},...overrides.publicClient};
  return {accountClient,publicClient,calls};
 }
-test("composes Demo account, public market, leverage and strategy-loss snapshots",async()=>{
+test("composes one timestamped Demo account/position snapshot with public market and strategy-loss data",async()=>{
  const c=clients();const provider=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
- const state=await provider();assert.equal(state.equityUsdt,48.5);assert.equal(state.openPositions.length,1);assert.equal(state.dailyRealizedLossUsdt,0.1);assert.equal(state.strategyDrawdownUsdt,0.3);assert.deepEqual(c.calls.sort(),["instrument:BTC-USDT-SWAP","lev:BTC-USDT-SWAP","market:BTC-USDT-SWAP"]);
+ const state=await provider();assert.equal(state.equityUsdt,48.5);assert.equal(state.openPositions.length,1);assert.equal(state.dailyRealizedLossUsdt,0.1);assert.equal(state.strategyDrawdownUsdt,0.3);assert.equal(state.accountSnapshotTimestamp,now-1000);assert.deepEqual(c.calls.sort(),["instrument:BTC-USDT-SWAP","lev:BTC-USDT-SWAP","market:BTC-USDT-SWAP"]);
 });
 test("does not initialize for Live or missing strategy ledger",()=>{
  const c=clients();assert.throws(()=>createOkxDemoRiskStateProvider({mode:"live",...c,getStrategyRiskMetrics:async()=>metrics}),/DEMO_MODE_REQUIRED/);
@@ -33,7 +32,15 @@ test("fails closed when account leverage differs from configured position levera
  await assert.rejects(()=>p(),/LEVERAGE_CONFIGURATION_MISMATCH/);
 });
 test("empty account positions do not trigger per-instrument market or leverage requests",async()=>{
- const c=clients({accountClient:{getPositions:async()=>({...positions,data:[]})}});
+ const c=clients({accountClient:{getAccountPositionRisk:async()=>({...accountPositionRisk,data:[{...accountPositionRisk.data[0],posData:[]}]})}});
  const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
  const s=await p();assert.equal(s.openPositions.length,0);assert.deepEqual(c.calls,[]);
+});
+test("rejects stale, future-dated and malformed account-position snapshots",async()=>{
+ const stale=clients({accountClient:{getAccountPositionRisk:async()=>({...accountPositionRisk,data:[{...accountPositionRisk.data[0],ts:String(now-5001)}]})}});
+ const p1=createOkxDemoRiskStateProvider({mode:"demo",...stale,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
+ await assert.rejects(()=>p1(),/ACCOUNT_POSITION_SNAPSHOT_STALE/);
+ const future=clients({accountClient:{getAccountPositionRisk:async()=>({...accountPositionRisk,data:[{...accountPositionRisk.data[0],ts:String(now+1)}]})}});
+ const p2=createOkxDemoRiskStateProvider({mode:"demo",...future,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
+ await assert.rejects(()=>p2(),/ACCOUNT_POSITION_SNAPSHOT_STALE/);
 });
