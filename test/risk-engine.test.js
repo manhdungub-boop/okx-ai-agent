@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateProposal } from "../src/risk-engine.js";
+import { DEFAULT_POLICY, evaluateProposal } from "../src/risk-engine.js";
 
 const now = 1800000000000;
 const proposal = {
@@ -40,7 +40,7 @@ test("invalid stop loss rejected", () => assert.equal(evaluate({ ...proposal, st
 test("reward/risk below policy rejected", () => assert.equal(evaluate({ ...proposal, takeProfitPrice: 105 }).reasons[0], "REWARD_RISK_TOO_LOW"));
 
 test("invalid policy rejected before proposal evaluation", () => {
-  const invalidPolicy = { ...((awaitlessDefaultPolicy())) };
+  const invalidPolicy = { ...DEFAULT_POLICY };
   invalidPolicy.capitalUsdt = NaN;
   assert.equal(evaluateProposal(proposal, state, invalidPolicy, now).reasons[0], "INVALID_POLICY");
 });
