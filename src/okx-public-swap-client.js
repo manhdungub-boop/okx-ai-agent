@@ -98,7 +98,7 @@ export function createOkxPublicSwapClient({ fetchImpl = globalThis.fetch, timeou
       askPrice: numeric(ticker.askPx),
       markPrice: numeric(mark.markPx),
       fundingRate,
-      nextFundingTime: Number(funding.fundingTime),
+      nextFundingTime: Number(funding.nextFundingTime),
       marketDataTimestamp: Math.min(tickerTs, markTs),
       source: "OKX_PUBLIC_REST",
       authenticated: false
