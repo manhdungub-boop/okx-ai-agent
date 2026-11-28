@@ -88,7 +88,7 @@ export function createOkxPublicSwapClient({ fetchImpl = globalThis.fetch, timeou
     const tickerTs = numeric(ticker.ts, "OKX_MARKET_TIMESTAMP_INVALID");
     const markTs = numeric(mark.ts, "OKX_MARKET_TIMESTAMP_INVALID");
     const fundingRate = Number(funding.fundingRate);
-    if (!Number.isFinite(fundingRate) || typeof funding.fundingTime !== "string" || !/^\d+$/.test(funding.fundingTime)) {
+    if (!Number.isFinite(fundingRate) || typeof funding.nextFundingTime !== "string" || !/^\d+$/.test(funding.nextFundingTime)) {
       fail("OKX_FUNDING_DATA_INVALID");
     }
     return Object.freeze({
