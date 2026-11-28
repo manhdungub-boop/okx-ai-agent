@@ -36,6 +36,7 @@ const sameFingerprint = (a, b) => {
 export class ApprovalGate {
   #tickets = new Map();
   #authenticatePrincipal;
+  #ledger;
 
   constructor({ ttlMs = 60000, maxTtlMs = 300000, clock = () => Date.now(), authenticatePrincipal = () => null, ledger = null } = {}) {
     if (!Number.isInteger(ttlMs) || !Number.isInteger(maxTtlMs) || ttlMs < 1 || maxTtlMs < 1 || ttlMs > maxTtlMs) throw new Error("INVALID_TTL");
@@ -44,7 +45,7 @@ export class ApprovalGate {
     this.clock = clock;
     if (ledger !== null && (!ledger || typeof ledger.createTicket !== "function" || typeof ledger.consumeTicket !== "function")) throw new Error("INVALID_LEDGER");
     this.#authenticatePrincipal = authenticatePrincipal;
-    this.ledger = ledger;
+    this.#ledger = ledger;
   }
 
   createTicket(payload) {
@@ -55,7 +56,7 @@ export class ApprovalGate {
     if (!Number.isFinite(now)) throw new Error("INVALID_CLOCK");
     const expiresAt = now + this.ttlMs;
     if (!Number.isFinite(expiresAt)) throw new Error("INVALID_CLOCK");
-    if (this.ledger) this.ledger.createTicket({ ticketId, fingerprint: digest, createdAt: now, expiresAt });
+    if (this.#ledger) this.ledger.createTicket({ ticketId, fingerprint: digest, createdAt: now, expiresAt });
     else this.#tickets.set(ticketId, { fingerprint: digest, expiresAt, consumed: false });
     return { ticketId, fingerprint: digest, expiresAt, confirmationPhrase: "APPROVE " + ticketId };
   }
