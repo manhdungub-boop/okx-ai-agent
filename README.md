@@ -1,111 +1,22 @@
-# OKX AI Agent — isolated project
-
-This is a standalone private repository and is unrelated to AI Thực Chiến. Do not share repositories, Workers, databases, DNS, secrets, deployment lifecycles, or infrastructure between them.
-
-## Current Preview scope
-- Deterministic Risk Engine for simulated order proposals.
-- Human Approval Gate with canonical payload fingerprint, exact confirmation phrase, expiry, and trusted identity resolver.
-- Optional SQLite approval ledger with transactional single-use consumption, idempotency keys, and append-only audit triggers.
-- Preview-only HTTP server factory in `src/preview-server.js`. It requires an injected durable ledger, a trusted request authenticator, and a trusted risk-state provider. It re-evaluates risk at ticket creation and immediately before approval.
-- Fail-closed OIDC/JWT Bearer verifier in `src/oidc-authenticator.js`: RS256 only, pinned issuer and audience, signature verification against an injected trusted JWKS provider, expiry/time checks, and reviewer-role enforcement.
-- GitHub Actions checks on Preview branches and pull requests.
-
-The HTTP server is a library module only. It is not listening, deployed, or exposed to the Internet by this repository. A host application must explicitly instantiate it and call `listen()`.
-
-## Initial simulation guardrails
-- Simulated equity ceiling: 50 USDT
-- Maximum modeled loss per proposal: 0.25 USDT
-- Daily / weekly realized-loss stops: 0.50 / 1.00 USDT
-- Strategy drawdown stop: 2.50 USDT
-- Maximum concurrent positions: 2
-- Per-position notional cap: 25 USDT
-- Aggregate exposure cap: 50 USDT
-- Spot BTC-USDT and ETH-USDT only; Buy / Limit only
-- Minimum gross reward-to-risk: 1.5
-- Market data freshness: 30 seconds
-
-These are initial engineering assumptions for simulation, not financial advice, exchange fee estimates, or a promise of returns.
-
-## Run checks
-Requires Node.js 22 or newer:
-```sh
-npm run check
-npm test
-```
-
-## Authentication contract
-The host must inject `authenticateRequest(req)`. For OIDC Bearer tokens, compose `createPinnedJwksProvider` from `src/jwks-provider.js` with `createOidcBearerAuthenticator` from `src/oidc-authenticator.js`:
-
-```js
-const jwks = createPinnedJwksProvider({
-  issuer: process.env.OIDC_ISSUER,
-  jwksUri: process.env.OIDC_JWKS_URI
-});
-const authenticateRequest = createOidcBearerAuthenticator({
-  issuer: process.env.OIDC_ISSUER,
-  audience: process.env.OIDC_AUDIENCE,
-  getJwks: jwks.getJwks,
-  roleClaim: "roles",
-  reviewerRole: "reviewer"
-});
-```
-
-The host must set the exact issuer, audience, and HTTPS JWKS URL from its identity-provider configuration. The provider pins that URL, refuses redirects, limits response size, key count, and fetch time, caches with a bounded TTL, and performs a cooldown-limited refresh when an unknown `kid` is encountered. It accepts RSA signing keys usable for RS256 only. Never derive a discovery/JWKS URL from JWT headers; `jku` and `x5u` are rejected. The verifier requires a matching signing key, valid signature, issuer, audience, subject, issued-at, expiry, optional not-before, and reviewer role. Provider-specific role claim mapping must be configured explicitly.
-
-OIDC discovery is intentionally not implemented: the host must obtain and review the exact JWKS endpoint from its trusted IdP configuration. The host remains responsible for token revocation/introspection requirements and CSRF protection where cookie sessions are used. The included tests generate local ephemeral RSA keys and use mocked JWKS responses; they do not connect to a real identity provider. The HTTP server's current integration tests still use a fake test-only bearer token.
-
-The host must inject `getRiskState()` from trusted simulated state, not from client input. The server refuses to start without a durable ledger, authenticator, and risk-state provider. SQLite must reside on persistent storage with backups and restrictive filesystem permissions; it is not suitable as-is for ephemeral serverless filesystems or multi-host deployments.
-
-## Futures Preview guardrails (isolated, simulated only)
-- Separate evaluator: `src/futures-risk-engine.js`; the existing Spot evaluator remains unchanged.
-- USDT-margined linear contract assumptions only; allowlisted instruments: BTC-USDT-SWAP and ETH-USDT-SWAP.
-- Isolated margin only; cross margin is rejected.
-- Maximum leverage: 2x; Limit proposals only.
-- Simulated equity ceiling: 50 USDT; per-position notional cap: 25 USDT; aggregate exposure cap: 50 USDT.
-- Modeled stop loss includes configurable round-trip fee and funding reserves; default reserve rates are conservative engineering placeholders, not live exchange fee/funding data.
-- Protective stop must remain beyond the supplied liquidation price by at least 2% of entry price. The liquidation price must come from a trusted simulated position/risk source; client-supplied values must never be trusted.
-- The evaluator does not calculate OKX's authoritative liquidation price, submit orders, read private account data, or connect to OKX. It can be injected into the Preview HTTP Approval Gate through the `evaluateRisk` dependency; the gate runs it both when creating a ticket and immediately before approval.
-- Futures tests are isolated and do not enable execution. Live trading remains out of scope.
-
-Example Preview wiring for Futures (the host must supply a trusted simulated risk-state provider):
-```js
-import { createPreviewServer } from "./src/preview-server.js";
-import { evaluateFuturesProposal, DEFAULT_FUTURES_POLICY } from "./src/futures-risk-engine.js";
-
-const app = createPreviewServer({
-  ledger,
-  authenticateRequest,
-  getRiskState,
-  policy: DEFAULT_FUTURES_POLICY,
-  evaluateRisk: evaluateFuturesProposal
-});
-// Explicit reviewer approval is still required. This server does not submit an exchange order.
-```
-
-## OKX public USDT-SWAP market data
-- `src/okx-public-swap-client.js` reads the public instruments, ticker, mark-price, and funding-rate endpoints without API credentials.
-- It accepts only BTC-USDT-SWAP and ETH-USDT-SWAP, and rejects contracts that are not live, linear, and USDT-settled.
-- It validates exchange response codes, JSON content type, response size, numeric fields, and request timeout; redirects are rejected.
-- It returns contract value/currency, lot/minimum/tick sizes, last/bid/ask/mark prices, funding rate, next funding time, and the oldest market-data timestamp.
-- This adapter is read-only public market data. It does not read account balances or positions, authenticate, submit/cancel orders, or distinguish demo from live account state.
-- Public market data is not a Demo account connection. Do not use its snapshot as trusted account equity, open-position state, or an authoritative liquidation price.
-
-## OKX Demo private account read-only adapter
-- `src/okx-demo-readonly-account-client.js` is a separate, explicitly Demo-only adapter. It refuses to initialize unless `mode === "demo"`.
-- It exposes exactly three fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, and account configuration.
-- Every request includes the OKX Demo header `x-simulated-trading: 1`, uses the fixed official API host, signs the exact GET request path, rejects redirects, and validates HTTP/API responses and payload size.
-- Supply `apiKey`, `secretKey`, and `passphrase` from a secret manager or protected runtime environment only. Never place credentials in chat, source files, client requests, logs, or GitHub commits.
-- Create a dedicated OKX Demo API key with **Read-only** permission only. Do not grant Trade or Withdraw. The adapter contains no order placement, order cancellation, transfer, or withdrawal method.
-- This module is not wired into the Preview HTTP server and does not start network requests on import. It has not been tested against a real Demo account. Account data returned by OKX must be validated and reconciled before it can be used as trusted Risk Engine state.
-
-Official endpoint references:
-- OKX [Get instruments](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-instruments)
-- OKX [Get ticker](https://www.okx.com/docs-v5/en/#rest-api-market-data-get-ticker)
-- OKX [Get mark price](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-mark-price)
-- OKX [Get funding rate](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-funding-rate)
-- OKX [Get account balance](https://www.okx.com/docs-v5/en/#rest-api-account-get-balance)
-- OKX [Get positions](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions)
-- OKX [Get account configuration](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-configuration)
-
-## Explicitly not implemented
-No real identity-provider configuration or OIDC discovery, Demo credentials or live account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. The Preview HTTP server does not submit orders. Production remains disabled.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {buildOkxDemoFuturesRiskState} from "../src/okx-demo-risk-state.js";
+const now=1800000000000;
+const balance={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{totalEq:"9999",details:[{ccy:"BTC",eq:"1"},{ccy:"USDT",eq:"48.5"}]}]};
+const positions={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{instType:"SWAP",instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",pos:"0.01",lever:"2",margin:"5",liqPx:"57000",avgPx:"60000",markPx:"61000"}]};
+const accountConfig={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{acctLv:"2",posMode:"long_short_mode"}]};
+const instruments={"BTC-USDT-SWAP":{instrumentId:"BTC-USDT-SWAP",contractType:"linear",settlementCurrency:"USDT",contractValue:0.01}};
+const marketSnapshots={"BTC-USDT-SWAP":{instrumentId:"BTC-USDT-SWAP",markPrice:61000,marketDataTimestamp:now-1000}};
+function run(o={}){return buildOkxDemoFuturesRiskState({mode:"demo",balance,positions,accountConfig,instruments,marketSnapshots,now,...o});}
+test("maps USDT equity and isolated positions into Futures Risk Engine state",()=>{const s=run();assert.equal(s.equityUsdt,48.5);assert.equal(s.openPositions[0].notionalUsdt,6.1);assert.equal(s.openPositions[0].marginUsdt,5);assert.equal(s.positionRisk[0].side,"long");assert.equal(s.positionRisk[0].liquidationPrice,57000);});
+test("accepts empty positions",()=>{const s=run({positions:{...positions,data:[]}});assert.deepEqual(s.openPositions,[]);assert.equal(s.totalExposureUsdt,0);});
+test("rejects live mode and untrusted snapshots",()=>{assert.throws(()=>run({mode:"live"}),/DEMO_MODE_REQUIRED/);assert.throws(()=>run({balance:{...balance,mode:"live"}}),/UNTRUSTED_BALANCE_SNAPSHOT/);assert.throws(()=>run({positions:{...positions,readOnly:false}}),/UNTRUSTED_POSITIONS_SNAPSHOT/);});
+test("uses USDT eq rather than USD totalEq",()=>assert.equal(run().equityUsdt,48.5));
+test("rejects missing or duplicate USDT rows",()=>{assert.throws(()=>run({balance:{...balance,data:[{details:[]}]}}),/USDT_EQUITY_MISSING_OR_AMBIGUOUS/);assert.throws(()=>run({balance:{...balance,data:[{details:[{ccy:"USDT",eq:"1"},{ccy:"USDT",eq:"2"}]}]}}),/USDT_EQUITY_MISSING_OR_AMBIGUOUS/);});
+test("rejects unsupported account mode",()=>assert.throws(()=>run({accountConfig:{...accountConfig,data:[{acctLv:"3",posMode:"net_mode"}]}}),/OKX_ACCOUNT_MODE_NOT_SUPPORTED/));
+test("rejects cross margin, excessive leverage and missing liquidation price",()=>{assert.throws(()=>run({positions:{...positions,data:[{...positions.data[0],mgnMode:"cross"}]}}),/CROSS_MARGIN_POSITION_BLOCKED/);assert.throws(()=>run({positions:{...positions,data:[{...positions.data[0],lever:"3"}]}}),/POSITION_LEVERAGE_LIMIT/);assert.throws(()=>run({positions:{...positions,data:[{...positions.data[0],liqPx:""}]}}),/OKX_DEMO_RISK_STATE_INVALID/);});
+test("normalizes signed net-mode short position",()=>{const s=run({positions:{...positions,data:[{...positions.data[0],posSide:"net",pos:"-0.01"}]},accountConfig:{...accountConfig,data:[{acctLv:"2",posMode:"net_mode"}]}});assert.equal(s.positionRisk[0].side,"short");assert.equal(s.positionRisk[0].contracts,0.01);});
+test("rejects unsupported instruments and inverse metadata",()=>{assert.throws(()=>run({positions:{...positions,data:[{...positions.data[0],instId:"DOGE-USDT-SWAP"}]}}),/UNSUPPORTED_OPEN_POSITION/);assert.throws(()=>run({instruments:{"BTC-USDT-SWAP":{...instruments["BTC-USDT-SWAP"],contractType:"inverse"}}}),/INSTRUMENT_METADATA_UNTRUSTED/);});
+test("rejects stale snapshots and mark-price divergence",()=>{assert.throws(()=>run({marketSnapshots:{"BTC-USDT-SWAP":{...marketSnapshots["BTC-USDT-SWAP"],marketDataTimestamp:now-30001}}}),/MARKET_SNAPSHOT_STALE/);assert.throws(()=>run({marketSnapshots:{"BTC-USDT-SWAP":{...marketSnapshots["BTC-USDT-SWAP"],markPrice:50000}}}),/POSITION_MARK_PRICE_DIVERGENCE/);});
+test("rejects duplicate rows and malformed numbers",()=>{assert.throws(()=>run({positions:{...positions,data:[positions.data[0],positions.data[0]]}}),/DUPLICATE_POSITION_RECORD/);assert.throws(()=>run({positions:{...positions,data:[{...positions.data[0],margin:"NaN"}]}}),/OKX_DEMO_RISK_STATE_INVALID/);});
+test("rejects missing market metadata",()=>{assert.throws(()=>run({instruments:{}}),/INSTRUMENT_METADATA_UNTRUSTED/);assert.throws(()=>run({marketSnapshots:{}}),/MARKET_SNAPSHOT_MISSING/);});

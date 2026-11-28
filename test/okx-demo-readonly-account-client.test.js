@@ -48,16 +48,19 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     if (path.endsWith("/balance")) return response([{ details: [], totalEq: "50" }]);
     if (path.endsWith("/positions")) return response([{ instId: "BTC-USDT-SWAP", pos: "0" }]);
     if (path.endsWith("/config")) return response([{ acctLv: "2", posMode: "long_short_mode" }]);
+    if (path.endsWith("/leverage-info")) return response([{ instId: "BTC-USDT-SWAP", mgnMode: "isolated", posSide: "long", lever: "2" }]);
     throw new Error("UNEXPECTED_ENDPOINT");
   });
 
   const balance = await client.getBalance();
   const positions = await client.getPositions();
   const config = await client.getAccountConfig();
+  const leverage = await client.getLeverageInfo("BTC-USDT-SWAP");
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
   assert.equal(config.source, "OKX_DEMO_PRIVATE_REST");
-  assert.equal(calls.length, 3);
+  assert.equal(leverage.data[0].lever, "2");
+  assert.equal(calls.length, 4);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -95,5 +98,5 @@ test("fails closed on HTTP, content-type, and exchange API errors", async () => 
 
 test("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
-  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getBalance", "getPositions"]);
+  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getBalance", "getLeverageInfo", "getPositions"]);
 });
