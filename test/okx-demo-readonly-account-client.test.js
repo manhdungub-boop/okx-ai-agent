@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { createOkxDemoReadOnlyAccountClient } from "../src/okx-demo-readonly-account-client.js";
+
+const FIXED_TIME = new Date("2026-11-28T21:30:00.000Z");
+const API_KEY = "demo-key";
+const SECRET = "demo-secret";
+const PASSPHRASE = "demo-passphrase";
+
+function response(data, { status = 200, code = "0", contentType = "application/json" } = {}) {
+  return new Response(JSON.stringify({ code, msg: "", data }), {
+    status, headers: { "content-type": contentType }
+  });
+}
+
+function makeClient(fetchImpl) {
+  return createOkxDemoReadOnlyAccountClient({
+    mode: "demo", apiKey: API_KEY, secretKey: SECRET, passphrase: PASSPHRASE,
+    fetchImpl, clock: () => FIXED_TIME
+  });
+}
+
+test("refuses live or unspecified mode before any network request", async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return response([]); };
+  assert.throws(() => createOkxDemoReadOnlyAccountClient({
+    mode: "live", apiKey: API_KEY, secretKey: SECRET, passphrase: PASSPHRASE, fetchImpl
+  }), /DEMO_MODE_REQUIRED/);
+  assert.throws(() => createOkxDemoReadOnlyAccountClient({
+    apiKey: API_KEY, secretKey: SECRET, passphrase: PASSPHRASE, fetchImpl
+  }), /DEMO_MODE_REQUIRED/);
+  assert.equal(calls, 0);
+});
+
+test("requires all credentials and valid configuration", () => {
+  assert.throws(() => createOkxDemoReadOnlyAccountClient({ mode: "demo" }), /OKX_DEMO_CREDENTIALS_REQUIRED/);
+  assert.throws(() => createOkxDemoReadOnlyAccountClient({
+    mode: "demo", apiKey: API_KEY, secretKey: SECRET, passphrase: PASSPHRASE, timeoutMs: 50
+  }), /INVALID_OKX_DEMO_CLIENT_CONFIGURATION/);
+});
+
+test("signs GET requests and forces the Demo header for read-only account endpoints", async () => {
+  const calls = [];
+  const client = makeClient(async (url, options) => {
+    calls.push({ url, options });
+    const path = new URL(url).pathname;
+    if (path.endsWith("/balance")) return response([{ details: [], totalEq: "50" }]);
+    if (path.endsWith("/positions")) return response([{ instId: "BTC-USDT-SWAP", pos: "0" }]);
+    if (path.endsWith("/config")) return response([{ acctLv: "2", posMode: "long_short_mode" }]);
+    throw new Error("UNEXPECTED_ENDPOINT");
+  });
+
+  const balance = await client.getBalance();
+  const positions = await client.getPositions();
+  const config = await client.getAccountConfig();
+  assert.equal(balance.readOnly, true);
+  assert.equal(positions.mode, "demo");
+  assert.equal(config.source, "OKX_DEMO_PRIVATE_REST");
+  assert.equal(calls.length, 3);
+
+  for (const { url, options } of calls) {
+    const path = new URL(url).pathname + new URL(url).search;
+    const timestamp = FIXED_TIME.toISOString();
+    const expected = createHmac("sha256", SECRET)
+      .update(timestamp + "GET" + path)
+      .digest("base64");
+    assert.equal(new URL(url).origin, "https://www.okx.com");
+    assert.equal(options.method, "GET");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers["x-simulated-trading"], "1");
+    assert.equal(options.headers["OK-ACCESS-KEY"], API_KEY);
+    assert.equal(options.headers["OK-ACCESS-PASSPHRASE"], PASSPHRASE);
+    assert.equal(options.headers["OK-ACCESS-TIMESTAMP"], timestamp);
+    assert.equal(options.headers["OK-ACCESS-SIGN"], expected);
+    assert.equal("authorization" in options.headers, false);
+  }
+  assert.match(calls.find(c => new URL(c.url).pathname.endsWith("/positions")).url,
+    /instId=BTC-USDT-SWAP%2CETH-USDT-SWAP/);
+});
+
+test("rejects unexpected instruments in the positions response", async () => {
+  const client = makeClient(async () => response([{ instId: "DOGE-USDT-SWAP", pos: "1" }]));
+  await assert.rejects(() => client.getPositions(), /OKX_DEMO_POSITIONS_INVALID/);
+});
+
+test("fails closed on HTTP, content-type, and exchange API errors", async () => {
+  await assert.rejects(() => makeClient(async () => response([], { status: 401 })).getBalance(),
+    /OKX_DEMO_HTTP_ERROR/);
+  await assert.rejects(() => makeClient(async () => response([], { contentType: "text/html" })).getBalance(),
+    /OKX_DEMO_CONTENT_TYPE_INVALID/);
+  await assert.rejects(() => makeClient(async () => response([], { code: "50000" })).getBalance(),
+    /OKX_DEMO_API_ERROR/);
+});
+
+test("does not expose any order, cancel, or withdrawal method", () => {
+  const client = makeClient(async () => response([]));
+  assert.deepEqual(Object.keys(client).sort(), ["getAccountConfig", "getBalance", "getPositions"]);
+});

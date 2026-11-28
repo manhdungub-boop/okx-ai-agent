@@ -56,10 +56,6 @@ OIDC discovery is intentionally not implemented: the host must obtain and review
 
 The host must inject `getRiskState()` from trusted simulated state, not from client input. The server refuses to start without a durable ledger, authenticator, and risk-state provider. SQLite must reside on persistent storage with backups and restrictive filesystem permissions; it is not suitable as-is for ephemeral serverless filesystems or multi-host deployments.
 
-## Explicitly not implemented
-No real identity-provider configuration or OIDC discovery, OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
-
-
 ## Futures Preview guardrails (isolated, simulated only)
 - Separate evaluator: `src/futures-risk-engine.js`; the existing Spot evaluator remains unchanged.
 - USDT-margined linear contract assumptions only; allowlisted instruments: BTC-USDT-SWAP and ETH-USDT-SWAP.
@@ -86,7 +82,6 @@ const app = createPreviewServer({
 // Explicit reviewer approval is still required. This server does not submit an exchange order.
 ```
 
-
 ## OKX public USDT-SWAP market data
 - `src/okx-public-swap-client.js` reads the public instruments, ticker, mark-price, and funding-rate endpoints without API credentials.
 - It accepts only BTC-USDT-SWAP and ETH-USDT-SWAP, and rejects contracts that are not live, linear, and USDT-settled.
@@ -95,8 +90,22 @@ const app = createPreviewServer({
 - This adapter is read-only public market data. It does not read account balances or positions, authenticate, submit/cancel orders, or distinguish demo from live account state.
 - Public market data is not a Demo account connection. Do not use its snapshot as trusted account equity, open-position state, or an authoritative liquidation price.
 
+## OKX Demo private account read-only adapter
+- `src/okx-demo-readonly-account-client.js` is a separate, explicitly Demo-only adapter. It refuses to initialize unless `mode === "demo"`.
+- It exposes exactly three fixed GET operations: account balance, allowlisted BTC/ETH USDT-SWAP positions, and account configuration.
+- Every request includes the OKX Demo header `x-simulated-trading: 1`, uses the fixed official API host, signs the exact GET request path, rejects redirects, and validates HTTP/API responses and payload size.
+- Supply `apiKey`, `secretKey`, and `passphrase` from a secret manager or protected runtime environment only. Never place credentials in chat, source files, client requests, logs, or GitHub commits.
+- Create a dedicated OKX Demo API key with **Read-only** permission only. Do not grant Trade or Withdraw. The adapter contains no order placement, order cancellation, transfer, or withdrawal method.
+- This module is not wired into the Preview HTTP server and does not start network requests on import. It has not been tested against a real Demo account. Account data returned by OKX must be validated and reconciled before it can be used as trusted Risk Engine state.
+
 Official endpoint references:
 - OKX [Get instruments](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-instruments)
 - OKX [Get ticker](https://www.okx.com/docs-v5/en/#rest-api-market-data-get-ticker)
 - OKX [Get mark price](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-mark-price)
 - OKX [Get funding rate](https://www.okx.com/docs-v5/en/#rest-api-public-data-get-funding-rate)
+- OKX [Get account balance](https://www.okx.com/docs-v5/en/#rest-api-account-get-balance)
+- OKX [Get positions](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions)
+- OKX [Get account configuration](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-configuration)
+
+## Explicitly not implemented
+No real identity-provider configuration or OIDC discovery, Demo credentials or live account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. The Preview HTTP server does not submit orders. Production remains disabled.
