@@ -16,7 +16,10 @@ export function buildOkxDemoFuturesRiskState({mode,balance,positions,accountConf
  for(const row of positions.data){
   if(!row||row.instType!=="SWAP"||!ALLOWED.has(row.instId))fail("UNSUPPORTED_OPEN_POSITION");
   const raw=decimal(row.pos);if(raw===0)continue;if(seen.has(row.instId))fail("DUPLICATE_POSITION_RECORD");seen.add(row.instId);
+  if(row.ccy!=="USDT")fail("POSITION_MARGIN_CURRENCY_NOT_USDT");
   if(row.mgnMode!=="isolated")fail("CROSS_MARGIN_POSITION_BLOCKED");
+  if(config.posMode==="net_mode"&&row.posSide!=="net")fail("POSITION_MODE_MISMATCH");
+  if(config.posMode==="long_short_mode"&&row.posSide!=="long"&&row.posSide!=="short")fail("POSITION_MODE_MISMATCH");
   const side=row.posSide==="net"?(raw>0?"long":"short"):row.posSide;if(!["long","short"].includes(side)||(row.posSide!=="net"&&raw<=0))fail("POSITION_SIDE_INVALID");
   const contracts=Math.abs(raw),leverage=positive(decimal(row.lever));if(leverage>maxLeverage)fail("POSITION_LEVERAGE_LIMIT");
   const marginUsdt=positive(decimal(row.margin)),liquidationPrice=positive(decimal(row.liqPx)),entryPrice=positive(decimal(row.avgPx)),positionMarkPrice=positive(decimal(row.markPx));
