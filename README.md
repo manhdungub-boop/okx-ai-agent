@@ -2,10 +2,14 @@
 
 This is a standalone private repository and is unrelated to AI Thực Chiến. Do not share repositories, Workers, databases, DNS, secrets, deployment lifecycles, or infrastructure between them.
 
-## Current scope
+## Current Preview scope
 - Deterministic Risk Engine for simulated order proposals.
-- Human Approval Gate prototype with canonical payload fingerprint, trusted server-side identity resolver interface, exact confirmation phrase, and expiry.\n- Optional SQLite approval-ledger integration with transactional single-use consumption, idempotency keys, and append-only audit triggers. The gate remains in-memory unless an application explicitly injects a configured ledger.
+- Human Approval Gate with canonical payload fingerprint, exact confirmation phrase, expiry, and trusted identity resolver.
+- Optional SQLite approval ledger with transactional single-use consumption, idempotency keys, and append-only audit triggers.
+- Preview-only HTTP server factory in `src/preview-server.js`. It requires an injected durable ledger, a trusted request authenticator, and a trusted risk-state provider. It re-evaluates risk at ticket creation and immediately before approval.
 - GitHub Actions checks on Preview branches and pull requests.
+
+The HTTP server is a library module only. It is not listening, deployed, or exposed to the Internet by this repository. A host application must explicitly instantiate it and call `listen()`.
 
 ## Initial simulation guardrails
 - Simulated equity ceiling: 50 USDT
@@ -28,7 +32,10 @@ npm run check
 npm test
 ```
 
-## Explicitly not implemented
-No OKX API credentials, private account access, order placement/cancellation, trading adapter, production deployment, or live trading. No withdrawal permission is to be granted.
+## Authentication contract
+The host must inject `authenticateRequest(req)`. It must validate the actual server-side session/token cryptographically, including issuer, audience, expiry, revocation, reviewer role, and CSRF protection where cookie sessions are used. It must not trust request-body identity fields or unsigned client claims. The Preview server only passes the returned trusted principal to its private Approval Gate instance. The included HTTP tests use a fake test-only bearer token; it is not a real identity provider.
 
-The current approval gate is an in-memory Preview prototype. It calls an injected server-side identity resolver (the default rejects all approvals), but does not itself authenticate a human. Caller-supplied principal fields are ignored. Ticket state is not durable or shared across instances. A trusted server-side identity provider and durable atomic approval ledger with an append-only audit trail are mandatory before any future execution capability can even be considered.
+The host must inject `getRiskState()` from trusted simulated state, not from client input. The server refuses to start without a durable ledger, authenticator, and risk-state provider. SQLite must reside on persistent storage with backups and restrictive filesystem permissions; it is not suitable as-is for ephemeral serverless filesystems or multi-host deployments.
+
+## Explicitly not implemented
+No OKX API credentials, private account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. This HTTP server does not submit orders. Production remains disabled.
