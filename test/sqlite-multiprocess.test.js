@@ -4,11 +4,9 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { SqliteApprovalLedger } from "../src/sqlite-approval-ledger.js";
 
 const fingerprint = "c".repeat(64);
-const moduleUrl = pathToFileURL(fileURLToPath(new URL("../src/sqlite-approval-ledger.js", import.meta.url))).href;
 const makeDb = () => {
   const directory = mkdtempSync(join(tmpdir(), "okx-sqlite-process-"));
   return { directory, filename: join(directory, "approval.sqlite") };
@@ -74,7 +72,7 @@ function waitForReady(worker) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const poll = () => {
-      if (worker.stdout.split("\\n").includes("READY")) return resolve();
+      if (worker.stdout.split("\n").includes("READY")) return resolve();
       if (worker.child.exitCode !== null) return reject(new Error("worker exited before READY: " + worker.stderr));
       if (Date.now() - started > 10000) return reject(new Error("worker READY timeout: " + worker.stderr));
       setTimeout(poll, 10);
@@ -88,7 +86,7 @@ function finish(worker) {
     worker.child.once("error", reject);
     worker.child.once("close", (code, signal) => {
       if (code !== 0) return reject(new Error("worker failed (" + code + ", " + signal + "): " + worker.stderr));
-      const lines = worker.stdout.trim().split("\\n");
+      const lines = worker.stdout.trim().split("\n");
       const resultLine = lines.at(-1);
       try { resolve(JSON.parse(resultLine)); }
       catch { reject(new Error("worker returned invalid result: " + worker.stdout + worker.stderr)); }
