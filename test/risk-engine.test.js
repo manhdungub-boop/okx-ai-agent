@@ -38,3 +38,9 @@ test("aggregate exposure limit enforced", () => assert.equal(evaluate(proposal, 
 test("overflowed derived risk metrics rejected", () => assert.equal(evaluate({ ...proposal, quantity: 1e308, limitPrice: 1e308, stopLossPrice: 1, takeProfitPrice: 1.5e308 }).reasons[0], "INVALID_RISK_METRICS"));
 test("invalid stop loss rejected", () => assert.equal(evaluate({ ...proposal, stopLossPrice: 100 }).reasons[0], "INVALID_STOP_LOSS"));
 test("reward/risk below policy rejected", () => assert.equal(evaluate({ ...proposal, takeProfitPrice: 105 }).reasons[0], "REWARD_RISK_TOO_LOW"));
+
+test("invalid policy rejected before proposal evaluation", () => {
+  const invalidPolicy = { ...((awaitlessDefaultPolicy())) };
+  invalidPolicy.capitalUsdt = NaN;
+  assert.equal(evaluateProposal(proposal, state, invalidPolicy, now).reasons[0], "INVALID_POLICY");
+});
