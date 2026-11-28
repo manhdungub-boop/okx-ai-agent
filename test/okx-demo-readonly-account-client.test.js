@@ -108,7 +108,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.match(fillsCall.url, /begin=1799999990000/);
   assert.match(fillsCall.url, /end=1799999999999/);
   const fundingCall = calls.find(c => new URL(c.url).pathname.endsWith("/bills-archive"));
-  for (const parameter of ["instType=SWAP","instId=BTC-USDT-SWAP","ccy=USDT","mgnMode=isolated","ctType=linear","type=8","subType=173%2C174","after=123456789012345678","limit=50"]) {
+  for (const parameter of ["instType=SWAP","instId=BTC-USDT-SWAP","ccy=USDT","mgnMode=isolated","ctType=linear","type=8","after=123456789012345678","limit=50"]) {
     assert.ok(fundingCall.url.includes(parameter), parameter);
   }
 });
@@ -165,6 +165,8 @@ test("funding bills are limited to isolated USDT SWAP expenses and income", asyn
     billId:"123",ts:"1799999999000",balChg:"0.02",pnl:"0.02"};
   const client = makeClient(async () => response([row]));
   assert.equal((await client.getFundingBillsHistory({instId:"BTC-USDT-SWAP"})).data[0].subType, "174");
+  const filtered = makeClient(async () => response([{...row,subType:"999"}]));
+  assert.deepEqual((await filtered.getFundingBillsHistory({instId:"BTC-USDT-SWAP"})).data, []);
   await assert.rejects(() => client.getFundingBillsHistory({instId:"DOGE-USDT-SWAP"}), /INSTRUMENT_NOT_ALLOWED/);
   await assert.rejects(() => client.getFundingBillsHistory({instId:"BTC-USDT-SWAP",after:"bad"}), /INVALID_HISTORY_CURSOR/);
   await assert.rejects(() => makeClient(async () => response([{...row,ccy:"BTC"}]))
