@@ -20,7 +20,7 @@ const riskState = {
 async function fixture({ authenticated = true, state = riskState } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "okx-preview-server-"));
   const ledger = new SqliteApprovalLedger({ filename: join(directory, "preview.sqlite") });
-  const { server } = createPreviewServer({
+  const app = createPreviewServer({
     ledger,
     clock: () => now,
     authenticateRequest: async req => {
@@ -29,6 +29,8 @@ async function fixture({ authenticated = true, state = riskState } = {}) {
     },
     getRiskState: async () => typeof state === "function" ? state() : state
   });
+  const { server } = app;
+  assert.equal(Object.hasOwn(app, "gate"), false);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -72,7 +74,7 @@ test("unauthenticated requests cannot create approval tickets", async () => {
   const f = await fixture({ authenticated: false });
   try {
     const response = await fetch(f.base + "/v1/tickets", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ proposal })
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ proposal, principal: { subject: "forged", roles: ["reviewer"] } })
     });
     assert.equal(response.status, 401);
     assert.equal(f.ledger.getAuditEvents("unknown").length, 0);
