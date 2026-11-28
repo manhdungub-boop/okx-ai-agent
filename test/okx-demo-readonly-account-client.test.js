@@ -51,6 +51,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     if (path.endsWith("/config")) return response([{ acctLv: "2", posMode: "long_short_mode" }]);
     if (path.endsWith("/leverage-info")) return response([{ instId: "BTC-USDT-SWAP", mgnMode: "isolated", posSide: "long", lever: "2" }]);
     if (path.endsWith("/positions-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.125",type:"2"}]);
+    if (path.endsWith("/fills-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123456789012345678",tradeId:"456",fillTime:"1799999999000",fillPnl:"-0.2",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long"}]);
     throw new Error("UNEXPECTED_ENDPOINT");
   });
 
@@ -60,13 +61,15 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   const config = await client.getAccountConfig();
   const leverage = await client.getLeverageInfo("BTC-USDT-SWAP");
   const history = await client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"1700000000000",limit:50});
+  const fills = await client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
   assert.equal(combined.data[0].ts, "1799999999000");
   assert.equal(config.source, "OKX_DEMO_PRIVATE_REST");
   assert.equal(leverage.data[0].lever, "2");
   assert.equal(history.data[0].realizedPnl, "-0.125");
-  assert.equal(calls.length, 6);
+  assert.equal(fills.data[0].feeCcy, "USDT");
+  assert.equal(calls.length, 7);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -92,6 +95,12 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.match(historyCall.url, /instId=BTC-USDT-SWAP/);
   assert.match(historyCall.url, /after=1700000000000/);
   assert.match(historyCall.url, /limit=50/);
+  const fillsCall = calls.find(c => new URL(c.url).pathname.endsWith("/fills-history"));
+  assert.match(fillsCall.url, /instType=SWAP/);
+  assert.match(fillsCall.url, /instId=BTC-USDT-SWAP/);
+  assert.match(fillsCall.url, /after=123456789012345678/);
+  assert.match(fillsCall.url, /begin=1799999990000/);
+  assert.match(fillsCall.url, /end=1799999999999/);
 });
 
 test("rejects malformed atomic account-position snapshot", async () => {
@@ -126,10 +135,25 @@ test("validates position-history filters and rejects untrusted history rows", as
   await assert.rejects(() => invalid.getPositionsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_POSITION_HISTORY_INVALID/);
 });
 
+test("validates fill-history filters and rejects non-USDT or malformed fill rows", async () => {
+  const client = makeClient(async () => response([{
+    instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123",tradeId:"456",fillTime:"1799999999000",
+    fillPnl:"-0.2",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long"
+  }]));
+  await assert.rejects(() => client.getFillsHistory({instId:"DOGE-USDT-SWAP"}), /INSTRUMENT_NOT_ALLOWED/);
+  await assert.rejects(() => client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"not-id"}), /INVALID_HISTORY_CURSOR/);
+  await assert.rejects(() => client.getFillsHistory({instId:"BTC-USDT-SWAP",begin:"123"}), /INVALID_HISTORY_TIME/);
+  const invalid = makeClient(async () => response([{
+    instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123",tradeId:"456",fillTime:"1799999999000",
+    fillPnl:"-0.2",fee:"-0.01",feeCcy:"BTC",subType:"5",posSide:"long"
+  }]));
+  await assert.rejects(() => invalid.getFillsHistory({instId:"BTC-USDT-SWAP"}), /OKX_DEMO_FILL_HISTORY_INVALID/);
+});
+
 test("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
   assert.deepEqual(Object.keys(client).sort(), [
     "getAccountConfig", "getAccountPositionRisk", "getBalance",
-    "getLeverageInfo", "getPositions", "getPositionsHistory"
+    "getFillsHistory", "getLeverageInfo", "getPositions", "getPositionsHistory"
   ]);
 });
