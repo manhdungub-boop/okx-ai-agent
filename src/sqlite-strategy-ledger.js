@@ -83,7 +83,7 @@ export class SqliteStrategyLedger {
 
   getRiskMetrics({ now, dayStart, weekStart, initialEquityUsdt, maxSnapshotAgeMs = 30000 } = {}) {
     if (!validTime(now) || !validTime(dayStart) || !validTime(weekStart) ||
-        dayStart > now || weekStart > now || !validFinite(initialEquityUsdt) ||
+        dayStart > now || weekStart > dayStart || !validFinite(initialEquityUsdt) ||
         initialEquityUsdt <= 0 || !Number.isSafeInteger(maxSnapshotAgeMs) || maxSnapshotAgeMs < 0) {
       throw new Error("INVALID_RISK_METRICS_WINDOW");
     }
