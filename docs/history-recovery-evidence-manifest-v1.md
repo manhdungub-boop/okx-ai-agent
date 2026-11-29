@@ -63,3 +63,21 @@ The signature algorithm and accepted key IDs must come from the independently co
 ## Release gate
 
 This contract is documentation only. Before implementation is enabled, a separate Preview PR must add the parser/validator, trusted-source verification, transactional importer, immutable attestation storage, migration, and the negative tests above. CI must pass on the exact PR head. Production remains out of scope unless the user separately authorizes a release after all gates pass.
+
+## Preview validator implementation
+
+The repository now includes `src/okx-demo-history-recovery-evidence.js` and focused tests in `test/okx-demo-history-recovery-evidence.test.js`.
+
+The exported `validateHistoryRecoveryEvidence({ manifest, evidenceBytes, trustedKeys, trustedSources })` function is a pure validation boundary:
+- Parses the exact evidence bytes as UTF-8 JSON records and recomputes the raw-file SHA-256.
+- Validates stream-specific Demo record shape, decimal bill IDs, newest-first ordering, duplicate rejection, coverage bounds, row count, and canonical bill-ID digest.
+- Uses recursive lexicographic object-key ordering for the signed manifest payload, excluding only the `signature` member.
+- Supports Ed25519 and RSA-SHA256 only when the algorithm, key ID, source ID, and public key match caller-supplied trusted-key policy.
+- Requires a separately supplied trusted-source policy to match source ID, issuer, account scope, and stream.
+- Returns `authorizedForRecovery: false` even when validation succeeds.
+
+The trusted key/source policy must be provisioned out of band by the operator; it must never be populated from the manifest itself. The caller must also protect that policy from untrusted runtime input. The completeness statement is a signed source assertion, not mathematical proof that no source records were omitted. Independent source governance and reconciliation remain required.
+
+This is not an importer. It does not access SQLite, write rows, change cursors, create a recovery attestation, or clear `HISTORY_GAP`. It does not prove bill IDs are contiguous (they need not be). No recovery action is authorized by this validator.
+
+The canonicalization algorithm is now implemented and tested in code. Any external archive signer must use the exact same UTF-8 canonicalization contract; changing it requires a versioned protocol update.
