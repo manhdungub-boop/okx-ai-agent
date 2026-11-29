@@ -5,20 +5,22 @@ function fail(code) { throw new Error(code); }
  * local ledger. It is read-only at the exchange boundary and idempotent.
  */
 export async function syncOkxDemoCashBalanceSnapshot({
-  mode, accountClient, ledger, clock = () => Date.now(), maxAgeMs = 5000
+  mode, accountClient, ledger, clock = () => Date.now()
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!accountClient || typeof accountClient.getBalance !== "function" ||
       !ledger || typeof ledger.appendCashBalanceSnapshot !== "function") {
     fail("CASH_BALANCE_SNAPSHOT_DEPENDENCIES_REQUIRED");
   }
-  if (typeof clock !== "function" || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
+  if (typeof clock !== "function") {
     fail("INVALID_CASH_BALANCE_SNAPSHOT_CONFIGURATION");
   }
-  const now = clock();
-  if (!Number.isSafeInteger(now) || now < 0) fail("INVALID_CASH_BALANCE_SNAPSHOT_CLOCK");
+  const requestedAt = clock();
+  if (!Number.isSafeInteger(requestedAt) || requestedAt <= 0) fail("INVALID_CASH_BALANCE_SNAPSHOT_CLOCK");
 
   const response = await accountClient.getBalance();
+  const observedAt = clock();
+  if (!Number.isSafeInteger(observedAt) || observedAt < requestedAt) fail("INVALID_CASH_BALANCE_SNAPSHOT_CLOCK");
   if (!response || response.source !== "OKX_DEMO_PRIVATE_REST" ||
       response.mode !== "demo" || response.readOnly !== true ||
       !Array.isArray(response.data) || response.data.length !== 1 ||
@@ -30,21 +32,21 @@ export async function syncOkxDemoCashBalanceSnapshot({
   if (typeof row.uTime !== "string" || !/^\d{13}$/.test(row.uTime)) {
     fail("USDT_CASH_BALANCE_TIMESTAMP_INVALID");
   }
-  const occurredAt = Number(row.uTime);
-  if (!Number.isSafeInteger(occurredAt) || occurredAt <= 0 ||
-      occurredAt > now || now - occurredAt > maxAgeMs) fail("CASH_BALANCE_SNAPSHOT_STALE");
+  const accountSnapshotTimestamp = Number(row.uTime);
+  if (!Number.isSafeInteger(accountSnapshotTimestamp) || accountSnapshotTimestamp <= 0 ||
+      accountSnapshotTimestamp > observedAt) fail("CASH_BALANCE_SNAPSHOT_TIMESTAMP_INVALID");
   if (typeof row.cashBal !== "string" || !row.cashBal.trim()) fail("USDT_CASH_BALANCE_INVALID");
   const cashBalanceUsdt = Number(row.cashBal);
   if (!Number.isFinite(cashBalanceUsdt) || cashBalanceUsdt < 0) fail("USDT_CASH_BALANCE_INVALID");
 
   return ledger.appendCashBalanceSnapshot({
-    snapshotId: `okx_demo_cash_balance:${occurredAt}`,
-    occurredAt, cashBalanceUsdt,
+    snapshotId: `okx_demo_cash_balance:${observedAt}`,
+    occurredAt: observedAt, cashBalanceUsdt,
     source: "OKX_DEMO_PRIVATE_REST",
-    sourceRef: String(occurredAt),
+    sourceRef: String(accountSnapshotTimestamp),
     details: Object.freeze({
       currency: "USDT", accountingField: "details.USDT.cashBal",
-      accountSnapshotTimestamp: occurredAt, equityNotSubstituted: true
+      accountSnapshotTimestamp, observedAt, equityNotSubstituted: true
     })
   });
 }
