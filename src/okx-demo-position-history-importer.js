@@ -43,7 +43,7 @@ export async function syncOkxDemoPositionsHistory({
     const response = await accountClient.getPositionsHistory({ instId, after, limit });
     if (!response || response.source !== SOURCE || response.mode !== "demo" ||
         response.readOnly !== true || !Array.isArray(response.data) ||
-        response.data.length > limit) fail("POSITIONS_HISTORY_ENVELOPE_INVALID");
+        response.data.length > 500) fail("POSITIONS_HISTORY_ENVELOPE_INVALID");
 
     const rows = response.data;
     let previousTime;
