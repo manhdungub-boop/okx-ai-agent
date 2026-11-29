@@ -64,13 +64,13 @@ export async function collectOkxDemoAccountBillsPages({
         throw new Error("ACCOUNT_BILL_RECORD_INVALID");
       }
       const id = BigInt(row.billId);
+      if (seen.has(row.billId)) throw new Error("ACCOUNT_BILLS_DUPLICATE_BILL");
       if (previousId !== undefined && id >= previousId) {
         throw new Error("ACCOUNT_BILLS_NOT_NEWEST_FIRST");
       }
       if (previousOldest !== undefined && id >= BigInt(previousOldest)) {
         throw new Error("ACCOUNT_BILLS_CURSOR_DID_NOT_ADVANCE");
       }
-      if (seen.has(row.billId)) throw new Error("ACCOUNT_BILLS_DUPLICATE_BILL");
       previousId = id;
       pageOldest = row.billId;
       seen.add(row.billId);
