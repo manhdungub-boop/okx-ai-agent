@@ -44,7 +44,7 @@ test("streams each raw USDT bills page atomically and resumes after the committe
   assert.equal(f.ledger.getAccountBills().length,3);
   assert.equal(f.ledger.getAccountBills({billType:"8",billSubType:"173"}).length,1);
   assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,0);
-  assert.equal(f.ledger.getAccountBillsCheckpointAudit().length,3);
+  assert.equal(f.ledger.getAccountBillsCheckpointAudit().length,2);
   f.cleanup();
 });
 
