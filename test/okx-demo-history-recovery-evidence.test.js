@@ -101,7 +101,7 @@ test("rejects row count, evidence bytes, and bill ID digest tampering",()=>{
 test("rejects untrusted source, wrong key, and altered signed metadata",()=>{
   const a=fixture();a.trustedSources=[];expectFailure(a,"RECOVERY_SOURCE_NOT_TRUSTED");
   const b=fixture();b.trustedKeys=[];expectFailure(b,"RECOVERY_SIGNING_KEY_NOT_TRUSTED");
-  const c=fixture();c.manifest.account_scope="another-account";expectFailure(c,"RECOVERY_SIGNATURE_INVALID");
+  const c=fixture();c.manifest.account_scope="another-account";c.trustedSources[0].accountScope="another-account";expectFailure(c,"RECOVERY_SIGNATURE_INVALID");
 });
 
 test("rejects malformed payload records and missing signature",()=>{
