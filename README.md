@@ -242,3 +242,16 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - The account-bills stream is intentionally separate from `strategy_ledger_events`. It does not create realized-PnL events, does not alter existing fills/funding imports, and is not connected to the Risk Engine.
 - The importer only covers the account-bills history the exchange endpoint makes available (currently up to three months). Completion means the bounded endpoint scan reached its end, not lifetime account history or full economic classification.
 - SQLite requires a persistent local filesystem and a single-writer deployment model. It is not yet suitable for ephemeral/serverless or multi-host deployment without a shared transactional database. SQL triggers are not tamper-proof against a database administrator or filesystem-level modification.
+
+
+## Live OKX bill subtype catalog and conservative bill classification
+- `getAccountBillSubtypes({type})` reads the official read-only `GET /api/v5/account/subtypes` endpoint with the mandatory Demo header. The returned catalog is tagged as Demo/private/read-only data and validates unique type and subtype IDs.
+- `classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog})` matches every raw USDT bill to the current catalog and applies only conservative, explicit rules:
+  - Transfer type 1, subtypes 11/12: cash movement, excluded from trading PnL.
+  - Margin-transfer type 6, subtypes 160/161/162: margin allocation movement, excluded from trading PnL.
+  - Funding type 8, subtypes 173/174: requires de-duplication against the dedicated funding stream; never imported here.
+  - Trade type 2, recognized trade subtypes: requires fill/position-history reconciliation; never imported here.
+  - Liquidation/ADL categories: review-required.
+  - Any missing or unrecognized mapping: review-required.
+- The classifier emits no PnL events and always returns `riskEngineEligible:false`. Descriptions from the live catalog must agree with the expected semantic labels before a known numeric pair is classified.
+- This is a diagnostic classification, not a complete account accounting model. It does not establish that all balance changes are attributable to the allowlisted BTC/ETH Futures strategy.
