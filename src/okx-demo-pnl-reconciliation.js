@@ -204,3 +204,41 @@ export function reconcileOkxDemoPnlFromLedger({
   ])
  });
 }
+
+
+/**
+ * Reconciles only data persisted in the durable SQLite ledger. Position
+ * completeness is taken from each instrument's own positions-history checkpoint.
+ */
+export function reconcileOkxDemoPnlFromPersistentLedger({
+ mode,ledger,windowStart,windowEnd,toleranceUsdt=0.000001
+}={}){
+ if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
+ if(!ledger||typeof ledger.getPositionsHistoryCheckpoint!=="function"||
+    typeof ledger.getPositionsHistory!=="function")fail("POSITIONS_HISTORY_LEDGER_REQUIRED");
+ const instruments=["BTC-USDT-SWAP","ETH-USDT-SWAP"];
+ const histories=instruments.map(instId=>{
+  const streamKey="okx_demo_positions_history:"+instId;
+  const checkpoint=ledger.getPositionsHistoryCheckpoint(streamKey);
+  return Object.freeze({
+   mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",readOnly:true,instId,
+   records:ledger.getPositionsHistory(instId),
+   complete:checkpoint?.complete===true,
+   checkpoint:checkpoint?Object.freeze({
+    cursorUTime:checkpoint.cursorUTime,pagesCommitted:checkpoint.pagesCommitted,
+    rowsCommitted:checkpoint.rowsCommitted,updatedAt:checkpoint.updatedAt
+   }):null
+  });
+ });
+ const result=reconcileOkxDemoPnlFromLedger({
+  mode,btcPositionsHistory:histories[0],ethPositionsHistory:histories[1],
+  ledger,windowStart,windowEnd,toleranceUsdt
+ });
+ return Object.freeze({
+  ...result,
+  positionsHistoryCheckpoints:Object.freeze(histories.map(x=>Object.freeze({
+   instId:x.instId,checkpoint:x.checkpoint
+  }))),
+  riskEngineEligible:false
+ });
+}
