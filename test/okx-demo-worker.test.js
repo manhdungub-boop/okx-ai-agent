@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { runOkxDemoSnapshotCron } from "../src/okx-demo-worker.js";
+import worker, { OkxDemoSnapshotLedger, runOkxDemoSnapshotCron } from "../src/okx-demo-worker.js";
 
 const now = 1_800_000_000_000;
 
@@ -128,4 +128,24 @@ test("Worker exposes no public HTTP API", async () => {
   const response = await worker.fetch(new Request("https://preview.invalid/"));
   assert.equal(response.status, 404);
   assert.equal(await response.text(), "Not Found");
+});
+
+test("Worker module exports the Durable Object class for its dedicated binding", () => {
+  assert.equal(typeof OkxDemoSnapshotLedger, "function");
+});
+
+test("scheduled handler registers a caught task and does not leak Cron errors", async () => {
+  let registered;
+  const ctx = { waitUntil(promise) { registered = promise; } };
+  const previousError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+  try {
+    await worker.scheduled({}, { OKX_DEMO_MODE: "demo" }, ctx);
+    assert.ok(registered instanceof Promise);
+    await registered;
+    assert.deepEqual(logs, [["OKX_DEMO_CRON_FAILED"]]);
+  } finally {
+    console.error = previousError;
+  }
 });
