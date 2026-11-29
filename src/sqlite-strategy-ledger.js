@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -163,6 +163,155 @@ export class SqliteStrategyLedger {
       streamKey: row.stream_key, cursorBillId: row.cursor_bill_id, complete: row.complete === 1,
       committedAt: row.committed_at, pageRows: row.page_rows,
       pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
+    }));
+  }
+
+  /**
+   * Atomically stores raw USDT account bills and advances their independent
+   * cursor. These records are intentionally NOT realized-PnL ledger events.
+   */
+  commitAccountBillsImportPage({ streamKey = "okx_demo_account_bills:USDT",
+    records, cursorBillId, complete, committedAt } = {}) {
+    if (streamKey !== "okx_demo_account_bills:USDT" || !Array.isArray(records) ||
+        !Number.isSafeInteger(committedAt) || committedAt < 0 ||
+        typeof complete !== "boolean" ||
+        (cursorBillId !== null && (typeof cursorBillId !== "string" || !/^\d{1,24}$/.test(cursorBillId))) ||
+        (records.length > 0 && cursorBillId === null) ||
+        (!complete && cursorBillId === null)) {
+      throw new Error("INVALID_ACCOUNT_BILLS_CHECKPOINT");
+    }
+    const normalized = records.map(row => {
+      if (!row || row.ccy !== "USDT" ||
+          typeof row.billId !== "string" || !/^\d{1,24}$/.test(row.billId) ||
+          typeof row.ts !== "string" || !/^\d{13}$/.test(row.ts) ||
+          typeof row.type !== "string" || !/^\d+$/.test(row.type) ||
+          typeof row.subType !== "string" || !/^\d+$/.test(row.subType) ||
+          typeof row.balChg !== "string" || !row.balChg.trim() ||
+          !Number.isFinite(Number(row.balChg))) {
+        throw new Error("INVALID_ACCOUNT_BILL_RECORD");
+      }
+      const rawJson = JSON.stringify(row);
+      if (typeof rawJson !== "string" || Buffer.byteLength(rawJson) > 16384) {
+        throw new Error("INVALID_ACCOUNT_BILL_RECORD_SIZE");
+      }
+      return {
+        billId: row.billId, occurredAt: Number(row.ts), billType: row.type,
+        billSubType: row.subType, balanceChangeUsdt: Number(row.balChg), rawJson
+      };
+    });
+    const pageIds = new Set();
+    let priorId;
+    for (const row of normalized) {
+      const id = BigInt(row.billId);
+      if (pageIds.has(row.billId)) throw new Error("ACCOUNT_BILLS_PAGE_DUPLICATE_ID");
+      if (priorId !== undefined && id >= priorId) throw new Error("ACCOUNT_BILLS_PAGE_ORDER_INVALID");
+      pageIds.add(row.billId);
+      priorId = id;
+    }
+    if (normalized.length > 0 && normalized.at(-1).billId !== cursorBillId) {
+      throw new Error("ACCOUNT_BILLS_CURSOR_MUST_MATCH_OLDEST_ROW");
+    }
+
+    return this.#transaction(() => {
+      const prior = this.#db.prepare(
+        "SELECT * FROM okx_demo_account_bills_checkpoints WHERE stream_key = ?"
+      ).get(streamKey);
+      if (prior?.complete) throw new Error("ACCOUNT_BILLS_STREAM_ALREADY_COMPLETE");
+      if (prior?.cursor_bill_id && cursorBillId !== prior.cursor_bill_id &&
+          cursorBillId !== null && BigInt(cursorBillId) >= BigInt(prior.cursor_bill_id)) {
+        throw new Error("ACCOUNT_BILLS_CURSOR_NOT_ADVANCING");
+      }
+      if (prior?.cursor_bill_id && cursorBillId === null) {
+        throw new Error("ACCOUNT_BILLS_CURSOR_REQUIRED");
+      }
+      if (prior?.cursor_bill_id && cursorBillId === prior.cursor_bill_id &&
+          !(complete && normalized.length === 0)) {
+        throw new Error("ACCOUNT_BILLS_CURSOR_NOT_ADVANCING");
+      }
+      const insert = this.#db.prepare(
+        "INSERT INTO okx_demo_account_bills (bill_id, occurred_at, bill_type, bill_sub_type, balance_change_usdt, raw_json) VALUES (?, ?, ?, ?, ?, ?)"
+      );
+      for (const row of normalized) {
+        try {
+          insert.run(row.billId, row.occurredAt, row.billType, row.billSubType,
+            row.balanceChangeUsdt, row.rawJson);
+        } catch (error) {
+          if (String(error?.message ?? "").includes("UNIQUE constraint failed")) {
+            throw new Error("ACCOUNT_BILL_ALREADY_IMPORTED");
+          }
+          throw error;
+        }
+      }
+      const pagesCommitted = (prior?.pages_committed ?? 0) + 1;
+      const rowsCommitted = (prior?.rows_committed ?? 0) + normalized.length;
+      this.#db.prepare(
+        "INSERT INTO okx_demo_account_bills_checkpoints (stream_key, cursor_bill_id, complete, updated_at, pages_committed, rows_committed) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id, complete=excluded.complete, updated_at=excluded.updated_at, pages_committed=excluded.pages_committed, rows_committed=excluded.rows_committed"
+      ).run(streamKey, cursorBillId ?? prior?.cursor_bill_id ?? null,
+        complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
+      this.#db.prepare(
+        "INSERT INTO okx_demo_account_bills_checkpoint_audit (stream_key, cursor_bill_id, complete, committed_at, page_rows, pages_committed, rows_committed) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ).run(streamKey, cursorBillId ?? prior?.cursor_bill_id ?? null,
+        complete ? 1 : 0, committedAt, normalized.length, pagesCommitted, rowsCommitted);
+      return Object.freeze({
+        streamKey, pagesCommitted, rowsCommitted, appended: normalized.length,
+        complete, cursorBillId: cursorBillId ?? prior?.cursor_bill_id ?? null
+      });
+    });
+  }
+
+  getAccountBillsCheckpoint(streamKey = "okx_demo_account_bills:USDT") {
+    if (streamKey !== "okx_demo_account_bills:USDT") throw new Error("INVALID_ACCOUNT_BILLS_STREAM_KEY");
+    const row = this.#db.prepare(
+      "SELECT * FROM okx_demo_account_bills_checkpoints WHERE stream_key = ?"
+    ).get(streamKey);
+    if (!row) return null;
+    return Object.freeze({
+      streamKey: row.stream_key, cursorBillId: row.cursor_bill_id,
+      complete: row.complete === 1, updatedAt: row.updated_at,
+      pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
+    });
+  }
+
+  getAccountBillsCheckpointAudit(streamKey = "okx_demo_account_bills:USDT") {
+    if (streamKey !== "okx_demo_account_bills:USDT") throw new Error("INVALID_ACCOUNT_BILLS_STREAM_KEY");
+    return this.#db.prepare(
+      "SELECT stream_key, cursor_bill_id, complete, committed_at, page_rows, pages_committed, rows_committed FROM okx_demo_account_bills_checkpoint_audit WHERE stream_key = ? ORDER BY audit_id"
+    ).all(streamKey).map(row => ({
+      streamKey: row.stream_key, cursorBillId: row.cursor_bill_id,
+      complete: row.complete === 1, committedAt: row.committed_at,
+      pageRows: row.page_rows, pagesCommitted: row.pages_committed,
+      rowsCommitted: row.rows_committed
+    }));
+  }
+
+  getAccountBills({ from, to, billType, billSubType } = {}) {
+    for (const value of [from, to]) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new Error("INVALID_ACCOUNT_BILLS_TIME_RANGE");
+      }
+    }
+    if (from !== undefined && to !== undefined && from > to) {
+      throw new Error("INVALID_ACCOUNT_BILLS_TIME_RANGE");
+    }
+    for (const value of [billType, billSubType]) {
+      if (value !== undefined && (typeof value !== "string" || !/^\d+$/.test(value))) {
+        throw new Error("INVALID_ACCOUNT_BILLS_TYPE_FILTER");
+      }
+    }
+    const clauses = [];
+    const params = [];
+    if (from !== undefined) { clauses.push("occurred_at >= ?"); params.push(from); }
+    if (to !== undefined) { clauses.push("occurred_at <= ?"); params.push(to); }
+    if (billType !== undefined) { clauses.push("bill_type = ?"); params.push(billType); }
+    if (billSubType !== undefined) { clauses.push("bill_sub_type = ?"); params.push(billSubType); }
+    const sql = "SELECT * FROM okx_demo_account_bills" +
+      (clauses.length ? " WHERE " + clauses.join(" AND ") : "") +
+      " ORDER BY occurred_at, bill_id";
+    return this.#db.prepare(sql).all(...params).map(row => ({
+      billId: row.bill_id, occurredAt: row.occurred_at,
+      type: row.bill_type, subType: row.bill_sub_type,
+      balChg: row.balance_change_usdt, currency: "USDT",
+      raw: JSON.parse(row.raw_json)
     }));
   }
 
