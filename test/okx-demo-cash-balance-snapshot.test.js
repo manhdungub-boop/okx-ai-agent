@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { SqliteStrategyLedger } from "../src/sqlite-strategy-ledger.js";
 import { syncOkxDemoCashBalanceSnapshot } from "../src/okx-demo-cash-balance-snapshot.js";
 
@@ -76,7 +77,6 @@ test("cash snapshot rows are immutable and conflicting snapshot IDs are rejected
   assert.throws(() => ledger.appendCashBalanceSnapshot({ ...record, cashBalanceUsdt: 11 }), /CASH_BALANCE_SNAPSHOT_ID_COLLISION/);
   assert.throws(() => ledger.getCashBalanceSnapshots({ limit: 0 }), /INVALID_CASH_BALANCE_SNAPSHOT_LIMIT/);
   ledger.close();
-  const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(join(temp.directory, "strategy.sqlite"));
   assert.throws(() => db.prepare("UPDATE okx_demo_cash_balance_snapshots SET cash_balance_usdt=0 WHERE snapshot_id='cash-1'").run());
   assert.throws(() => db.prepare("DELETE FROM okx_demo_cash_balance_snapshots WHERE snapshot_id='cash-1'").run());
