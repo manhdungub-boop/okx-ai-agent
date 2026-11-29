@@ -97,3 +97,19 @@ test("rejects malformed fill events during closed-lot reconstruction", async () 
     payload: { instrument: "BTC-USDT-SWAP", side: "buy", quantity: -1, price: 10, feesUsdt: 0, fundingUsdt: 0 }
   }]), /PAPER_AUDIT_FILL_INVALID/);
 });
+
+
+test("calculates maximum drawdown from timestamped equity snapshots", () => {
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "drawdown-fill", executionId: "drawdown-order", occurredAt: nowMs - 3000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0, fundingUsdt: 0 });
+  ctx.ledger.recordEquitySnapshot({ snapshotId: "equity-1", occurredAt: nowMs - 2000,
+    marks: { "BTC-USDT-SWAP": 100 }, markSource: "TEST", marksAsOf: nowMs - 2000, initialEquityUsdt: 1000 });
+  ctx.ledger.recordEquitySnapshot({ snapshotId: "equity-2", occurredAt: nowMs - 1000,
+    marks: { "BTC-USDT-SWAP": 90 }, markSource: "TEST", marksAsOf: nowMs - 1000, initialEquityUsdt: 1000 });
+  const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 90 },
+    markSource: "TEST", marksAsOfMs: nowMs - 500, nowMs });
+  assert.equal(report.performanceRatios.equitySnapshotCount, 2);
+  assert.equal(report.performanceRatios.maxDrawdownUsdt, 10);
+  ctx.close();
+});
