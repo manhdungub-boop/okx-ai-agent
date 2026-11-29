@@ -293,3 +293,5 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - `syncOkxDemoPositionsHistoryUpdates()` requires the original retained-history baseline to be complete, scans newest-first from the top, stores records at or newer than the prior high-water timestamp, and stops once it reaches that timestamp. It is bounded per run and safe to retry; if the page budget is exhausted it reports continuation required and the next run starts at the top again.
 - Position versions remain audit-only and are never converted into realized-PnL events. The reconciliation remains `riskEngineEligible:false`.
 - The endpoint exposes only the last three months. This refresh cannot recover data older than the exchange retention window or prove lifetime accounting completeness.
+
+- Refresh completion is now strict: a run is complete only when it reaches the prior high-water `uTime`. If the endpoint returns a short/empty page first, it reports `HISTORY_GAP` and leaves completeness false; if the page budget is reached first, it reports `CONTINUATION_REQUIRED`. Neither case is promoted to a successful refresh.
