@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -39,8 +39,7 @@ export class SqliteStrategyLedger {
     }
   }
 
-  #append(record) {
-    return this.#transaction(() => {
+  #appendRecord(record) {
       const prior = this.#db.prepare("SELECT * FROM strategy_ledger_events WHERE event_id = ?").get(record.eventId);
       if (prior) {
         const same = prior.event_type === record.eventType &&
@@ -60,8 +59,9 @@ export class SqliteStrategyLedger {
       `).run(record.eventId, record.eventType, record.occurredAt, record.pnlUsdt,
         record.equityUsdt, record.source, record.sourceRef, record.detailsJson);
       return { appended: true, duplicate: false, eventId: record.eventId };
-    });
   }
+
+  #append(record) { return this.#transaction(() => this.#appendRecord(record)); }
 
   appendRealizedPnl({ eventId, occurredAt, pnlUsdt, source, sourceRef, details } = {}) {
     if (!validText(eventId) || !validTime(occurredAt) || !validFinite(pnlUsdt) ||
@@ -70,6 +70,99 @@ export class SqliteStrategyLedger {
       eventId, eventType: "realized_pnl", occurredAt, pnlUsdt, equityUsdt: null,
       source, sourceRef, detailsJson: safeDetails(details)
     });
+  }
+
+
+  /**
+   * Atomically appends one fully fetched import page and advances its cursor.
+   * A crash commits both ledger rows and checkpoint, or neither.
+   */
+  commitRealizedPnlImportPage({ streamKey, events, cursorBillId, complete, committedAt } = {}) {
+    if (!validText(streamKey) || !/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
+        !Array.isArray(events) || !Number.isSafeInteger(committedAt) || committedAt < 0 ||
+        typeof complete !== "boolean" ||
+        (cursorBillId !== null && (typeof cursorBillId !== "string" || !/^\\d{1,24}$/.test(cursorBillId)))) {
+      throw new Error("INVALID_IMPORT_CHECKPOINT");
+    }
+    const [, sourceKind, symbol] = streamKey.match(/^(okx_demo_(?:fills|funding)):(BTC|ETH)-USDT-SWAP$/);
+    const instrumentId = `${symbol}-USDT-SWAP`;
+    const normalized = events.map(event => {
+      if (!event || event.source !== sourceKind || event.details?.instrumentId !== instrumentId ||
+          !validText(event.eventId) || !validTime(event.occurredAt) || !validFinite(event.pnlUsdt) ||
+          !validText(event.sourceRef)) throw new Error("IMPORT_EVENT_STREAM_MISMATCH");
+      return {
+        eventId: event.eventId, eventType: "realized_pnl", occurredAt: event.occurredAt,
+        pnlUsdt: event.pnlUsdt, equityUsdt: null, source: event.source,
+        sourceRef: event.sourceRef, detailsJson: safeDetails(event.details)
+      };
+    });
+    const refs = new Set();
+    for (const event of normalized) {
+      const key = event.source + "\\u0000" + event.sourceRef;
+      if (refs.has(key)) throw new Error("IMPORT_PAGE_DUPLICATE_SOURCE_REF");
+      refs.add(key);
+    }
+
+    return this.#transaction(() => {
+      const prior = this.#db.prepare("SELECT * FROM strategy_import_checkpoints WHERE stream_key = ?").get(streamKey);
+      if (prior?.complete) throw new Error("IMPORT_STREAM_ALREADY_COMPLETE");
+      if (prior?.cursor_bill_id && cursorBillId !== null &&
+          BigInt(cursorBillId) >= BigInt(prior.cursor_bill_id)) {
+        throw new Error("IMPORT_CURSOR_NOT_ADVANCING");
+      }
+      if (prior?.cursor_bill_id && cursorBillId === null && !complete) {
+        throw new Error("IMPORT_CURSOR_REQUIRED");
+      }
+      if (!prior && cursorBillId === null && events.length > 0) {
+        throw new Error("IMPORT_CURSOR_REQUIRED");
+      }
+
+      const results = normalized.map(event => this.#appendRecord(event));
+      const pagesCommitted = (prior?.pages_committed ?? 0) + 1;
+      const rowsCommitted = (prior?.rows_committed ?? 0) + results.filter(x => x.appended).length;
+      this.#db.prepare(`
+        INSERT INTO strategy_import_checkpoints
+          (stream_key, cursor_bill_id, complete, updated_at, pages_committed, rows_committed)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(stream_key) DO UPDATE SET
+          cursor_bill_id=excluded.cursor_bill_id, complete=excluded.complete,
+          updated_at=excluded.updated_at, pages_committed=excluded.pages_committed,
+          rows_committed=excluded.rows_committed
+      `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
+      this.#db.prepare(`
+        INSERT INTO strategy_import_checkpoint_audit
+          (stream_key, cursor_bill_id, complete, committed_at, page_rows, pages_committed, rows_committed)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt,
+        normalized.length, pagesCommitted, rowsCommitted);
+      return Object.freeze({
+        streamKey, pagesCommitted, rowsCommitted, appended: results.filter(x => x.appended).length,
+        duplicates: results.filter(x => x.duplicate).length, complete, cursorBillId
+      });
+    });
+  }
+
+  getImportCheckpoint(streamKey) {
+    if (!validText(streamKey)) throw new Error("INVALID_IMPORT_STREAM_KEY");
+    const row = this.#db.prepare("SELECT * FROM strategy_import_checkpoints WHERE stream_key = ?").get(streamKey);
+    if (!row) return null;
+    return Object.freeze({
+      streamKey: row.stream_key, cursorBillId: row.cursor_bill_id,
+      complete: row.complete === 1, updatedAt: row.updated_at,
+      pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
+    });
+  }
+
+  getImportCheckpointAudit(streamKey) {
+    if (!validText(streamKey)) throw new Error("INVALID_IMPORT_STREAM_KEY");
+    return this.#db.prepare(`
+      SELECT stream_key, cursor_bill_id, complete, committed_at, page_rows, pages_committed, rows_committed
+      FROM strategy_import_checkpoint_audit WHERE stream_key = ? ORDER BY audit_id
+    `).all(streamKey).map(row => ({
+      streamKey: row.stream_key, cursorBillId: row.cursor_bill_id, complete: row.complete === 1,
+      committedAt: row.committed_at, pageRows: row.page_rows,
+      pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
+    }));
   }
 
   appendEquitySnapshot({ eventId, occurredAt, equityUsdt, source, sourceRef, details } = {}) {
