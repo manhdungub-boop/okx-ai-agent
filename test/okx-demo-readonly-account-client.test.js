@@ -166,7 +166,10 @@ test("funding bills are limited to isolated USDT SWAP expenses and income", asyn
   const client = makeClient(async () => response([row]));
   assert.equal((await client.getFundingBillsHistory({instId:"BTC-USDT-SWAP"})).data[0].subType, "174");
   const filtered = makeClient(async () => response([{...row,subType:"999"}]));
-  const rawCursorPage = await filtered.getFundingBillsHistory({instId:"BTC-USDT-SWAP"});\n  assert.equal(rawCursorPage.data.length, 1);\n  assert.equal(rawCursorPage.data[0].subType, "999");\n  // Non-target type-8 bills remain visible only to advance the raw billId cursor.
+  const rawCursorPage = await filtered.getFundingBillsHistory({instId:"BTC-USDT-SWAP"});
+  assert.equal(rawCursorPage.data.length, 1);
+  assert.equal(rawCursorPage.data[0].subType, "999");
+  // Non-target type-8 bills remain visible only to advance the raw billId cursor.
   await assert.rejects(() => client.getFundingBillsHistory({instId:"DOGE-USDT-SWAP"}), /INSTRUMENT_NOT_ALLOWED/);
   await assert.rejects(() => client.getFundingBillsHistory({instId:"BTC-USDT-SWAP",after:"bad"}), /INVALID_HISTORY_CURSOR/);
   await assert.rejects(() => makeClient(async () => response([{...row,ccy:"BTC"}]))
