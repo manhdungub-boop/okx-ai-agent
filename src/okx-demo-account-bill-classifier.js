@@ -93,3 +93,33 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
   ])
  });
 }
+
+
+/**
+ * Classifies the persisted raw bill ledger. An incomplete import is explicitly
+ * surfaced and can never be represented as a complete account classification.
+ */
+export function classifyPersistedOkxDemoAccountBills({mode,ledger,subtypeCatalog}={}){
+ if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
+ if(!ledger||typeof ledger.getAccountBills!=="function"||
+    typeof ledger.getAccountBillsCheckpoint!=="function")fail("ACCOUNT_BILLS_LEDGER_REQUIRED");
+ const checkpoint=ledger.getAccountBillsCheckpoint("okx_demo_account_bills:USDT");
+ if(!checkpoint)fail("ACCOUNT_BILLS_IMPORT_CHECKPOINT_REQUIRED");
+ const rows=ledger.getAccountBills();
+ const accountBills={
+  source:SOURCE,mode:"demo",readOnly:true,
+  data:rows.map(row=>row.raw)
+ };
+ const result=classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog});
+ const complete=checkpoint.complete===true;
+ return Object.freeze({
+  ...result,
+  historyComplete:complete,
+  checkpoint:Object.freeze({
+   cursorBillId:checkpoint.cursorBillId,pagesCommitted:checkpoint.pagesCommitted,
+   rowsCommitted:checkpoint.rowsCommitted,updatedAt:checkpoint.updatedAt
+  }),
+  status:!complete?"HISTORY_INCOMPLETE":result.status,
+  riskEngineEligible:false
+ });
+}
