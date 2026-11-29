@@ -112,9 +112,6 @@ export class SqliteStrategyLedger {
           prior.baseline_high_water_bill_id !== baselineHighWaterBillId) {
         throw new Error("IMPORT_BASELINE_HIGH_WATER_IMMUTABLE");
       }
-      if (!prior && (typeof baselineHighWaterBillId !== "string" || !/^\d{1,24}$/.test(baselineHighWaterBillId))) {
-        throw new Error("IMPORT_BASELINE_HIGH_WATER_REQUIRED");
-      }
       if (prior?.cursor_bill_id && cursorBillId !== null &&
           BigInt(cursorBillId) >= BigInt(prior.cursor_bill_id)) {
         throw new Error("IMPORT_CURSOR_NOT_ADVANCING");
