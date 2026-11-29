@@ -98,7 +98,7 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
  }
  async function getAccountBillsHistory({after,begin,end,limit=100}={}){
   if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
-  for(const cursor of [after])if(cursor!==undefined&&(typeof cursor!=="string"||!/^d{1,24}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
+  for(const cursor of [after])if(cursor!==undefined&&(typeof cursor!=="string"||!/^\d{1,24}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
   for(const time of [begin,end])if(time!==undefined&&(typeof time!=="string"||!/^\d{13}$/.test(time)))fail("INVALID_HISTORY_TIME");
   if(begin!==undefined&&end!==undefined&&Number(begin)>Number(end))fail("INVALID_HISTORY_RANGE");
   // Deliberately do not filter instType, type, or subtype: transfers and
