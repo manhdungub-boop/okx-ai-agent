@@ -125,7 +125,7 @@ test("equity snapshots are append-only, idempotent, ordered and survive reopen",
 test("signed funding supports both payments and receipts in realized PnL",()=>{
   const temp=setup(),db=temp.open();
   db.recordFill(fill({eventId:"funding-paid",feesUsdt:0,fundingUsdt:0.25}));
-  assert.equal(db.getPortfolio().realizedPnlUsdt,-0.25);
+  assert.equal(db.getPortfolio({marks:{"BTC-USDT-SWAP":100}}).realizedPnlUsdt,-0.25);
   db.recordFill(fill({eventId:"funding-received",executionId:"order-2",feesUsdt:0,fundingUsdt:-0.4}));
   const portfolio=db.getPortfolio({marks:{"BTC-USDT-SWAP":100}});
   assert.ok(Math.abs(portfolio.realizedPnlUsdt-0.15)<1e-9);
