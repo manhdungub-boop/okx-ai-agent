@@ -94,3 +94,21 @@ test("rejects Live, invalid configuration, untrusted pages and non-advancing cur
   }),/ACCOUNT_BILL/);
   f.cleanup();
 });
+
+
+test("does not accept caller time filters that could silently truncate a resumed import",async()=>{
+ const f=fixture();const calls=[];
+ const accountClient={getAccountBillsHistory:async args=>{
+  calls.push(args);
+  return tagged(calls.length===1?[row("500"),row("499")]:[]);
+ }};
+ const result=await syncOkxDemoAccountBills({
+  mode:"demo",accountClient,ledger:f.ledger,limit:2,maxPagesPerRun:2,
+  begin:"1790000000000",end:"1799999999999",clock:()=>20
+ });
+ assert.equal(result.complete,true);
+ assert.equal(calls.length,2);
+ assert.ok(calls.every(args=>!("begin" in args)&&!("end" in args)));
+ assert.equal(f.ledger.getAccountBills().length,2);
+ f.cleanup();
+});
