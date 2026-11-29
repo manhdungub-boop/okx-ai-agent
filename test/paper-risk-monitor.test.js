@@ -70,3 +70,22 @@ test("rejects malformed trade and equity observations", () => {
   assert.throws(() => summarizePaperPerformance({ closedTradePnl: [1, NaN] }), /PAPER_CLOSED_TRADE_DATA_INVALID/);
   assert.throws(() => summarizePaperPerformance({ equityCurve: [100, -1] }), /PAPER_EQUITY_CURVE_INVALID/);
 });
+
+test("uses only fresh read-only strategy-ledger metrics before applying stops", async () => {
+  const { evaluatePaperRiskFromProvider } = await import("../src/paper-risk-monitor.js");
+  const ctx = setup();
+  const fresh = { ...metrics, source: "SQLITE_STRATEGY_LEDGER", readOnly: true, equitySnapshotAt: nowMs - 1000 };
+  const result = await evaluatePaperRiskFromProvider({
+    ledger: ctx.ledger, getMetrics: async () => fresh, limits, nowMs
+  });
+  assert.equal(result.halted, false);
+  await assert.rejects(() => evaluatePaperRiskFromProvider({
+    ledger: ctx.ledger, getMetrics: async () => ({ ...fresh, equitySnapshotAt: nowMs - 31_000 }),
+    limits, nowMs
+  }), /PAPER_RISK_EQUITY_SNAPSHOT_STALE/);
+  await assert.rejects(() => evaluatePaperRiskFromProvider({
+    ledger: ctx.ledger, getMetrics: async () => ({ ...fresh, readOnly: false }),
+    limits, nowMs
+  }), /PAPER_RISK_METRICS_UNTRUSTED/);
+  ctx.close();
+});
