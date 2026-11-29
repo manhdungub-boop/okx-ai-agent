@@ -19,21 +19,60 @@ function isFiniteDecimal(value) {
   return typeof value === "string" && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value));
 }
 function sha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
+function isCalendarValidRfc3339(value) {
+  const match = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(Z|([+-])(\\d{2}):(\\d{2}))$/);
+  if (!match) return false;
+  const [, year, month, day, hour, minute, second, zone, , offsetHour, offsetMinute] = match;
+  const y = Number(year), m = Number(month), d = Number(day);
+  if (m < 1 || m > 12 || d < 1 || d > new Date(Date.UTC(y, m, 0)).getUTCDate() ||
+      Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return false;
+  if (zone !== "Z" && (Number(offsetHour) > 23 || Number(offsetMinute) > 59)) return false;
+  return true;
+}
 
 // Canonical JSON for signing: recursively sort object keys; preserve array order;
 // use JSON's UTF-8 string/number representation and reject non-JSON values.
 export function canonicalizeRecoveryManifest(value) {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
-    return JSON.stringify(value);
+  const ancestors = new Set();
+  function encode(item) {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return JSON.stringify(item);
+    if (typeof item === "number") {
+      if (!Number.isFinite(item)) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+      return JSON.stringify(item);
+    }
+    if (typeof item !== "object" || item === null) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+    if (ancestors.has(item)) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+    ancestors.add(item);
+    try {
+      if (Array.isArray(item)) {
+        const parts = [];
+        for (let index = 0; index < item.length; index++) {
+          if (!Object.prototype.hasOwnProperty.call(item, index)) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+          parts.push(encode(item[index]));
+        }
+        if (Reflect.ownKeys(item).some(key => typeof key === "symbol" ||
+            (key !== "length" && !(typeof key === "string" && /^(0|[1-9]\\d*)$/.test(key) && Number(key) < item.length)))) {
+          fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+        }
+        return "[" + parts.join(",") + "]";
+      }
+      const prototype = Object.getPrototypeOf(item);
+      if (prototype !== Object.prototype && prototype !== null) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+      const keys = Reflect.ownKeys(item);
+      if (keys.some(key => typeof key !== "string")) fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+      const sorted = keys.sort();
+      return "{" + sorted.map(key => {
+        const descriptor = Object.getOwnPropertyDescriptor(item, key);
+        if (!descriptor || !descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+          fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+        }
+        return JSON.stringify(key) + ":" + encode(descriptor.value);
+      }).join(",") + "}";
+    } finally {
+      ancestors.delete(item);
+    }
   }
-  if (Array.isArray(value)) return "[" + value.map(canonicalizeRecoveryManifest).join(",") + "]";
-  if (isObject(value)) {
-    const keys = Object.keys(value).sort();
-    return "{" + keys.map(key => JSON.stringify(key) + ":" + canonicalizeRecoveryManifest(value[key])).join(",") + "}";
-  }
-  fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
+  return encode(value);
 }
 
 function validateRecord(record, kind, instrument) {
@@ -96,7 +135,8 @@ export function validateHistoryRecoveryEvidence({
   }
   if (typeof manifest.account_scope !== "string" || !manifest.account_scope) fail("RECOVERY_ACCOUNT_SCOPE_INVALID");
   if (typeof manifest.exported_at !== "string" || !RFC3339.test(manifest.exported_at) ||
-      !Number.isFinite(Date.parse(manifest.exported_at))) fail("RECOVERY_EXPORT_TIMESTAMP_INVALID");
+      !Number.isFinite(Date.parse(manifest.exported_at)) ||
+      !isCalendarValidRfc3339(manifest.exported_at)) fail("RECOVERY_EXPORT_TIMESTAMP_INVALID");
 
   if (!isObject(manifest.coverage) ||
       !isDecimalString(manifest.coverage.from_bill_id_exclusive) ||
