@@ -51,7 +51,8 @@ The Worker, Durable Object namespace, bindings, secrets, routes, and schedule mu
 - `src/okx-demo-webcrypto-signer.js` now signs only the two required Demo snapshot GET paths using Web Crypto HMAC-SHA256 and byte-safe Base64. It requires `mode: demo` and `readOnly: true`.
 - `src/okx-demo-worker-account-client.js` now provides Workers-compatible GET-only balance and account-position-risk calls with simulated-trading header, bounded response size, JSON/API validation, redirect rejection, and request timeout.
 - Tests compare the Web Crypto signature against Node's HMAC-SHA256 reference vector and verify that write endpoints and unapproved paths are rejected. The Worker client tests verify both GET endpoints and sanitized response validation.
-- These modules are not yet wired to a deployed Worker, and the Durable Object ledger adapter does not yet exist.
+- `src/okx-demo-durable-object-ledger.js` now provides a Durable Object SQLite ledger contract for equity/cash snapshots, append-only triggers, idempotent duplicate handling, collision rejection, bounded reads, and a persisted single-flight lease. Local Node SQLite tests validate the SQL semantics but are not a substitute for Cloudflare runtime tests.
+- `src/okx-demo-worker.js` now defines a scheduled-only Worker entry point: no public mutation API, fixed Demo read-only credentials, a 60-second minimum cadence, Durable Object lease, and sanitized status. It is not deployed and does not prove Cron execution or 24/7 availability.
 
 ## Implementation progress
 
@@ -72,6 +73,18 @@ The Worker, Durable Object namespace, bindings, secrets, routes, and schedule mu
 8. **Recovery and backup:** verify Durable Object SQLite persistence across eviction/restart, test schema migration and recovery, and document export/backup and restore procedures before relying on it.
 9. **Quota/cost gate:** verify the actual account plan, Worker request/CPU limits, Durable Object SQLite storage/operations limits, Cron limits, and any paid-only features. Do not enable a billable resource without confirming it remains within the user's zero-cost constraint.
 10. **Release gate:** deploy only to a new isolated Preview Worker after review, tests, and explicit confirmation of the exact new resource names and expected cost. Production resources remain frozen.
+
+
+## Cloudflare access and change-control rules
+
+1. **Composio is the primary Cloudflare integration path** for this repository. Discover Cloudflare capabilities with Composio first, inspect the full input schema, and execute only the exact discovered tool slugs through the active Composio Cloudflare connection.
+2. Before any account-scoped operation, verify the selected Cloudflare account and connection alias. Never infer the account from a default connection when multiple accounts are linked.
+3. If a Composio connection reports invalid credentials, forbidden access, or an incomplete authorization, stop Cloudflare operations and reauthorize through the Composio connection flow. Do not silently switch to another connector or a direct API token.
+4. Use read-only inventory and official Cloudflare documentation before proposing resource changes. Never create, update, delete, deploy, schedule, or add secrets until the isolated Preview resource names, required permissions, quotas, and zero-cost status are verified.
+5. Cloudflare resources for OKX AI Agent must be new and isolated. Never reuse or modify AI Thực Chiến Workers, Durable Objects, D1, DNS, secrets, zones, or production deployments.
+6. Keep Production frozen. All implementation, credentials, bindings, Cron schedules, tests, and rollbacks belong to the dedicated Preview environment. No Live OKX API credentials or trading permissions.
+7. Record the Composio toolkit, connection alias, account identity (non-secret ID only), exact resources inspected, result, and any authorization error in the Preview change log. Never record tokens, API keys, secret values, signatures, or authorization headers.
+8. If Composio cannot verify the account or quota, mark the gate **BLOCKED**; do not claim deployment, 24/7 operation, or zero cost.
 
 ## Required test matrix
 
