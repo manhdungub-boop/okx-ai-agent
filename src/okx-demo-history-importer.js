@@ -1,5 +1,5 @@
 import { collectOkxDemoHistoryPages } from "./okx-demo-history-paginator.js";
-import { commitOkxDemoPnlImportPage, normalizeOkxDemoFill, normalizeOkxDemoFundingBill } from "./okx-demo-pnl-normalizer.js";
+import { normalizeOkxDemoFill, normalizeOkxDemoFundingBill } from "./okx-demo-pnl-normalizer.js";
 const INSTRUMENTS=["BTC-USDT-SWAP","ETH-USDT-SWAP"],SOURCE="OKX_DEMO_PRIVATE_REST";
 function fail(code){throw new Error(code);}
 function streamConfig(kind){if(kind==="fills")return{streamPrefix:"okx_demo_fills",fetchName:"getFillsHistory"};if(kind==="funding")return{streamPrefix:"okx_demo_funding",fetchName:"getFundingBillsHistory"};fail("INVALID_IMPORT_STREAM_KIND");}
