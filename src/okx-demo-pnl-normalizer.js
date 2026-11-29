@@ -125,3 +125,24 @@ export function ingestOkxDemoPnlPage({ fills, fundingBills, ledger } = {}) {
     readOnly: true
   });
 }
+
+
+/**
+ * Normalizes one already-fetched Demo page and commits its ledger rows and
+ * pagination checkpoint in the same SQLite transaction.
+ */
+export function commitOkxDemoPnlImportPage({
+  streamKey, page, ledger, cursorBillId, complete, committedAt
+} = {}) {
+  if (typeof streamKey !== "string") fail("INVALID_IMPORT_STREAM_KEY");
+  const match = streamKey.match(/^(okx_demo_(fills|funding)):(BTC|ETH)-USDT-SWAP$/);
+  if (!match) fail("INVALID_IMPORT_STREAM_KEY");
+  const rows = envelope(page, "OKX_DEMO_IMPORT_PAGE_ENVELOPE_INVALID");
+  const events = rows.map(match[2] === "fills" ? normalizeOkxDemoFill : normalizeOkxDemoFundingBill);
+  if (!ledger || typeof ledger.commitRealizedPnlImportPage !== "function") {
+    fail("ATOMIC_IMPORT_LEDGER_REQUIRED");
+  }
+  return ledger.commitRealizedPnlImportPage({
+    streamKey, events, cursorBillId, complete, committedAt
+  });
+}
