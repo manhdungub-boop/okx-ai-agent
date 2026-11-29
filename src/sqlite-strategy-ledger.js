@@ -224,7 +224,7 @@ export class SqliteStrategyLedger {
 
   beginPositionsHistoryRefresh({streamKey,targetHighWaterUTime,startedAt}={}) {
     if (typeof streamKey!=="string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
-        typeof targetHighWaterUTime!=="string" || !/^\\d{13}$/.test(targetHighWaterUTime) || !validTime(startedAt)) {
+        typeof targetHighWaterUTime!=="string" || !/^\d{13}$/.test(targetHighWaterUTime) || !validTime(startedAt)) {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_START");
     }
     return this.#transaction(()=>{
@@ -255,14 +255,13 @@ export class SqliteStrategyLedger {
   commitPositionsHistoryRefreshPage({streamKey,records,targetHighWaterUTime,nextAfterUTime,reachedTarget=false,committedAt}={}) {
     const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/);
     if (!match||!Array.isArray(records)||!validTime(committedAt)||typeof targetHighWaterUTime!=="string"||
-        !/^\\d{13}$/.test(targetHighWaterUTime)||typeof reachedTarget!=="boolean"||
-        (nextAfterUTime!==null&&(typeof nextAfterUTime!=="string"||!/^\\d{13}$/.test(nextAfterUTime)))||
-        (records.length>0&&records.at(-1).uTime!==nextAfterUTime)) throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
+        !/^\d{13}$/.test(targetHighWaterUTime)||typeof reachedTarget!=="boolean"||
+        (nextAfterUTime!==null&&(typeof nextAfterUTime!=="string"||!/^\d{13}$/.test(nextAfterUTime))) ) throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
     const instId=match[1]+"-USDT-SWAP";
     const normalized=records.map(row=>{
       if(!row||row.instType!=="SWAP"||row.instId!==instId||row.mgnMode!=="isolated"||
         !validText(row.posId)||row.posId.length>128||typeof row.uTime!=="string"||
-        !/^\\d{13}$/.test(row.uTime)||!Number.isSafeInteger(Number(row.uTime))) throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
+        !/^\d{13}$/.test(row.uTime)||!Number.isSafeInteger(Number(row.uTime))) throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
       const rawJson=JSON.stringify(row);
       if(typeof rawJson!=="string"||Buffer.byteLength(rawJson)>16384) throw new Error("POSITIONS_HISTORY_RECORD_TOO_LARGE");
       return {posId:row.posId,updatedAt:Number(row.uTime),uTime:row.uTime,rawJson};
@@ -313,7 +312,7 @@ export class SqliteStrategyLedger {
 
   markPositionsHistoryRefreshGap({streamKey,targetHighWaterUTime,committedAt}={}) {
     if(typeof streamKey!=="string"||!/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey)||
-      typeof targetHighWaterUTime!=="string"||!/^\\d{13}$/.test(targetHighWaterUTime)||!validTime(committedAt))
+      typeof targetHighWaterUTime!=="string"||!/^\d{13}$/.test(targetHighWaterUTime)||!validTime(committedAt))
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_GAP");
     return this.#transaction(()=>{
       const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
