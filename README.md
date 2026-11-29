@@ -204,3 +204,13 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - Snapshot event IDs and source references are deterministic from the exchange snapshot timestamp. Reprocessing the same unchanged snapshot is idempotent through the strategy ledger; conflicting content at the same timestamp fails closed.
 - This module only records an equity observation. It does not reconcile deposits, withdrawals, transfers, liquidation penalties, settled PnL, or other balance adjustments. A fresh equity snapshot is necessary for risk metrics but is not proof that imported fills/funding explain every equity movement.
 - It is not scheduled or connected to the Preview server/Risk Engine. No Demo credentials are configured.
+
+
+## Demo PnL reconciliation diagnostics (not Risk Engine input)
+- `reconcileOkxDemoPnl()` compares allowlisted isolated SWAP position-history aggregates with the strategy ledger's imported fill and funding events over an explicitly supplied time window.
+- It validates the exchange aggregate identity `realizedPnl = pnl + fee + fundingFee + liqPenalty + settledPnl`, and reports each component separately, including liquidation penalties and settled PnL that are not imported by the fill/funding importer.
+- It reports `HISTORY_INCOMPLETE`, `EXCHANGE_COMPONENT_MISMATCH`, `RECONCILIATION_GAP`, or `MATCHED_NOT_PROOF_OF_COMPLETENESS`. The last status is deliberately not called "complete" or "verified".
+- Position history is an aggregate position feed keyed by position ID/update time; fills and funding are event feeds. Opening fills/fees can precede the chosen window, and position-history rows may represent a different accounting boundary. A numeric difference is a diagnostic requiring investigation, not an instruction to add a balancing adjustment.
+- The function is pure, read-only, and returns `riskEngineEligible: false` in every case. It does not write ledger rows, synthesize missing PnL, or authorize trades.
+- The caller must fetch and validate the complete history window independently. This module does not paginate the position-history endpoint or prove historical coverage.
+- OKX documents position-history `realizedPnl` as `pnl + fee + fundingFee + liqPenalty + settledPnl`; this is why position history must not be ingested as an additional PnL stream alongside fills and funding.
