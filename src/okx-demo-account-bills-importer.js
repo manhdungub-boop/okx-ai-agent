@@ -13,7 +13,7 @@ export async function syncOkxDemoAccountBills({mode,accountClient,ledger,clock=(
   const after=checkpoint?.cursorBillId??undefined,response=await accountClient.getAccountBillsHistory({after,limit});
   if(!response||response.source!==SOURCE||response.mode!=="demo"||response.readOnly!==true||!Array.isArray(response.data)||response.data.length>limit)fail("ACCOUNT_BILLS_ENVELOPE_INVALID");
   const rows=response.data;let previous;const ids=new Set();
-  for(const row of rows){if(!row||row.ccy!=="USDT"||typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||typeof row.ts!=="string"||!/^\\d{13}$/.test(row.ts)||typeof row.type!=="string"||!/^\\d+$/.test(row.type)||typeof row.subType!=="string"||!/^\\d+$/.test(row.subType)||typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg)))fail("ACCOUNT_BILL_RECORD_INVALID");
+  for(const row of rows){if(!row||row.ccy!=="USDT"||typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||typeof row.ts!=="string"||!/^\d{13}$/.test(row.ts)||typeof row.type!=="string"||!/^\d+$/.test(row.type)||typeof row.subType!=="string"||!/^\d+$/.test(row.subType)||typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg)))fail("ACCOUNT_BILL_RECORD_INVALID");
    const id=BigInt(row.billId);if(ids.has(row.billId)||(previous!==undefined&&id>=previous))fail("ACCOUNT_BILLS_NOT_NEWEST_FIRST");if(after!==undefined&&id>=BigInt(after))fail("ACCOUNT_BILLS_CURSOR_DID_NOT_ADVANCE");ids.add(row.billId);previous=id;}
   const cursorBillId=rows.length?rows.at(-1).billId:(checkpoint?.cursorBillId??null),complete=rows.length<limit,committedAt=clock();
   if(!Number.isSafeInteger(committedAt)||committedAt<0)fail("INVALID_ACCOUNT_BILLS_IMPORT_CLOCK");
@@ -33,7 +33,7 @@ export async function syncOkxDemoAccountBillsIncremental({mode,accountClient,led
   const after=state.inProgressAfterBillId??undefined,response=await accountClient.getAccountBillsHistory({after,limit});
   if(!response||response.source!==SOURCE||response.mode!=="demo"||response.readOnly!==true||!Array.isArray(response.data)||response.data.length>limit)fail("ACCOUNT_BILLS_ENVELOPE_INVALID");
   const rows=response.data;let prior;const seen=new Set();
-  for(const row of rows){if(!row||row.ccy!=="USDT"||typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||typeof row.ts!=="string"||!/^\\d{13}$/.test(row.ts)||typeof row.type!=="string"||!/^\\d+$/.test(row.type)||typeof row.subType!=="string"||!/^\\d+$/.test(row.subType)||typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg)))fail("ACCOUNT_BILL_RECORD_INVALID");
+  for(const row of rows){if(!row||row.ccy!=="USDT"||typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||typeof row.ts!=="string"||!/^\d{13}$/.test(row.ts)||typeof row.type!=="string"||!/^\d+$/.test(row.type)||typeof row.subType!=="string"||!/^\d+$/.test(row.subType)||typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg)))fail("ACCOUNT_BILL_RECORD_INVALID");
    const id=BigInt(row.billId);if(seen.has(row.billId)||(prior!==undefined&&id>=prior))fail("ACCOUNT_BILLS_NOT_NEWEST_FIRST");if(after!==undefined&&id>=BigInt(after))fail("ACCOUNT_BILLS_CURSOR_DID_NOT_ADVANCE");seen.add(row.billId);prior=id;}
   const targetIndex=rows.findIndex(row=>row.billId===state.targetHighWaterBillId),scanned=targetIndex>=0?rows.slice(0,targetIndex+1):rows;
   const status=targetIndex>=0?"COMPLETE":rows.length<limit?"HISTORY_GAP":"RUNNING";
