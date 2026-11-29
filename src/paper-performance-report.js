@@ -1,8 +1,6 @@
 const text = value => typeof value === "string" && value.trim().length > 0;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 
-
-
 export function calculatePaperMaximumDrawdown(snapshots) {
   if (!Array.isArray(snapshots)) throw new Error("PAPER_EQUITY_SNAPSHOTS_REQUIRED");
   let peak = null;
@@ -20,11 +18,11 @@ export function calculatePaperMaximumDrawdown(snapshots) {
 }
 
 /**
- * Reconstructs FIFO matched lots from immutable fill events.
- * Each matched lot is a closed unit of exposure, not necessarily a broker order.
- * Entry/exit fees and funding are allocated pro-rata to matched quantities.
+ * Reconstructs FIFO closed and still-open lots from immutable paper fills.
+ * Unmatched lots retain their remaining entry fee/funding allocations so the
+ * ledger's realized PnL can be reconciled without misclassifying open costs.
  */
-export function reconstructPaperClosedLots(events) {
+export function reconstructPaperLotAccounting(events) {
   if (!Array.isArray(events)) throw new Error("PAPER_AUDIT_EVENTS_REQUIRED");
   const books = new Map();
   const closedLots = [];
@@ -37,7 +35,9 @@ export function reconstructPaperClosedLots(events) {
         !Number.isFinite(fill.price) || fill.price <= 0 ||
         !Number.isFinite(fill.feesUsdt) || fill.feesUsdt < 0 ||
         !Number.isFinite(fill.fundingUsdt) || fill.fundingUsdt < 0 ||
-        !timestamp(event.occurredAt)) throw new Error("PAPER_AUDIT_FILL_INVALID");
+        !timestamp(event.occurredAt) || !text(event.eventId)) {
+      throw new Error("PAPER_AUDIT_FILL_INVALID");
+    }
     const direction = fill.side === "buy" ? 1 : -1;
     const lots = books.get(fill.instrument) ?? [];
     let remaining = fill.quantity;
@@ -63,13 +63,61 @@ export function reconstructPaperClosedLots(events) {
     }
     if (remaining > Number.EPSILON) {
       lots.push({
-        eventId: event.eventId, direction, price: fill.price, remaining,
-        feePerUnit, fundingPerUnit
+        instrument: fill.instrument, eventId: event.eventId, direction,
+        price: fill.price, remaining, feePerUnit, fundingPerUnit
       });
     }
     books.set(fill.instrument, lots);
   }
-  return Object.freeze(closedLots);
+  const openLots = [];
+  for (const lots of books.values()) {
+    for (const lot of lots) {
+      openLots.push(Object.freeze({
+        instrument: lot.instrument, entryEventId: lot.eventId,
+        quantity: lot.remaining, direction: lot.direction > 0 ? "long" : "short",
+        entryPrice: lot.price,
+        remainingEntryFeesUsdt: lot.remaining * lot.feePerUnit,
+        remainingFundingUsdt: lot.remaining * lot.fundingPerUnit
+      }));
+    }
+  }
+  return Object.freeze({
+    closedLots: Object.freeze(closedLots),
+    openLots: Object.freeze(openLots)
+  });
+}
+
+export function reconstructPaperClosedLots(events) {
+  return reconstructPaperLotAccounting(events).closedLots;
+}
+
+/**
+ * Compares the portfolio ledger's realized PnL (which immediately books all
+ * fill costs) with FIFO closed-lot net PnL after reserving costs on open lots.
+ */
+export function reconcilePaperLedgerWithFifo({ events, ledgerRealizedPnlUsdt, toleranceUsdt = 1e-8 } = {}) {
+  if (!Array.isArray(events) || typeof ledgerRealizedPnlUsdt !== "number" ||
+      !Number.isFinite(ledgerRealizedPnlUsdt) ||
+      typeof toleranceUsdt !== "number" || !Number.isFinite(toleranceUsdt) || toleranceUsdt < 0) {
+    throw new Error("PAPER_FIFO_RECONCILIATION_INPUT_INVALID");
+  }
+  const accounting = reconstructPaperLotAccounting(events);
+  const closedNetPnlUsdt = accounting.closedLots.reduce((sum, lot) => sum + lot.netPnlUsdt, 0);
+  const openUnrealizedCostsUsdt = accounting.openLots.reduce(
+    (sum, lot) => sum + lot.remainingEntryFeesUsdt + lot.remainingFundingUsdt, 0
+  );
+  const expectedLedgerRealizedPnlUsdt = closedNetPnlUsdt - openUnrealizedCostsUsdt;
+  const differenceUsdt = ledgerRealizedPnlUsdt - expectedLedgerRealizedPnlUsdt;
+  return Object.freeze({
+    status: Math.abs(differenceUsdt) <= toleranceUsdt ? "matched" : "mismatch",
+    ledgerRealizedPnlUsdt, fifoClosedNetPnlUsdt: closedNetPnlUsdt,
+    openUnrealizedCostsUsdt, expectedLedgerRealizedPnlUsdt,
+    differenceUsdt, toleranceUsdt,
+    closedLotCount: accounting.closedLots.length,
+    openLotCount: accounting.openLots.length,
+    method: "FIFO_CLOSED_NET_PNL_LESS_UNMATCHED_OPEN_LOT_COSTS",
+    note: "Funding is treated as a non-negative cost in the current paper ledger."
+  });
 }
 
 /**
@@ -100,7 +148,6 @@ export function buildPaperPortfolioReport({
       (fill.side === "buy" ? fill.quantity : -fill.quantity);
   }
   const hasOpenPosition = Object.values(quantities).some(quantity => quantity !== 0);
-  // getPortfolio itself enforces a mark for every non-zero position.
   if (hasOpenPosition && (!text(markSource) || !timestamp(marksAsOfMs) ||
       marksAsOfMs > nowMs || nowMs - marksAsOfMs > maxMarkAgeMs)) {
     throw new Error("PAPER_REPORT_FRESH_MARKS_REQUIRED");
@@ -114,12 +161,16 @@ export function buildPaperPortfolioReport({
     }));
   const equitySnapshots = ledger.getEquitySnapshots();
   const maxDrawdownUsdt = calculatePaperMaximumDrawdown(equitySnapshots);
-  const closedLots = reconstructPaperClosedLots(events);
+  const lotAccounting = reconstructPaperLotAccounting(events);
+  const closedLots = lotAccounting.closedLots;
   const closedPnl = closedLots.map(lot => lot.netPnlUsdt);
   const wins = closedPnl.filter(value => value > 0);
   const losses = closedPnl.filter(value => value < 0);
   const grossProfitUsdt = wins.reduce((sum, value) => sum + value, 0);
   const grossLossUsdt = Math.abs(losses.reduce((sum, value) => sum + value, 0));
+  const fifoReconciliation = reconcilePaperLedgerWithFifo({
+    events, ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt
+  });
   const counts = events.reduce((acc, event) => {
     acc[event.eventType] = (acc[event.eventType] ?? 0) + 1;
     return acc;
@@ -130,16 +181,18 @@ export function buildPaperPortfolioReport({
     dataSource: "SQLITE_PAPER_PORTFOLIO_LEDGER",
     marks: positions.length ? Object.freeze({ source: markSource, asOfMs: marksAsOfMs, maxAgeMs: maxMarkAgeMs }) : null,
     reconciliation: Object.freeze({ ...reconciliation }),
+    fifoReconciliation,
     control: Object.freeze(ledger.getControlState()),
     eventCount: events.length,
     eventCounts: Object.freeze(counts),
     positions: Object.freeze(positions),
+    openLots: lotAccounting.openLots,
     realizedPnlUsdt: portfolio.realizedPnlUsdt,
     unrealizedPnlUsdt: portfolio.unrealizedPnlUsdt,
     totalPnlUsdt: portfolio.totalPnlUsdt,
     feesUsdt: portfolio.feesUsdt,
     fundingUsdt: portfolio.fundingUsdt,
-    closedLots: Object.freeze(closedLots),
+    closedLots,
     performanceRatios: Object.freeze({
       matchedLots: closedLots.length,
       winRate: closedLots.length ? wins.length / closedLots.length : null,
