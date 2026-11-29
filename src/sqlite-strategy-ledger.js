@@ -719,12 +719,23 @@ export class SqliteStrategyLedger {
         if(match[1]==="funding" && (row.type!=="8" || row.ccy!=="USDT"))
           throw new Error("INCREMENTAL_FUNDING_RECORD_INVALID");
       }
+      const expectedEventIds=new Set(records
+        .filter(row=>match[1]!=="funding" || ["173","174"].includes(row.subType))
+        .map(row=>row.billId));
+      const actualEventIds=new Set();
       for(const event of events){
-        const eventBillId=typeof event?.sourceRef==="string"?event.sourceRef.slice(expectedInstrument.length+1):"";
+        const eventBillId=typeof event?.sourceRef==="string" && event.sourceRef.startsWith(expectedInstrument+":")
+          ?event.sourceRef.slice(expectedInstrument.length+1):"";
         if(event?.source!==expectedSource || event.details?.instrumentId!==expectedInstrument ||
-           !pageIds.has(eventBillId) || (match[1]==="funding" && !["173","174"].includes(event.details?.subtype)))
+           !pageIds.has(eventBillId) || event.eventId!==expectedSource+":"+expectedInstrument+":"+eventBillId ||
+           (match[1]==="funding" && !["173","174"].includes(event.details?.subtype)) ||
+           actualEventIds.has(eventBillId))
           throw new Error("INCREMENTAL_PNL_EVENT_STREAM_MISMATCH");
+        actualEventIds.add(eventBillId);
       }
+      if(actualEventIds.size!==expectedEventIds.size ||
+         [...expectedEventIds].some(id=>!actualEventIds.has(id)))
+        throw new Error("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
     }
     if(!ids.length && status==="RUNNING") throw new Error("INCREMENTAL_EMPTY_PAGE_CANNOT_RUN");
     const reached=ids.includes(state.targetHighWaterBillId);
