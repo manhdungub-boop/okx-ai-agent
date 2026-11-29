@@ -79,8 +79,11 @@ export async function syncOkxDemoPnlHistory({
         const rows = pageResult.records;
         const cursorBillId = pageResult.oldestBillId;
         const complete = pageResult.complete;
+        const importRows = kind === "funding"
+          ? rows.filter(row => row.subType === "173" || row.subType === "174")
+          : rows;
         const pageEnvelope = Object.freeze({
-          source: SOURCE, mode: "demo", readOnly: true, data: rows
+          source: SOURCE, mode: "demo", readOnly: true, data: importRows
         });
         const committed = commitOkxDemoPnlImportPage({
           streamKey, page: pageEnvelope, ledger,
