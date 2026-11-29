@@ -45,6 +45,6 @@ test("fails closed for Live mode, non-read-only configuration, missing credentia
   assert.throws(() => signer({ readOnly: false }), /READ_ONLY_MODE_REQUIRED/);
   assert.throws(() => signer({ apiKey: "" }), /CREDENTIALS_REQUIRED/);
   assert.throws(() => signer({ secretKey: " " }), /CREDENTIALS_REQUIRED/);
-  assert.throws(() => signer({ clock: () => NaN }), /INVALID_CLOCK/);
+  await assert.rejects(() => signer({ clock: () => NaN }).signGet(path), /INVALID_CLOCK/);
   assert.throws(() => signer({ cryptoProvider: {} }), /WEB_CRYPTO_UNAVAILABLE/);
 });
