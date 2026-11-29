@@ -74,7 +74,6 @@ test("account-bills incremental refresh excludes the baseline target from insert
 });
 test("history exhaustion before the baseline target is fail-closed and cannot auto-restart",async()=>{
  const f=fixture();try{
-  const instId="BTC-USDT-SWAP";seedPnl(f.ledger,"fills",instId,fill(instId,"100"));
   for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:"+id,events:[normalizeOkxDemoFill(fill(id,"100"))],cursorBillId:"100",complete:true,committedAt:1});
   for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:"+id,events:[normalizeOkxDemoFundingBill(funding(id,"100"))],cursorBillId:"100",complete:true,committedAt:1});
   const client={getFillsHistory:async()=>tagged([]),getFundingBillsHistory:async({instId})=>tagged([funding(instId,"100")])};
