@@ -38,10 +38,10 @@ export async function collectOkxDemoHistoryPages({
       }
       const id = BigInt(row.billId);
       if (previousId !== undefined && id >= previousId) throw new Error("HISTORY_PAGE_NOT_NEWEST_FIRST");
-      if (previousOldest !== undefined && id >= BigInt(previousOldest)) throw new Error("HISTORY_CURSOR_DID_NOT_ADVANCE");
       previousId = id;
       const key = row.billId;
       if (seen.has(key)) throw new Error("HISTORY_PAGINATION_DUPLICATE_BILL");
+      if (previousOldest !== undefined && id >= BigInt(previousOldest)) throw new Error("HISTORY_CURSOR_DID_NOT_ADVANCE");
       seen.add(key);
       pageOldest = row.billId;
     }
