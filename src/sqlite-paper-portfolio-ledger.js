@@ -114,6 +114,10 @@ export class SqlitePaperPortfolioLedger {
       payload: { actor, reason }
     }));
   }
+  getControlState() {
+    const state = this.#state();
+    return Object.freeze({ halted: state.halted, haltReason: state.haltReason, eventCount: state.eventCount });
+  }
   getPortfolio({ marks = {} } = {}) {
     const state = this.#state();
     let unrealizedPnlUsdt = 0;
