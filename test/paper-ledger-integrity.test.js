@@ -68,3 +68,38 @@ test("requires a valid ledger contract and nonnegative reconciliation tolerance"
     /PAPER_INTEGRITY_INPUT_INVALID/);
   ctx.close();
 });
+
+
+test("detects snapshot claiming events that occurred after its capture time", () => {
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "late-event", executionId: "late-order", occurredAt: 2000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0 });
+  const ledger = {
+    getAuditEvents: () => ctx.ledger.getAuditEvents(),
+    getPortfolio: options => ctx.ledger.getPortfolio(options),
+    getControlState: () => ctx.ledger.getControlState(),
+    getEquitySnapshots: () => [{ snapshotId: "snapshot-before-event", occurredAt: 1500,
+      portfolioEventCount: 1, equityUsdt: 1000, marksAsOf: 1400, markSource: "TEST", marks: {} }]
+  };
+  const report = auditPaperLedgerIntegrity({ ledger, marks: { "BTC-USDT-SWAP": 100 } });
+  assert.equal(report.status, "failed");
+  assert.ok(report.failedChecks.includes("snapshot_event_prefix_temporally_consistent"));
+  ctx.close();
+});
+
+test("rejects fill events without a stable execution identifier", () => {
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "fill-1", executionId: "order-1", occurredAt: 1000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0 });
+  const events = ctx.ledger.getAuditEvents().map(event => ({ ...event }));
+  events[0].executionId = null;
+  const ledger = {
+    getAuditEvents: () => events,
+    getPortfolio: options => ctx.ledger.getPortfolio(options),
+    getControlState: () => ctx.ledger.getControlState(),
+    getEquitySnapshots: () => []
+  };
+  const report = auditPaperLedgerIntegrity({ ledger, marks: { "BTC-USDT-SWAP": 100 } });
+  assert.ok(report.failedChecks.includes("event_stream_valid"));
+  ctx.close();
+});
