@@ -344,29 +344,39 @@ test("stores later updates for an existing position as append-only versions and 
   streamKey,records:[positionHistoryRow("pos-versioned",1800000000000)],
   cursorUTime:"1800000000000",complete:true,committedAt:1
  });
+ ledger.beginPositionsHistoryRefresh({streamKey,targetHighWaterUTime:"1800000000000",startedAt:2});
  const first=ledger.commitPositionsHistoryRefreshPage({
   streamKey,records:[positionHistoryRow("pos-versioned",1800000001000)],
-  committedAt:2
+  targetHighWaterUTime:"1800000000000",nextAfterUTime:"1800000001000",reachedTarget:false,committedAt:3
  });
  assert.equal(first.appended,1);
+ ledger.commitPositionsHistoryRefreshPage({streamKey,records:[positionHistoryRow("pos-versioned",1800000000000)],
+  targetHighWaterUTime:"1800000000000",nextAfterUTime:"1800000000000",reachedTarget:true,committedAt:4});
  assert.equal(ledger.getPositionsHistory("BTC-USDT-SWAP")[0].uTime,"1800000001000");
  assert.equal(ledger.getPositionsHistoryHighWater("BTC-USDT-SWAP"),"1800000001000");
+ ledger.beginPositionsHistoryRefresh({streamKey,targetHighWaterUTime:"1800000001000",startedAt:5});
  const duplicate=ledger.commitPositionsHistoryRefreshPage({
-  streamKey,records:[positionHistoryRow("pos-versioned",1800000001000)],committedAt:3
+  streamKey,records:[positionHistoryRow("pos-versioned",1800000001000)],
+  targetHighWaterUTime:"1800000001000",nextAfterUTime:"1800000001000",reachedTarget:true,committedAt:6
  });
  assert.equal(duplicate.duplicates,1);
- assert.equal(ledger.getPositionsHistoryRefreshState(streamKey).pagesCommitted,2);
+ assert.equal(ledger.getPositionsHistoryRefreshState(streamKey).pagesCommitted,3);
  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
 
 test("rejects conflicting payload for the same position ID and uTime version",()=>{
  const temp=makeDb();const ledger=temp.open();
  const streamKey="okx_demo_positions_history:ETH-USDT-SWAP";
- const original=positionHistoryRow("pos-1",1800000000000,"ETH-USDT-SWAP");
- ledger.commitPositionsHistoryRefreshPage({streamKey,records:[original],committedAt:1});
+ ledger.commitPositionsHistoryImportPage({streamKey,records:[positionHistoryRow("eth-base",1800000000000,"ETH-USDT-SWAP")],
+  cursorUTime:"1800000000000",complete:true,committedAt:1});
+ ledger.beginPositionsHistoryRefresh({streamKey,targetHighWaterUTime:"1800000000000",startedAt:2});
+ const original=positionHistoryRow("pos-1",1800000001000,"ETH-USDT-SWAP");
+ ledger.commitPositionsHistoryRefreshPage({streamKey,records:[original],targetHighWaterUTime:"1800000000000",
+  nextAfterUTime:"1800000001000",reachedTarget:false,committedAt:3});
  const changed={...original,pnl:"99"};
  assert.throws(()=>ledger.commitPositionsHistoryRefreshPage({
-  streamKey,records:[changed],committedAt:2
+  streamKey,records:[changed],targetHighWaterUTime:"1800000000000",nextAfterUTime:"1800000001000",
+  reachedTarget:false,committedAt:4
  }),/POSITIONS_HISTORY_VERSION_COLLISION/);
  assert.equal(ledger.getPositionsHistory("ETH-USDT-SWAP")[0].pnl,"0");
  assert.equal(ledger.getPositionsHistoryRefreshAudit(streamKey).length,1);
