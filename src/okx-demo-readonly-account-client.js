@@ -81,10 +81,12 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   if(begin!==undefined)params.set("begin",begin);
   if(end!==undefined)params.set("end",end);
   const raw=await requestJson(ctx,"/api/v5/account/bills-archive?"+params);
-  const data=raw.filter(row=>row&&row.type==="8"&&["173","174"].includes(row.subType));
+  const data=raw;
   for(const row of data){
-   if(!row||row.instType!=="SWAP"||row.instId!==instId||row.ccy!=="USDT"||
-      row.mgnMode!=="isolated"||row.type!=="8"||!["173","174"].includes(row.subType)||
+   if(!row||row.instType!=="SWAP"||row.instId!==instId||typeof row.billId!=="string"||!/^[0-9]+$/.test(row.billId)||row.type!=="8")fail("OKX_DEMO_FUNDING_BILL_INVALID");
+   if(!["173","174"].includes(row.subType))continue;
+   if(row.ccy!=="USDT"||
+      row.mgnMode!=="isolated"||
       typeof row.billId!=="string"||!/^\d+$/.test(row.billId)||
       typeof row.ts!=="string"||!/^\d{13}$/.test(row.ts)||
       typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg))||
