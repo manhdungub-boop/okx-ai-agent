@@ -77,7 +77,6 @@ export function createPreviewServer({
 
   const server = createServer(async (req, res) => {
     try {
-      if (req.method !== "POST") return json(res, 405, { error: "METHOD_NOT_ALLOWED" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.search) return json(res, 400, { error: "QUERY_NOT_SUPPORTED" });
       const isDemoPerformance = url.pathname === "/v1/demo/performance";
