@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reconcileOkxDemoPnl } from "../src/okx-demo-pnl-reconciliation.js";
+
+const start=1700000000000,end=1800000000000;
+const historyRow=(overrides={})=>({
+  instType:"SWAP",instId:"BTC-USDT-SWAP",mgnMode:"isolated",posId:"position-1",
+  uTime:String(end-1000),pnl:"1.5",fee:"-0.1",fundingFee:"-0.05",
+  liqPenalty:"-0.02",settledPnl:"",realizedPnl:"1.33",...overrides
+});
+const envelope=(data=[historyRow()],overrides={})=>({
+  source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data,...overrides
+});
+const ledgerEvents=[
+  {eventType:"realized_pnl",source:"okx_demo_fills",occurredAt:end-2000,pnlUsdt:1.4,details:{instrumentId:"BTC-USDT-SWAP"}},
+  {eventType:"realized_pnl",source:"okx_demo_funding",occurredAt:end-1500,pnlUsdt:-0.05,details:{instrumentId:"BTC-USDT-SWAP"}}
+];
+function run(overrides={}) {
+  return reconcileOkxDemoPnl({
+    mode:"demo",positionsHistory:envelope(),positionsHistoryComplete:true,
+    ledgerEvents,windowStart:start,windowEnd:end,...overrides
+  });
+}
+
+test("compares fills plus funding to exchange aggregate and exposes unexplained liquidation components",()=>{
+  const result=run();
+  assert.equal(result.status,"MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.riskEngineEligible,false);
+  const btc=result.instruments.find(x=>x.instrumentId==="BTC-USDT-SWAP");
+  assert.equal(btc.exchangeRealizedPnlUsdt,1.33);
+  assert.equal(btc.importedFillUsdt,1.4);
+  assert.equal(btc.importedFundingUsdt,-0.05);
+  assert.equal(btc.differenceUsdt,0.02);
+  assert.equal(btc.exchangeComponents.liquidationPenaltyUsdt,-0.02);
+  assert.equal(btc.exchangeComponentConsistency,true);
+});
+
+test("reports a gap rather than treating incomplete history as reconciled",()=>{
+  const result=run({positionsHistoryComplete:false});
+  assert.equal(result.status,"HISTORY_INCOMPLETE");
+});
+
+test("detects exchange aggregate arithmetic mismatch",()=>{
+  const result=run({positionsHistory:envelope([historyRow({realizedPnl:"9"})])});
+  assert.equal(result.status,"EXCHANGE_COMPONENT_MISMATCH");
+  assert.equal(result.instruments[0].exchangeComponentConsistency,false);
+});
+
+test("aggregates only allowlisted Demo fill/funding ledger events within the explicit window",()=>{
+  const events=[
+    ...ledgerEvents,
+    {eventType:"realized_pnl",source:"manual_adjustment",occurredAt:end-1000,pnlUsdt:500,details:{instrumentId:"BTC-USDT-SWAP"}},
+    {eventType:"realized_pnl",source:"okx_demo_fills",occurredAt:start-1,pnlUsdt:500,details:{instrumentId:"BTC-USDT-SWAP"}}
+  ];
+  const result=run({ledgerEvents:events});
+  assert.equal(result.instruments[0].importedEventCount,2);
+  assert.equal(result.instruments[0].importedFillAndFundingUsdt,1.35);
+});
+
+test("isolates instrument totals and accepts an empty position-history result",()=>{
+  const result=run({positionsHistory:envelope([
+    historyRow({instId:"ETH-USDT-SWAP",posId:"eth-1",pnl:"0.5",fee:"-0.01",fundingFee:"0",liqPenalty:"0",realizedPnl:"0.49"})
+  ])});
+  assert.equal(result.instruments[0].positionsHistoryRecords,0);
+  assert.equal(result.instruments[1].positionsHistoryRecords,1);
+});
+
+test("rejects Live, untrusted, missing completeness and malformed windows",()=>{
+  assert.throws(()=>run({mode:"live"}),/DEMO_MODE_REQUIRED/);
+  assert.throws(()=>run({positionsHistory:envelope([], {mode:"live"})}),/UNTRUSTED_POSITION_HISTORY/);
+  assert.throws(()=>run({positionsHistoryComplete:undefined}),/HISTORY_COMPLETENESS_REQUIRED/);
+  assert.throws(()=>run({windowStart:end+1}),/INVALID_RECONCILIATION_WINDOW/);
+});
+
+test("rejects malformed history rows, duplicate position IDs and nonnumeric components",()=>{
+  assert.throws(()=>run({positionsHistory:envelope([historyRow({mgnMode:"cross"})])}),/POSITION_HISTORY_RECORD_INVALID/);
+  assert.throws(()=>run({positionsHistory:envelope([historyRow(),historyRow()])}),/POSITION_HISTORY_DUPLICATE_POSITION_ID/);
+  assert.throws(()=>run({positionsHistory:envelope([historyRow({fee:"NaN"})])}),/POSITION_HISTORY_AMOUNT_INVALID/);
+  assert.throws(()=>run({positionsHistory:envelope([historyRow({uTime:"bad"})])}),/POSITION_HISTORY_RECORD_INVALID/);
+});
+
+test("rejects malformed imported events for eligible sources",()=>{
+  assert.throws(()=>run({ledgerEvents:[{
+    eventType:"realized_pnl",source:"okx_demo_fills",occurredAt:end-1,pnlUsdt:"1",
+    details:{instrumentId:"BTC-USDT-SWAP"}
+  }]}),/IMPORTED_PNL_EVENT_INVALID/);
+});
