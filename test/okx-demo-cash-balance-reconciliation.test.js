@@ -31,7 +31,8 @@ function run(overrides={}) {
 
 test("reconciles USDT cashBal against every USDT bill type without calling transfers PnL",()=>{
   const result=run();
-  assert.equal(result.status,"MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.status,"ACCOUNT_BILLS_FRESHNESS_UNVERIFIED");
+  assert.equal(result.accountBillsFreshnessVerified,false);
   assert.equal(result.riskEngineEligible,false);
   assert.equal(result.openingCashBalUsdt,50);
   assert.equal(result.closingCashBalUsdt,59.88);
@@ -109,4 +110,18 @@ test("does not accept caller-provided completeness instead of a durable checkpoi
   ledger:{getAccountBills:()=>[],getAccountBillsCheckpoint:()=>null},
   accountBillsComplete:true
  }),/ACCOUNT_BILLS_IMPORT_CHECKPOINT_REQUIRED/);
+});
+
+test("a completed historical bills checkpoint is not treated as fresh data",()=>{
+ const ledger={
+  getAccountBills:()=>records.map(raw=>({raw})),
+  getAccountBillsCheckpoint:()=>({cursorBillId:"898",complete:true,pagesCommitted:3,rowsCommitted:3,updatedAt:closingTime})
+ };
+ const result=reconcileOkxDemoCashBalanceFromLedger({
+  mode:"demo",openingSnapshot:snapshot(50,openingTime),
+  closingSnapshot:snapshot(59.88,closingTime),ledger
+ });
+ assert.equal(result.status,"ACCOUNT_BILLS_FRESHNESS_UNVERIFIED");
+ assert.equal(result.accountBillsFreshnessVerified,false);
+ assert.equal(result.matchedWithinTolerance,true);
 });
