@@ -99,3 +99,16 @@ The Worker, Durable Object namespace, bindings, secrets, routes, and schedule mu
 ## Current release decision
 
 **NO DEPLOYMENT.** The current repository has no Worker runtime configuration, and its verified ledger/account client are Node-specific. The correct next step is a separate adapter-and-test implementation on this Preview branch. Do not create or modify Cloudflare resources until the storage/signing adapters and actual zero-cost quota checks are complete.
+
+## Cloudflare Durable Object RPC adapter
+
+The runtime-specific entry point is now separated from the Node-testable scheduler:
+
+- `src/okx-demo-worker-durable-object.js` builds a minimal RPC adapter around the storage ledger. The adapter exposes only the five methods required by the scheduled snapshot flow, and declares each as `async`.
+- `src/okx-demo-worker-cloudflare.js` imports Cloudflare's `DurableObject` base class from `cloudflare:workers`, exports the RPC adapter as `OkxDemoSnapshotLedger`, and uses the scheduled-only Worker as its default export.
+- The separation keeps the Cloudflare runtime import out of Node's test loader while allowing the RPC adapter's delegation contract to be tested with a fake base class and ledger.
+- The Preview CI syntax check includes both runtime adapter files, and the Node test suite exercises the RPC wrapper methods.
+
+Cloudflare documents that Durable Object RPC is available with compatibility date `2024-04-03` or later, that public methods on a class extending `DurableObject` are exposed as RPC methods, and that RPC calls are asynchronous. See the official [Durable Object method invocation guide](https://developers.cloudflare.com/durable-objects/best-practices/create-durable-object-stubs-and-send-requests/).
+
+This is still code-level integration only. No Wrangler configuration, namespace, Worker deployment, Cron Trigger, or secret binding has been created. A Cloudflare Preview runtime test remains mandatory before any deployment.
