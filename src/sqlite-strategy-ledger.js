@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/007_positions_history_refresh_state_machine.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/008_incremental_history_refresh.sql", import.meta.url)), "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/007_positions_history_refresh_state_machine.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/008_incremental_history_refresh.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/009_baseline_high_water_bill_id.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -77,12 +77,13 @@ export class SqliteStrategyLedger {
    * Atomically appends one fully fetched import page and advances its cursor.
    * A crash commits both ledger rows and checkpoint, or neither.
    */
-  commitRealizedPnlImportPage({ streamKey, events, cursorBillId, complete, committedAt } = {}) {
+  commitRealizedPnlImportPage({ streamKey, events, cursorBillId, complete, committedAt, baselineHighWaterBillId } = {}) {
     if (!validText(streamKey) || !/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
         !Array.isArray(events) || !Number.isSafeInteger(committedAt) || committedAt < 0 ||
         typeof complete !== "boolean" ||
         (!complete && cursorBillId === null) || (events.length > 0 && cursorBillId === null) ||
-        (cursorBillId !== null && (typeof cursorBillId !== "string" || !/^\d{1,24}$/.test(cursorBillId)))) {
+        (cursorBillId !== null && (typeof cursorBillId !== "string" || !/^\d{1,24}$/.test(cursorBillId))) ||
+        (baselineHighWaterBillId !== undefined && (typeof baselineHighWaterBillId !== "string" || !/^\d{1,24}$/.test(baselineHighWaterBillId)))) {
       throw new Error("INVALID_IMPORT_CHECKPOINT");
     }
     const [, sourceKind, symbol] = streamKey.match(/^(okx_demo_(?:fills|funding)):(BTC|ETH)-USDT-SWAP$/);
@@ -107,6 +108,13 @@ export class SqliteStrategyLedger {
     return this.#transaction(() => {
       const prior = this.#db.prepare("SELECT * FROM strategy_import_checkpoints WHERE stream_key = ?").get(streamKey);
       if (prior?.complete) throw new Error("IMPORT_STREAM_ALREADY_COMPLETE");
+      if (prior?.baseline_high_water_bill_id && baselineHighWaterBillId !== undefined &&
+          prior.baseline_high_water_bill_id !== baselineHighWaterBillId) {
+        throw new Error("IMPORT_BASELINE_HIGH_WATER_IMMUTABLE");
+      }
+      if (!prior && (typeof baselineHighWaterBillId !== "string" || !/^\d{1,24}$/.test(baselineHighWaterBillId))) {
+        throw new Error("IMPORT_BASELINE_HIGH_WATER_REQUIRED");
+      }
       if (prior?.cursor_bill_id && cursorBillId !== null &&
           BigInt(cursorBillId) >= BigInt(prior.cursor_bill_id)) {
         throw new Error("IMPORT_CURSOR_NOT_ADVANCING");
@@ -123,13 +131,15 @@ export class SqliteStrategyLedger {
       const rowsCommitted = (prior?.rows_committed ?? 0) + results.filter(x => x.appended).length;
       this.#db.prepare(`
         INSERT INTO strategy_import_checkpoints
-          (stream_key, cursor_bill_id, complete, updated_at, pages_committed, rows_committed)
-        VALUES (?, ?, ?, ?, ?, ?)
+          (stream_key, cursor_bill_id, complete, updated_at, pages_committed, rows_committed, baseline_high_water_bill_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(stream_key) DO UPDATE SET
           cursor_bill_id=excluded.cursor_bill_id, complete=excluded.complete,
           updated_at=excluded.updated_at, pages_committed=excluded.pages_committed,
-          rows_committed=excluded.rows_committed
-      `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
+          rows_committed=excluded.rows_committed,
+          baseline_high_water_bill_id=COALESCE(strategy_import_checkpoints.baseline_high_water_bill_id, excluded.baseline_high_water_bill_id)
+      `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted,
+        prior?.baseline_high_water_bill_id ?? baselineHighWaterBillId ?? null);
       this.#db.prepare(`
         INSERT INTO strategy_import_checkpoint_audit
           (stream_key, cursor_bill_id, complete, committed_at, page_rows, pages_committed, rows_committed)
@@ -363,6 +373,7 @@ export class SqliteStrategyLedger {
     if (!row) return null;
     return Object.freeze({
       streamKey: row.stream_key, cursorBillId: row.cursor_bill_id,
+      baselineHighWaterBillId: row.baseline_high_water_bill_id ?? null,
       complete: row.complete === 1, updatedAt: row.updated_at,
       pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
     });
