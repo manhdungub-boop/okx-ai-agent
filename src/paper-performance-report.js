@@ -2,6 +2,23 @@ const text = value => typeof value === "string" && value.trim().length > 0;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 
 
+
+export function calculatePaperMaximumDrawdown(snapshots) {
+  if (!Array.isArray(snapshots)) throw new Error("PAPER_EQUITY_SNAPSHOTS_REQUIRED");
+  let peak = null;
+  let maxDrawdownUsdt = 0;
+  let previousTime = -1;
+  for (const snapshot of snapshots) {
+    if (!snapshot || !timestamp(snapshot.occurredAt) || snapshot.occurredAt < previousTime ||
+        typeof snapshot.equityUsdt !== "number" || !Number.isFinite(snapshot.equityUsdt) ||
+        snapshot.equityUsdt < 0) throw new Error("PAPER_EQUITY_SNAPSHOT_INVALID");
+    previousTime = snapshot.occurredAt;
+    peak = peak === null ? snapshot.equityUsdt : Math.max(peak, snapshot.equityUsdt);
+    maxDrawdownUsdt = Math.max(maxDrawdownUsdt, peak - snapshot.equityUsdt);
+  }
+  return snapshots.length >= 2 ? maxDrawdownUsdt : null;
+}
+
 /**
  * Reconstructs FIFO matched lots from immutable fill events.
  * Each matched lot is a closed unit of exposure, not necessarily a broker order.
@@ -64,7 +81,8 @@ export function buildPaperPortfolioReport({
   nowMs, maxMarkAgeMs = 30_000, reconciliation = { status: "not_performed" }
 } = {}) {
   if (!ledger || typeof ledger.getPortfolio !== "function" ||
-      typeof ledger.getAuditEvents !== "function" || typeof ledger.getControlState !== "function") {
+      typeof ledger.getAuditEvents !== "function" || typeof ledger.getControlState !== "function" ||
+      typeof ledger.getEquitySnapshots !== "function") {
     throw new Error("PAPER_REPORT_LEDGER_REQUIRED");
   }
   if (!timestamp(nowMs) || !Number.isSafeInteger(maxMarkAgeMs) || maxMarkAgeMs < 0) {
@@ -94,6 +112,8 @@ export function buildPaperPortfolioReport({
       instrument, quantity: position.quantity, averageEntryPrice: position.averageEntryPrice,
       markPrice: marks[instrument]
     }));
+  const equitySnapshots = ledger.getEquitySnapshots();
+  const maxDrawdownUsdt = calculatePaperMaximumDrawdown(equitySnapshots);
   const closedLots = reconstructPaperClosedLots(events);
   const closedPnl = closedLots.map(lot => lot.netPnlUsdt);
   const wins = closedPnl.filter(value => value > 0);
@@ -126,8 +146,9 @@ export function buildPaperPortfolioReport({
       grossProfitUsdt, grossLossUsdt,
       profitFactor: grossLossUsdt > 0 ? grossProfitUsdt / grossLossUsdt : null,
       netClosedLotPnlUsdt: closedPnl.reduce((sum, value) => sum + value, 0),
-      maxDrawdownUsdt: null,
-      drawdownUnavailableReason: "EQUITY_SNAPSHOT_HISTORY_NOT_YET_RECONSTRUCTED",
+      maxDrawdownUsdt,
+      equitySnapshotCount: equitySnapshots.length,
+      drawdownUnavailableReason: maxDrawdownUsdt === null ? "AT_LEAST_TWO_EQUITY_SNAPSHOTS_REQUIRED" : null,
       matchingMethod: "FIFO_MATCHED_LOTS_NOT_BROKER_TRADE_COUNT"
     })
   });
