@@ -177,7 +177,7 @@ export class SqliteStrategyLedger {
     return this.#transaction(() => {
       const prior = this.#db.prepare("SELECT * FROM okx_demo_positions_history_checkpoints WHERE stream_key = ?").get(streamKey);
       if (prior?.complete) throw new Error("POSITIONS_HISTORY_STREAM_ALREADY_COMPLETE");
-      if (prior?.cursor_u_time && cursorUTime !== null && Number(cursorUTime) >= Number(prior.cursor_u_time)) throw new Error("POSITIONS_HISTORY_CURSOR_NOT_ADVANCING");
+      if (prior?.cursor_u_time && cursorUTime !== null && Number(cursorUTime) >= Number(prior.cursor_u_time) && !(complete && records.length === 0 && cursorUTime === prior.cursor_u_time)) throw new Error("POSITIONS_HISTORY_CURSOR_NOT_ADVANCING");
       if (prior?.cursor_u_time && cursorUTime === null) throw new Error("POSITIONS_HISTORY_CURSOR_REQUIRED");
       const insert = this.#db.prepare("INSERT INTO okx_demo_positions_history (inst_id, pos_id, updated_at, raw_json) VALUES (?, ?, ?, ?)");
       for (const row of normalized) {
