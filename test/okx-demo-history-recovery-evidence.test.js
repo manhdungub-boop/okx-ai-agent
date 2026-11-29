@@ -114,3 +114,8 @@ test("rejects unsupported signature algorithms and modified signature bytes",()=
   const a=fixture();a.manifest.signature.algorithm="none";expectFailure(a,"RECOVERY_SIGNATURE_METADATA_INVALID");
   const b=fixture();b.manifest.signature.value=Buffer.from("not a signature").toString("base64");expectFailure(b,"RECOVERY_SIGNATURE_INVALID");
 });
+
+test("rejects malformed numeric amounts in Demo evidence rows",()=>{
+  const f=fixture();const rows=JSON.parse(f.evidenceBytes.toString());rows[0].fee="NaN";
+  replaceRecords(f,rows);expectFailure(f,"RECOVERY_FILL_RECORD_INVALID");
+});
