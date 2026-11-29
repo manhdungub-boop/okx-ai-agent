@@ -144,3 +144,63 @@ export function reconcileOkxDemoPnl({
     ])
   });
 }
+
+
+/**
+ * End-to-end read-only reconciliation using both paginated position-history
+ * results and all four durable fills/funding checkpoints. Completeness is
+ * derived from persisted checkpoints, not a caller-provided boolean.
+ */
+export function reconcileOkxDemoPnlFromLedger({
+ mode,btcPositionsHistory,ethPositionsHistory,ledger,
+ windowStart,windowEnd,toleranceUsdt=0.000001
+}={}){
+ if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
+ if(!ledger||typeof ledger.getImportCheckpoint!=="function"||
+    typeof ledger.getEvents!=="function")fail("STRATEGY_LEDGER_REQUIRED");
+ const streams=[
+  "okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP",
+  "okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"
+ ];
+ const checkpoints=streams.map(streamKey=>{
+  const checkpoint=ledger.getImportCheckpoint(streamKey);
+  return {streamKey,complete:checkpoint?.complete===true,cursorBillId:checkpoint?.cursorBillId??null,
+   pagesCommitted:checkpoint?.pagesCommitted??0,rowsCommitted:checkpoint?.rowsCommitted??0};
+ });
+ const histories=[btcPositionsHistory,ethPositionsHistory];
+ const expected=["BTC-USDT-SWAP","ETH-USDT-SWAP"];
+ for(let i=0;i<histories.length;i++){
+  const h=histories[i];
+  if(!h||h.source!=="OKX_DEMO_POSITION_HISTORY_PAGINATION"||
+     h.mode!=="demo"||h.readOnly!==true||h.instId!==expected[i]||
+     !Array.isArray(h.records)||typeof h.complete!=="boolean"){
+   fail("POSITION_HISTORY_PAGINATION_INVALID");
+  }
+ }
+ const historyComplete=histories.every(h=>h.complete);
+ const pnlImportComplete=checkpoints.every(x=>x.complete);
+ const result=reconcileOkxDemoPnl({
+  mode,
+  positionsHistory:{
+   source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,
+   data:histories.flatMap(h=>h.records)
+  },
+  positionsHistoryComplete:historyComplete,
+  ledgerEvents:ledger.getEvents({eventType:"realized_pnl"}),
+  windowStart,windowEnd,toleranceUsdt
+ });
+ const status=!pnlImportComplete?"PNL_IMPORT_INCOMPLETE":result.status;
+ return Object.freeze({
+  ...result,status,
+  positionsHistoryComplete:historyComplete,
+  pnlImportComplete,
+  importCheckpoints:Object.freeze(checkpoints.map(x=>Object.freeze(x))),
+  riskEngineEligible:false,
+  limitations:Object.freeze([
+   ...result.limitations,
+   "Fills/funding completeness is derived from four durable SQLite stream checkpoints.",
+   "Positions-history completeness is derived from both supplied bounded paginator results.",
+   "A complete cursor scan covers only the exchange endpoint's available retention window."
+  ])
+ });
+}
