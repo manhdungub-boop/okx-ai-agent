@@ -260,3 +260,9 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 ### Import scope and durable classification
 - The raw account-bills importer deliberately does not accept `begin` or `end` time filters. This prevents a resumed cursor from silently continuing under a changed or narrower history window. The underlying read-only API client may still expose filters for controlled diagnostic reads, but the resumable full-history importer always uses the same unfiltered USDT stream.
 - `classifyPersistedOkxDemoAccountBills({mode,ledger,subtypeCatalog})` classifies the durable raw ledger against the current Demo subtype catalog and includes its persisted checkpoint state. It returns `HISTORY_INCOMPLETE` until the raw-bills stream checkpoint is complete; it always remains diagnostic-only and `riskEngineEligible:false`.
+
+
+### Ledger-backed cash-balance reconciliation
+- `reconcileOkxDemoCashBalanceFromLedger({mode,openingSnapshot,closingSnapshot,ledger})` reads raw USDT bills from the durable account-bills ledger and derives history completeness only from the persisted import checkpoint. Callers cannot assert completeness with a free boolean.
+- It compares all bill balance changes in the open-exclusive / close-inclusive snapshot window with the change in USDT `cashBal`. A numeric match with an incomplete import remains `HISTORY_INCOMPLETE`; even a complete match remains `MATCHED_NOT_PROOF_OF_COMPLETENESS`.
+- The diagnostic never creates balancing entries, never classifies transfers as PnL, and always returns `riskEngineEligible:false`.
