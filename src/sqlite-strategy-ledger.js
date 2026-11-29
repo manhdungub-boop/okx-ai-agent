@@ -708,7 +708,13 @@ export class SqliteStrategyLedger {
           if(!row || row.ccy!=="USDT" || typeof row.ts!=="string" || !/^\\d{13}$/.test(row.ts) ||
              typeof row.type!=="string" || !/^\\d+$/.test(row.type) || typeof row.subType!=="string" || !/^\\d+$/.test(row.subType) ||
              typeof row.balChg!=="string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg))) throw new Error("INVALID_INCREMENTAL_ACCOUNT_BILL");
-          insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),JSON.stringify(row));
+          const rawJson=JSON.stringify(row);
+          if(row.billId===state.targetHighWaterBillId){
+            const existing=this.#db.prepare("SELECT raw_json FROM okx_demo_account_bills WHERE bill_id=?").get(row.billId);
+            if(!existing || existing.raw_json!==rawJson) throw new Error("INCREMENTAL_TARGET_BILL_PAYLOAD_MISMATCH");
+            continue;
+          }
+          insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
         }
       } else {
         const normalized=events.map(event=>{
