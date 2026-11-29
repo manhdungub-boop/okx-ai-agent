@@ -1,0 +1,91 @@
+import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
+
+const MIN_INTERVAL_MS = 60_000;
+
+function latestTimestamp(rows, field) {
+  if (!Array.isArray(rows)) throw new Error("SNAPSHOT_LEDGER_READ_INVALID");
+  let latest = null;
+  for (const row of rows) {
+    const value = row?.[field];
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("SNAPSHOT_LEDGER_TIMESTAMP_INVALID");
+    latest = latest === null ? value : Math.max(latest, value);
+  }
+  return latest;
+}
+
+/**
+ * Restart-safe, invocation-driven scheduler.
+ * It derives due state from durable SQLite snapshots; it creates no timer,
+ * background worker, HTTP side effect, exchange write, or order execution.
+ */
+export function createOkxDemoSnapshotScheduler({
+  mode, accountClient, ledger, clock = () => Date.now(),
+  intervalMs = MIN_INTERVAL_MS, maxAgeMs = 5000
+} = {}) {
+  if (mode !== "demo") throw new Error("DEMO_MODE_REQUIRED");
+  if (!accountClient || !ledger ||
+      typeof ledger.getEvents !== "function" ||
+      typeof ledger.getCashBalanceSnapshots !== "function") {
+    throw new Error("SNAPSHOT_SCHEDULER_DEPENDENCIES_REQUIRED");
+  }
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < MIN_INTERVAL_MS) {
+    throw new Error("SNAPSHOT_INTERVAL_TOO_SHORT");
+  }
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
+    throw new Error("INVALID_SNAPSHOT_MAX_AGE");
+  }
+
+  let running = false;
+
+  async function runDue() {
+    if (running) {
+      return Object.freeze({
+        status: "SKIPPED_ALREADY_RUNNING", mode: "demo",
+        readOnly: true, orderExecution: false
+      });
+    }
+    running = true;
+    try {
+      const now = clock();
+      if (!Number.isSafeInteger(now) || now <= 0) throw new Error("INVALID_SCHEDULER_CLOCK");
+
+      const equityRows = ledger.getEvents({ eventType: "equity_snapshot" });
+      const cashRows = ledger.getCashBalanceSnapshots();
+      const lastEquityAt = latestTimestamp(equityRows, "occurredAt");
+      const lastCashAt = latestTimestamp(cashRows, "occurredAt");
+      const timestamps = [lastEquityAt, lastCashAt].filter(value => value !== null);
+
+      if (timestamps.some(value => value > now)) {
+        return Object.freeze({
+          status: "ATTENTION_REQUIRED", reason: "SNAPSHOT_CLOCK_SKEW",
+          mode: "demo", readOnly: true, orderExecution: false,
+          lastEquityAt, lastCashAt
+        });
+      }
+
+      const due = timestamps.length !== 2 ||
+        timestamps.some(value => now - value >= intervalMs);
+      if (!due) {
+        return Object.freeze({
+          status: "NOT_DUE", mode: "demo", readOnly: true,
+          orderExecution: false, lastEquityAt, lastCashAt,
+          nextDueAt: Math.min(lastEquityAt, lastCashAt) + intervalMs
+        });
+      }
+
+      const sync = await syncOkxDemoReadOnlySnapshots({
+        mode, accountClient, ledger, clock, maxAgeMs
+      });
+      return Object.freeze({
+        status: sync.equity.status === "ATTENTION_REQUIRED" ||
+          sync.cashBalance.status === "ATTENTION_REQUIRED" ? "PARTIAL_OR_FAILED" : "CAPTURE_ATTEMPTED",
+        mode: "demo", readOnly: true, orderExecution: false,
+        intervalMs, lastEquityAt, lastCashAt, sync
+      });
+    } finally {
+      running = false;
+    }
+  }
+
+  return Object.freeze({ runDue, intervalMs, mode: "demo", readOnly: true });
+}
