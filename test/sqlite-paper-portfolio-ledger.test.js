@@ -83,3 +83,19 @@ test("requires fresh mark for each open position and validates fill fields",()=>
   assert.throws(()=>db.recordFill(fill({quantity:0})),/INVALID_PAPER_FILL/);
   cleanup(db,temp);
 });
+
+test("serializes writes across independent SQLite connections and preserves Kill Switch after restart",()=>{
+  const temp=setup();
+  let first=temp.open(),second=temp.open();
+  const event=fill({eventId:"shared-fill",executionId:"shared-order"});
+  assert.equal(first.recordFill(event).appended,true);
+  assert.equal(second.recordFill(event).duplicate,true);
+  assert.throws(()=>second.recordFill({...event,price:101}),/PAPER_EVENT_ID_COLLISION/);
+  second.halt({eventId:"shared-halt",occurredAt:2000,reason:"risk supervisor"});
+  assert.throws(()=>first.recordFill(fill({eventId:"after-halt",executionId:"after-halt"})),/PAPER_KILL_SWITCH_ACTIVE/);
+  first.close();second.close();
+  first=temp.open();
+  assert.equal(first.getControlState().halted,true);
+  assert.equal(first.getAuditEvents().length,2);
+  first.close();rmSync(temp.directory,{recursive:true,force:true});
+});
