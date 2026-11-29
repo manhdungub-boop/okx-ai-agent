@@ -135,7 +135,7 @@ export class SqlitePaperPortfolioLedger {
     });
   }
 
-  recordEquitySnapshot({ snapshotId, occurredAt, marks, markSource, marksAsOf } = {}) {
+  recordEquitySnapshot({ snapshotId, occurredAt, marks, markSource, marksAsOf, initialEquityUsdt } = {}) {
     if (!text(snapshotId) || !time(occurredAt) || !marks || typeof marks !== "object" ||
         Array.isArray(marks) || !text(markSource) || !time(marksAsOf) || marksAsOf > occurredAt) {
       throw new Error("INVALID_PAPER_EQUITY_SNAPSHOT");
@@ -148,12 +148,12 @@ export class SqlitePaperPortfolioLedger {
         position.quantity !== 0 && !positive(marks[instrument]))) {
         throw new Error("PAPER_EQUITY_MARK_REQUIRED");
       }
-      const equityUsdt = portfolio.totalPnlUsdt;
+      const equityUsdt = initialEquityUsdt + portfolio.totalPnlUsdt;
       const payload = {
         occurredAt, portfolioEventCount: state.eventCount, equityUsdt,
         realizedPnlUsdt: portfolio.realizedPnlUsdt,
         unrealizedPnlUsdt: portfolio.unrealizedPnlUsdt,
-        markSource, marksAsOf, marksJson: JSON.stringify(marks)
+        markSource, marksAsOf, initialEquityUsdt, marksJson: JSON.stringify(marks)
       };
       const prior = this.#db.prepare("SELECT occurred_at,portfolio_event_count,equity_usdt,realized_pnl_usdt,unrealized_pnl_usdt,mark_source,marks_as_of,marks_json FROM paper_equity_snapshots WHERE snapshot_id=?").get(snapshotId);
       if (prior) {
