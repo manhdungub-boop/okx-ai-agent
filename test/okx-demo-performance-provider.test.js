@@ -76,3 +76,17 @@ test("requires Demo mode and a durable ledger at provider construction", () => {
   assert.throws(() => createOkxDemoPerformanceProvider({ mode: "live", ledger: completeLedger() }), /DEMO_MODE_REQUIRED/);
   assert.throws(() => createOkxDemoPerformanceProvider({ mode: "demo" }), /DEMO_DASHBOARD_LEDGER_REQUIRED/);
 });
+
+test("reconciles persisted cash snapshots without an injected external provider", async () => {
+  const ledger = completeLedger();
+  ledger.getCashBalanceSnapshots = () => [
+    { snapshotId: "open", occurredAt: at - 2000, cashBalanceUsdt: 50 },
+    { snapshotId: "close", occurredAt: at - 1000, cashBalanceUsdt: 50 }
+  ];
+  const report = await createOkxDemoPerformanceProvider({
+    mode: "demo", ledger, clock: () => at + 1000
+  })();
+  assert.equal(report.reconciliation.cashBalance, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(report.reconciliation.accountBills, "CLASSIFIED_WITH_NO_PNL_IMPORT");
+  assert.equal(report.riskEngineEligible, false);
+});
