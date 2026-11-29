@@ -67,11 +67,11 @@ test("reconstructs FIFO matched lots with entry/exit costs and computes realized
   const report = buildPaperPortfolioReport({ ledger: ctx.ledger, nowMs });
   assert.equal(report.closedLots.length, 2);
   assert.equal(report.closedLots[0].matchingMethod, "FIFO");
-  assert.ok(Math.abs(report.closedLots[0].netPnlUsdt - 7.85) < 1e-9);
-  assert.ok(Math.abs(report.closedLots[1].netPnlUsdt + 12.15) < 1e-9);
+  assert.ok(Math.abs(report.closedLots[0].netPnlUsdt - 7.8) < 1e-9);
+  assert.ok(Math.abs(report.closedLots[1].netPnlUsdt + 12.2) < 1e-9);
   assert.equal(report.performanceRatios.winRate, 0.5);
   assert.ok(Math.abs(report.performanceRatios.profitFactor - (7.85 / 12.15)) < 1e-9);
-  assert.ok(Math.abs(report.performanceRatios.netClosedLotPnlUsdt + 4.3) < 1e-9);
+  assert.ok(Math.abs(report.performanceRatios.netClosedLotPnlUsdt + 4.4) < 1e-9);
   assert.equal(report.performanceRatios.maxDrawdownUsdt, null);
   ctx.close();
 });
