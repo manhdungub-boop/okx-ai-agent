@@ -49,6 +49,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     if (path.endsWith("/positions")) return response([{ instId: "BTC-USDT-SWAP", pos: "0" }]);
     if (path.endsWith("/account-position-risk")) return response([{ts:"1799999999000",balData:[],posData:[]}]);
     if (path.endsWith("/config")) return response([{ acctLv: "2", posMode: "long_short_mode" }]);
+    if (path.endsWith("/subtypes")) return response([{type:"1",typeDesc:"Transfer",subTypeDetails:[{subType:"11",subTypeDesc:"Transfer in"}]}]);
     if (path.endsWith("/leverage-info")) return response([{ instId: "BTC-USDT-SWAP", mgnMode: "isolated", posSide: "long", lever: "2" }]);
     if (path.endsWith("/positions-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posId:"123",uTime:"1799999999000",realizedPnl:"-0.125",type:"2"}]);
     if (path.endsWith("/fills-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123456789012345678",tradeId:"456",fillTime:"1799999999000",fillPnl:"-0.2",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long"}]);
@@ -68,6 +69,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   const fills = await client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
   const funding = await client.getFundingBillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
   const accountBills = await client.getAccountBillsHistory({after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
+  const subtypeCatalog = await client.getAccountBillSubtypes();
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
   assert.equal(combined.data[0].ts, "1799999999000");
@@ -77,7 +79,8 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.equal(fills.data[0].feeCcy, "USDT");
   assert.equal(funding.data[0].balChg, "-0.0125");
   assert.equal(accountBills.data[0].ccy, "USDT");
-  assert.equal(calls.length, 9);
+  assert.equal(subtypeCatalog.data[0].subTypeDetails[0].subType, "11");
+  assert.equal(calls.length, 10);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -226,4 +229,23 @@ test("all-USDT account bills validate cursors and reject malformed balance rows"
   await assert.rejects(()=>client.getAccountBillsHistory({limit:101}),/INVALID_HISTORY_LIMIT/);
   await assert.rejects(()=>makeClient(async()=>response([{...valid,ccy:"BTC"}])).getAccountBillsHistory(),/OKX_DEMO_ACCOUNT_BILL_INVALID/);
   await assert.rejects(()=>makeClient(async()=>response([{...valid,balChg:"NaN"}])).getAccountBillsHistory(),/OKX_DEMO_ACCOUNT_BILL_INVALID/);
+});
+
+
+test("bill subtype catalog is fetched read-only and validates type filters and mappings",async()=>{
+ const calls=[];
+ const client=makeClient(async(url,options)=>{
+  calls.push({url,options});
+  return response([{type:"8",typeDesc:"Funding fee",subTypeDetails:[
+   {subType:"173",subTypeDesc:"Funding fee expense"}]}]);
+ });
+ await assert.rejects(()=>client.getAccountBillSubtypes({type:"8,x"}),/INVALID_BILL_TYPE_FILTER/);
+ const result=await client.getAccountBillSubtypes({type:"8,1"});
+ assert.equal(result.data[0].type,"8");
+ assert.equal(new URL(calls[0].url).searchParams.get("type"),"8,1");
+ assert.equal(calls[0].options.method,"GET");
+ assert.equal(calls[0].options.headers["x-simulated-trading"],"1");
+ const invalid=makeClient(async()=>response([{type:"8",typeDesc:"Funding",subTypeDetails:[
+  {subType:"173",subTypeDesc:"Expense"},{subType:"173",subTypeDesc:"Duplicate"}]}]));
+ await assert.rejects(()=>invalid.getAccountBillSubtypes(),/OKX_DEMO_BILL_SUBTYPES_INVALID/);
 });
