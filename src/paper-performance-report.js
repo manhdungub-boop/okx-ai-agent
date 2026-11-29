@@ -34,7 +34,7 @@ export function reconstructPaperLotAccounting(events) {
         !Number.isFinite(fill.quantity) || fill.quantity <= 0 ||
         !Number.isFinite(fill.price) || fill.price <= 0 ||
         !Number.isFinite(fill.feesUsdt) || fill.feesUsdt < 0 ||
-        !Number.isFinite(fill.fundingUsdt) || fill.fundingUsdt < 0 ||
+        !Number.isFinite(fill.fundingUsdt) ||
         !timestamp(event.occurredAt) || !text(event.eventId)) {
       throw new Error("PAPER_AUDIT_FILL_INVALID");
     }
@@ -103,20 +103,21 @@ export function reconcilePaperLedgerWithFifo({ events, ledgerRealizedPnlUsdt, to
   }
   const accounting = reconstructPaperLotAccounting(events);
   const closedNetPnlUsdt = accounting.closedLots.reduce((sum, lot) => sum + lot.netPnlUsdt, 0);
-  const openUnrealizedCostsUsdt = accounting.openLots.reduce(
+  const openUnmatchedAdjustmentsUsdt = accounting.openLots.reduce(
     (sum, lot) => sum + lot.remainingEntryFeesUsdt + lot.remainingFundingUsdt, 0
   );
-  const expectedLedgerRealizedPnlUsdt = closedNetPnlUsdt - openUnrealizedCostsUsdt;
+  const expectedLedgerRealizedPnlUsdt = closedNetPnlUsdt - openUnmatchedAdjustmentsUsdt;
   const differenceUsdt = ledgerRealizedPnlUsdt - expectedLedgerRealizedPnlUsdt;
   return Object.freeze({
     status: Math.abs(differenceUsdt) <= toleranceUsdt ? "matched" : "mismatch",
     ledgerRealizedPnlUsdt, fifoClosedNetPnlUsdt: closedNetPnlUsdt,
-    openUnrealizedCostsUsdt, expectedLedgerRealizedPnlUsdt,
+    openUnmatchedAdjustmentsUsdt,
+    openUnrealizedCostsUsdt: openUnmatchedAdjustmentsUsdt, expectedLedgerRealizedPnlUsdt,
     differenceUsdt, toleranceUsdt,
     closedLotCount: accounting.closedLots.length,
     openLotCount: accounting.openLots.length,
     method: "FIFO_CLOSED_NET_PNL_LESS_UNMATCHED_OPEN_LOT_COSTS",
-    note: "Funding is treated as a non-negative cost in the current paper ledger."
+    note: "Funding is signed: positive means paid (cost), negative means received (income)."
   });
 }
 
