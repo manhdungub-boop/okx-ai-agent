@@ -44,7 +44,7 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
       ids.add(event.eventId);
       if (event.eventType === "fill") {
         const fill = event.payload;
-        if (!fill || !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(fill.instrument) ||
+        if (!text(event.executionId) || !fill || !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(fill.instrument) ||
             !["buy", "sell"].includes(fill.side) || !positive(fill.quantity) ||
             !positive(fill.price) || !nonNegative(fill.feesUsdt) || !finite(fill.fundingUsdt)) {
           validEvents = false;
@@ -52,15 +52,16 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
         }
         quantities[fill.instrument] = (quantities[fill.instrument] ?? 0) +
           (fill.side === "buy" ? fill.quantity : -fill.quantity);
+        if (!finite(quantities[fill.instrument])) { validEvents = false; break; }
       } else if (event.eventType === "kill_switch_halted") {
-        if (!event.payload || !text(event.payload.reason)) {
+        if (event.executionId !== null || !event.payload || !text(event.payload.reason)) {
           validEvents = false;
           break;
         }
         expectedHalted = true;
         expectedHaltReason = event.payload.reason;
       } else {
-        if (!event.payload || !text(event.payload.actor) || !text(event.payload.reason)) {
+        if (event.executionId !== null || !event.payload || !text(event.payload.actor) || !text(event.payload.reason)) {
           validEvents = false;
           break;
         }
@@ -108,6 +109,7 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
   }
 
   let snapshotsValid = Array.isArray(snapshots);
+  const snapshotTemporalMismatches = [];
   let priorTime = -1;
   let priorEventCount = -1;
   const snapshotIds = new Set();
@@ -124,6 +126,8 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
         snapshotsValid = false;
         break;
       }
+      const includedAfterSnapshot = events.slice(0, snapshot.portfolioEventCount).filter(event => event.occurredAt > snapshot.occurredAt);
+      if (includedAfterSnapshot.length) snapshotTemporalMismatches.push({ snapshotId: snapshot.snapshotId, eventIdsAfterSnapshotTime: includedAfterSnapshot.map(event => event.eventId) });
       snapshotIds.add(snapshot.snapshotId);
       priorTime = snapshot.occurredAt;
       priorEventCount = snapshot.portfolioEventCount;
@@ -132,6 +136,7 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
   addCheck(checks, "equity_snapshots_consistent", snapshotsValid,
     { snapshotCount: Array.isArray(snapshots) ? snapshots.length : null, eventCount: Array.isArray(events) ? events.length : null });
 
+  addCheck(checks, "snapshot_event_prefix_temporally_consistent", snapshotTemporalMismatches.length === 0, snapshotTemporalMismatches);
   const failed = checks.filter(check => check.status === "failed");
   return Object.freeze({
     reportType: "PAPER_LEDGER_INTEGRITY_AUDIT",
