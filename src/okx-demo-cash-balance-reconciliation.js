@@ -103,3 +103,37 @@ export function reconcileOkxDemoCashBalance({
     ])
   });
 }
+
+
+/**
+ * Reconciles two trusted snapshots directly against the durable raw-bills
+ * ledger. Completeness is taken from the persisted import checkpoint, never
+ * from a caller-supplied boolean.
+ */
+export function reconcileOkxDemoCashBalanceFromLedger({
+ mode,openingSnapshot,closingSnapshot,ledger,toleranceUsdt=0.000001
+}={}){
+ if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
+ if(!ledger||typeof ledger.getAccountBills!=="function"||
+    typeof ledger.getAccountBillsCheckpoint!=="function")fail("ACCOUNT_BILLS_LEDGER_REQUIRED");
+ const checkpoint=ledger.getAccountBillsCheckpoint("okx_demo_account_bills:USDT");
+ if(!checkpoint)fail("ACCOUNT_BILLS_IMPORT_CHECKPOINT_REQUIRED");
+ const records=ledger.getAccountBills().map(row=>row.raw);
+ const result=reconcileOkxDemoCashBalance({
+  mode,openingSnapshot,closingSnapshot,
+  accountBills:{
+   source:"OKX_DEMO_ACCOUNT_BILLS_PAGINATION",mode:"demo",
+   readOnly:true,currency:"USDT",records
+  },
+  accountBillsComplete:checkpoint.complete===true,toleranceUsdt
+ });
+ return Object.freeze({
+  ...result,
+  importCheckpoint:Object.freeze({
+   cursorBillId:checkpoint.cursorBillId,complete:checkpoint.complete,
+   pagesCommitted:checkpoint.pagesCommitted,rowsCommitted:checkpoint.rowsCommitted,
+   updatedAt:checkpoint.updatedAt
+  }),
+  riskEngineEligible:false
+ });
+}
