@@ -15,6 +15,9 @@ const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d
 function fail(code) { throw new Error(code); }
 function isObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function isDecimalString(value) { return typeof value === "string" && DECIMAL_ID.test(value); }
+function isFiniteDecimal(value) {
+  return typeof value === "string" && /^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(value) && Number.isFinite(Number(value));
+}
 function sha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
 
 // Canonical JSON for signing: recursively sort object keys; preserve array order;
@@ -58,7 +61,7 @@ function validateRecord(record, kind, instrument) {
     if (record.ccy !== "USDT" || typeof record.ts !== "string" || !/^\d{13}$/.test(record.ts) ||
         typeof record.type !== "string" || !/^\d+$/.test(record.type) ||
         typeof record.subType !== "string" || !/^\d+$/.test(record.subType) ||
-        typeof record.balChg !== "string" || !record.balChg.trim()) {
+        !isFiniteDecimal(record.balChg)) {
       fail("RECOVERY_ACCOUNT_BILL_RECORD_INVALID");
     }
   }
