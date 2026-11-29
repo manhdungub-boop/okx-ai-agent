@@ -15,7 +15,7 @@ const accountBill=(billId)=>({ccy:"USDT",billId:String(billId),ts:"1799999997000
 function fixture(){const dir=mkdtempSync(join(tmpdir(),"okx-incremental-"));const filename=join(dir,"ledger.sqlite");const ledger=new SqliteStrategyLedger({filename});return{dir,filename,ledger,close(){ledger.close();rmSync(dir,{recursive:true,force:true});}};}
 function seedPnl(ledger,kind,instId,row){
  const event=kind==="fills"?normalizeOkxDemoFill(row):normalizeOkxDemoFundingBill(row);
- ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_"+kind+":"+instId,events:[event],cursorBillId:"100",complete:true,committedAt:1});
+ ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_"+kind+":"+instId,events:[event],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
 }
 test("refreshes all four PnL streams until their exact baseline bill ID is reached",async()=>{
  const f=fixture();try{
@@ -38,8 +38,8 @@ test("resumes an incremental PnL scan across bounded runs and promotes only afte
  const f=fixture();try{
   const instId="BTC-USDT-SWAP";seedPnl(f.ledger,"fills",instId,fill(instId,"100"));
   const unused=normalizeOkxDemoFundingBill(funding("ETH-USDT-SWAP","100"));
-  f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:ETH-USDT-SWAP",events:[normalizeOkxDemoFill(fill("ETH-USDT-SWAP","100"))],cursorBillId:"100",complete:true,committedAt:1});
-  for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:"+id,events:[normalizeOkxDemoFundingBill(funding(id,"100"))],cursorBillId:"100",complete:true,committedAt:1});
+  f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:ETH-USDT-SWAP",events:[normalizeOkxDemoFill(fill("ETH-USDT-SWAP","100"))],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
+  for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:"+id,events:[normalizeOkxDemoFundingBill(funding(id,"100"))],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
   let secondPage=false;const client={
    getFillsHistory:async({instId,after})=>tagged(instId=== "BTC-USDT-SWAP"?(after? [fill(instId,"100")]:[fill(instId,"102"),fill(instId,"101")]):[fill(instId,"100")]),
    getFundingBillsHistory:async({instId,after})=>tagged([funding(instId,"100")])
@@ -61,7 +61,7 @@ test("resumes an incremental PnL scan across bounded runs and promotes only afte
 });
 test("account-bills incremental refresh excludes the baseline target from inserts and resumes",async()=>{
  const f=fixture();try{
-  f.ledger.commitAccountBillsImportPage({records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1});
+  f.ledger.commitAccountBillsImportPage({records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
   const calls=[];const client={getAccountBillsHistory:async({after})=>{calls.push(after);return tagged(after? [accountBill("100")]:[accountBill("102"),accountBill("101")]);}};
   const first=await syncOkxDemoAccountBillsIncremental({mode:"demo",accountClient:client,ledger:f.ledger,limit:2,maxPagesPerRun:1,clock:()=>10});
   assert.equal(first.status,"RUNNING");
@@ -74,8 +74,8 @@ test("account-bills incremental refresh excludes the baseline target from insert
 });
 test("history exhaustion before the baseline target is fail-closed and cannot auto-restart",async()=>{
  const f=fixture();try{
-  for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:"+id,events:[normalizeOkxDemoFill(fill(id,"100"))],cursorBillId:"100",complete:true,committedAt:1});
-  for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:"+id,events:[normalizeOkxDemoFundingBill(funding(id,"100"))],cursorBillId:"100",complete:true,committedAt:1});
+  for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:"+id,events:[normalizeOkxDemoFill(fill(id,"100"))],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
+  for(const id of ["BTC-USDT-SWAP","ETH-USDT-SWAP"])f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:"+id,events:[normalizeOkxDemoFundingBill(funding(id,"100"))],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
   const client={getFillsHistory:async()=>tagged([]),getFundingBillsHistory:async({instId})=>tagged([funding(instId,"100")])};
   const result=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:client,ledger:f.ledger,limit:10,maxPagesPerStream:1,clock:()=>10});
   assert.equal(result.streams.find(x=>x.streamKey==="okx_demo_fills:BTC-USDT-SWAP").status,"HISTORY_GAP");
