@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -216,7 +216,87 @@ export class SqliteStrategyLedger {
     }));
   }
 
+  commitPositionsHistoryRefreshPage({ streamKey, records, committedAt } = {}) {
+    const match = typeof streamKey === "string" && streamKey.match(/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/);
+    if (!match || !Array.isArray(records) || !validTime(committedAt)) throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
+    const instId = match[1] + "-USDT-SWAP";
+    const normalized = records.map(row => {
+      if (!row || row.instType !== "SWAP" || row.instId !== instId || row.mgnMode !== "isolated" ||
+          !validText(row.posId) || row.posId.length > 128 || typeof row.uTime !== "string" ||
+          !/^\\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime))) {
+        throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
+      }
+      const rawJson = JSON.stringify(row);
+      if (typeof rawJson !== "string" || Buffer.byteLength(rawJson) > 16384) throw new Error("POSITIONS_HISTORY_RECORD_TOO_LARGE");
+      return { posId: row.posId, updatedAt: Number(row.uTime), uTime: row.uTime, rawJson };
+    });
+    let priorTime;
+    const pageKeys = new Set();
+    for (const row of normalized) {
+      if (priorTime !== undefined && row.updatedAt > priorTime) throw new Error("POSITIONS_HISTORY_PAGE_ORDER_INVALID");
+      const key = row.posId + "\\u0000" + row.uTime;
+      if (pageKeys.has(key)) throw new Error("POSITIONS_HISTORY_PAGE_DUPLICATE_VERSION");
+      pageKeys.add(key); priorTime = row.updatedAt;
+    }
+    return this.#transaction(() => {
+      const prior = this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key = ?").get(streamKey);
+      const insert = this.#db.prepare("INSERT INTO okx_demo_positions_history_versions (inst_id,pos_id,updated_at,raw_json) VALUES (?,?,?,?) ON CONFLICT(inst_id,pos_id,updated_at) DO NOTHING");
+      let appended = 0, duplicates = 0;
+      for (const row of normalized) {
+        const result = insert.run(instId,row.posId,row.updatedAt,row.rawJson);
+        if (result.changes === 1) appended += 1;
+        else {
+          const existing = this.#db.prepare("SELECT raw_json FROM okx_demo_positions_history_versions WHERE inst_id=? AND pos_id=? AND updated_at=?").get(instId,row.posId,row.updatedAt);
+          if (!existing || existing.raw_json !== row.rawJson) throw new Error("POSITIONS_HISTORY_VERSION_COLLISION");
+          duplicates += 1;
+        }
+      }
+      const maxPageTime = normalized.reduce((max,row)=>Math.max(max,row.updatedAt),0);
+      const priorHigh = prior ? Number(prior.high_water_u_time) : 0;
+      const baseHigh = this.#db.prepare("SELECT MAX(updated_at) AS high FROM okx_demo_positions_history WHERE inst_id=?").get(instId)?.high ?? 0;
+      const highWater = Math.max(priorHigh,baseHigh,maxPageTime);
+      if (!highWater) throw new Error("POSITIONS_HISTORY_HIGH_WATER_REQUIRED");
+      const highWaterText = String(highWater);
+      const pagesCommitted=(prior?.pages_committed??0)+1;
+      const rowsCommitted=(prior?.rows_committed??0)+appended;
+      this.#db.prepare("INSERT INTO okx_demo_positions_history_refresh_state (stream_key,high_water_u_time,updated_at,pages_committed,rows_committed) VALUES (?,?,?,?,?) ON CONFLICT(stream_key) DO UPDATE SET high_water_u_time=excluded.high_water_u_time,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed")
+        .run(streamKey,highWaterText,committedAt,pagesCommitted,rowsCommitted);
+      this.#db.prepare("INSERT INTO okx_demo_positions_history_refresh_audit (stream_key,high_water_u_time,committed_at,page_rows,pages_committed,rows_committed) VALUES (?,?,?,?,?,?)")
+        .run(streamKey,highWaterText,committedAt,normalized.length,pagesCommitted,rowsCommitted);
+      return Object.freeze({streamKey,highWaterUTime:highWaterText,pagesCommitted,rowsCommitted,appended,duplicates});
+    });
+  }
+
+  getPositionsHistoryRefreshState(streamKey) {
+    if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey)) throw new Error("INVALID_POSITIONS_HISTORY_STREAM_KEY");
+    const row=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
+    if (!row) return null;
+    return Object.freeze({streamKey,highWaterUTime:row.high_water_u_time,updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed});
+  }
+
+  getPositionsHistoryRefreshAudit(streamKey) {
+    if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey)) throw new Error("INVALID_POSITIONS_HISTORY_STREAM_KEY");
+    return this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_audit WHERE stream_key=? ORDER BY audit_id").all(streamKey).map(row=>({streamKey:row.stream_key,highWaterUTime:row.high_water_u_time,committedAt:row.committed_at,pageRows:row.page_rows,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}));
+  }
+
+  getPositionsHistoryHighWater(instId) {
+    if (!["BTC-USDT-SWAP","ETH-USDT-SWAP"].includes(instId)) throw new Error("INSTRUMENT_NOT_ALLOWED");
+    const row=this.#db.prepare("SELECT MAX(updated_at) AS high FROM (SELECT updated_at FROM okx_demo_positions_history WHERE inst_id=? UNION ALL SELECT updated_at FROM okx_demo_positions_history_versions WHERE inst_id=?)").get(instId,instId);
+    return row?.high===null||row?.high===undefined?null:String(row.high);
+  }
   getPositionsHistory(instId) {
+    if (!["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(instId)) throw new Error("INSTRUMENT_NOT_ALLOWED");
+    return this.#db.prepare(`
+      WITH all_versions AS (
+        SELECT inst_id,pos_id,updated_at,raw_json,0 AS priority FROM okx_demo_positions_history WHERE inst_id=?
+        UNION ALL
+        SELECT inst_id,pos_id,updated_at,raw_json,1 AS priority FROM okx_demo_positions_history_versions WHERE inst_id=?
+      ), ranked AS (
+        SELECT raw_json,ROW_NUMBER() OVER (PARTITION BY inst_id,pos_id ORDER BY updated_at DESC,priority DESC) AS rn
+        FROM all_versions
+      ) SELECT raw_json FROM ranked WHERE rn=1
+    `).all(instId,instId).map(row => JSON.parse(row.raw_json));
+  }
     if (!["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(instId)) throw new Error("INSTRUMENT_NOT_ALLOWED");
     return this.#db.prepare("SELECT raw_json FROM okx_demo_positions_history WHERE inst_id = ? ORDER BY updated_at DESC, pos_id").all(instId).map(row => JSON.parse(row.raw_json));
   }
