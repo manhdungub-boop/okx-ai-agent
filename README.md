@@ -283,3 +283,13 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - `getPositionsHistory(instId)` returns the durable raw aggregate records. They are never inserted into the realized-PnL event ledger.
 - `reconcileOkxDemoPnlFromPersistentLedger({mode,ledger,windowStart,windowEnd})` derives positions-history completeness from the two SQLite checkpoints and fills/funding completeness from four independent PnL checkpoints.
 - A complete scan is bounded by the exchange endpoint's available retention. It is not proof of lifetime history completeness and never makes the result Risk Engine eligible.
+
+
+### Incremental positions-history refresh
+- OKX documents positions-history as an updated position record, not an immutable per-fill event. A `posId` can remain stable through partial closes, and may expire after 30 days following a full close. The endpoint returns the latest update per position ID and all rows sharing a `uTime` in the current page.
+- Migration `006_positions_history_versions.sql` adds append-only position versions keyed by instrument, position ID, and `uTime`, plus a per-instrument refresh high-water mark and append-only refresh audit.
+- `commitPositionsHistoryRefreshPage()` stores new versions atomically. An exact retry is idempotent; different content for the same position ID and timestamp fails closed.
+- `getPositionsHistory()` now returns the latest version per position ID across the original baseline and incremental versions, so reconciliation does not count multiple updates of the same position as separate closed positions.
+- `syncOkxDemoPositionsHistoryUpdates()` requires the original retained-history baseline to be complete, scans newest-first from the top, stores records at or newer than the prior high-water timestamp, and stops once it reaches that timestamp. It is bounded per run and safe to retry; if the page budget is exhausted it reports continuation required and the next run starts at the top again.
+- Position versions remain audit-only and are never converted into realized-PnL events. The reconciliation remains `riskEngineEligible:false`.
+- The endpoint exposes only the last three months. This refresh cannot recover data older than the exchange retention window or prove lifetime accounting completeness.
