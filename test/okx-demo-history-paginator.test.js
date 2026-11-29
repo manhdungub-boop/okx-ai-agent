@@ -70,7 +70,7 @@ test("rejects duplicate IDs, unordered pages and non-advancing cursors",async()=
   await assert.rejects(()=>collectOkxDemoHistoryPages({
     instId:"BTC-USDT-SWAP",limit:2,
     fetchPage:async()=>++call===1?[row("10"),row("9")]:[row("11"),row("8")]
-  }),/HISTORY_PAGE_NOT_NEWEST_FIRST/);
+  }),/HISTORY_CURSOR_DID_NOT_ADVANCE/);
 });
 
 test("fails closed on invalid parameters and records",async()=>{
