@@ -232,3 +232,13 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - It groups changes by raw `type:subType`, explicitly flags transfer type `1` subtypes `11` and `12`, and never treats transfers as trading PnL. It excludes `eq`, `totalEq`, unrealized PnL, USD valuation, and margin equity from this cash-only reconciliation.
 - Possible outcomes are `HISTORY_INCOMPLETE`, `CASH_BALANCE_RECONCILIATION_GAP`, or `MATCHED_NOT_PROOF_OF_COMPLETENESS`. Even a match is only a diagnostic: endpoint retention, delayed updates, other currencies/accounts, and exchange adjustments may still matter.
 - This is deliberately not wired to the realized-PnL ledger, Risk Engine, Approval Gate, or order execution. A cash-balance match is not evidence that realized trading PnL is complete.
+
+
+## Durable raw account-bills ledger and resumable importer
+- Migration `004_account_bills_ledger.sql` adds a separate append-only raw USDT account-bills table, cursor checkpoint, and checkpoint audit. UPDATE/DELETE triggers protect stored bill rows and checkpoint audit rows against ordinary SQL mutation.
+- `SqliteStrategyLedger.commitAccountBillsImportPage()` commits each raw page and its cursor in one `BEGIN IMMEDIATE` transaction. A failed row insert rolls back all rows and the checkpoint update.
+- Raw bill rows retain the full exchange JSON, plus indexed bill ID, event timestamp, type, subtype, and signed USDT balance change. Bill IDs are unique; re-importing an already stored bill is rejected rather than silently counted twice.
+- `syncOkxDemoAccountBills()` fetches one page at a time, commits it immediately, resumes from the last committed bill ID, and obeys a bounded per-run page budget. A full terminal page is followed by an empty page on a later request to establish completion. An empty or short page marks the retained-history scan complete.
+- The account-bills stream is intentionally separate from `strategy_ledger_events`. It does not create realized-PnL events, does not alter existing fills/funding imports, and is not connected to the Risk Engine.
+- The importer only covers the account-bills history the exchange endpoint makes available (currently up to three months). Completion means the bounded endpoint scan reached its end, not lifetime account history or full economic classification.
+- SQLite requires a persistent local filesystem and a single-writer deployment model. It is not yet suitable for ephemeral/serverless or multi-host deployment without a shared transactional database. SQL triggers are not tamper-proof against a database administrator or filesystem-level modification.
