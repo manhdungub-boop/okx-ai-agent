@@ -20,7 +20,7 @@ function latestTimestamp(rows, field) {
  */
 export function createOkxDemoSnapshotScheduler({
   mode, accountClient, ledger, clock = () => Date.now(),
-  intervalMs = MIN_INTERVAL_MS, maxAgeMs = 5000
+  intervalMs = MIN_INTERVAL_MS
 } = {}) {
   if (mode !== "demo") throw new Error("DEMO_MODE_REQUIRED");
   if (!accountClient || !ledger ||
@@ -31,10 +31,6 @@ export function createOkxDemoSnapshotScheduler({
   if (!Number.isSafeInteger(intervalMs) || intervalMs < MIN_INTERVAL_MS) {
     throw new Error("SNAPSHOT_INTERVAL_TOO_SHORT");
   }
-  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
-    throw new Error("INVALID_SNAPSHOT_MAX_AGE");
-  }
-
   let running = false;
 
   async function runDue() {
@@ -74,7 +70,7 @@ export function createOkxDemoSnapshotScheduler({
       }
 
       const sync = await syncOkxDemoReadOnlySnapshots({
-        mode, accountClient, ledger, clock, maxAgeMs
+        mode, accountClient, ledger, clock
       });
       return Object.freeze({
         status: sync.equity.status === "ATTENTION_REQUIRED" ||
