@@ -71,16 +71,26 @@ export function reconcileOkxDemoPnl({
   const importedTotals = Object.fromEntries(INSTRUMENTS.map(id => [id, {
     fillAndFundingUsdt: 0, fillUsdt: 0, fundingUsdt: 0, eventCount: 0
   }]));
+  const seenEventIds = new Set();
+  const seenSourceRefs = new Set();
   for (const event of ledgerEvents) {
-    if (!event || event.eventType !== "realized_pnl" ||
-        !PNL_SOURCES.has(event.source) ||
-        !Number.isSafeInteger(event.occurredAt) ||
-        event.occurredAt < windowStart || event.occurredAt > windowEnd) continue;
-    const instrumentId = event.details?.instrumentId;
-    if (!INSTRUMENTS.includes(instrumentId) ||
+    if (!event || event.eventType !== "realized_pnl" || !PNL_SOURCES.has(event.source)) continue;
+    if (!Number.isSafeInteger(event.occurredAt) ||
+        typeof event.eventId !== "string" || !event.eventId.trim() ||
+        typeof event.sourceRef !== "string" || !event.sourceRef.trim() ||
         typeof event.pnlUsdt !== "number" || !Number.isFinite(event.pnlUsdt)) {
       fail("IMPORTED_PNL_EVENT_INVALID");
     }
+    const eventKey = event.eventId;
+    const sourceKey = event.source + "\\u0000" + event.sourceRef;
+    if (seenEventIds.has(eventKey) || seenSourceRefs.has(sourceKey)) {
+      fail("IMPORTED_PNL_DUPLICATE_SOURCE_EVENT");
+    }
+    seenEventIds.add(eventKey);
+    seenSourceRefs.add(sourceKey);
+    if (event.occurredAt < windowStart || event.occurredAt > windowEnd) continue;
+    const instrumentId = event.details?.instrumentId;
+    if (!INSTRUMENTS.includes(instrumentId)) fail("IMPORTED_PNL_EVENT_INVALID");
     const total = importedTotals[instrumentId];
     total.fillAndFundingUsdt += event.pnlUsdt;
     total.eventCount += 1;
