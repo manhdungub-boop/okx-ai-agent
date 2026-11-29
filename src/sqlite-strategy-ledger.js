@@ -297,9 +297,6 @@ export class SqliteStrategyLedger {
       ) SELECT raw_json FROM ranked WHERE rn=1
     `).all(instId,instId).map(row => JSON.parse(row.raw_json));
   }
-    if (!["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(instId)) throw new Error("INSTRUMENT_NOT_ALLOWED");
-    return this.#db.prepare("SELECT raw_json FROM okx_demo_positions_history WHERE inst_id = ? ORDER BY updated_at DESC, pos_id").all(instId).map(row => JSON.parse(row.raw_json));
-  }
   getImportCheckpoint(streamKey) {
     if (!validText(streamKey)) throw new Error("INVALID_IMPORT_STREAM_KEY");
     const row = this.#db.prepare("SELECT * FROM strategy_import_checkpoints WHERE stream_key = ?").get(streamKey);
