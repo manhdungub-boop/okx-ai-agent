@@ -1,0 +1,85 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { SqlitePaperPortfolioLedger } from "../src/sqlite-paper-portfolio-ledger.js";
+
+const setup = () => {
+  const directory = mkdtempSync(join(tmpdir(), "okx-paper-portfolio-"));
+  const filename = join(directory, "paper.sqlite");
+  return { directory, filename, open: () => new SqlitePaperPortfolioLedger({ filename }) };
+};
+const fill = (overrides={}) => ({
+  eventId:"fill-1", executionId:"order-1", occurredAt:1000,
+  instrument:"BTC-USDT-SWAP", side:"buy", quantity:2, price:100,
+  feesUsdt:0.1, fundingUsdt:0, ...overrides
+});
+const cleanup = (db,temp) => { db.close(); rmSync(temp.directory,{recursive:true,force:true}); };
+
+test("replays fills into weighted position and mark-to-market PnL",()=>{
+  const temp=setup(),db=temp.open();
+  db.recordFill(fill());
+  db.recordFill(fill({eventId:"fill-2",executionId:"order-2",side:"buy",quantity:1,price:110,feesUsdt:0.05}));
+  const p=db.getPortfolio({marks:{"BTC-USDT-SWAP":120}});
+  assert.equal(p.positions["BTC-USDT-SWAP"].quantity,3);
+  assert.equal(p.positions["BTC-USDT-SWAP"].averageEntryPrice,103.33333333333333);
+  assert.equal(p.realizedPnlUsdt,-0.15);
+  assert.ok(Math.abs(p.unrealizedPnlUsdt-50)<1e-9);
+  cleanup(db,temp);
+});
+
+test("realizes PnL correctly when a position is reduced, closed and reversed",()=>{
+  const temp=setup(),db=temp.open();
+  db.recordFill(fill({feesUsdt:0}));
+  db.recordFill(fill({eventId:"sell-half",executionId:"order-2",side:"sell",quantity:1,price:110,feesUsdt:0}));
+  assert.equal(db.getPortfolio().positions["BTC-USDT-SWAP"].quantity,1);
+  assert.equal(db.getPortfolio().realizedPnlUsdt,10);
+  db.recordFill(fill({eventId:"reverse",executionId:"order-3",side:"sell",quantity:2,price:90,feesUsdt:0}));
+  const p=db.getPortfolio();
+  assert.equal(p.positions["BTC-USDT-SWAP"].quantity,-1);
+  assert.equal(p.positions["BTC-USDT-SWAP"].averageEntryPrice,90);
+  assert.equal(p.realizedPnlUsdt,0);
+  cleanup(db,temp);
+});
+
+test("event replay is idempotent only for an identical event and rejects collisions",()=>{
+  const temp=setup(),db=temp.open(),event=fill();
+  assert.equal(db.recordFill(event).appended,true);
+  assert.equal(db.recordFill(event).duplicate,true);
+  assert.throws(()=>db.recordFill({...event,price:101}),/PAPER_EVENT_ID_COLLISION/);
+  assert.equal(db.getAuditEvents().length,1);
+  cleanup(db,temp);
+});
+
+test("portfolio survives process restart and audit records are immutable",()=>{
+  const temp=setup();let db=temp.open();
+  db.recordFill(fill());db.close();db=temp.open();
+  assert.equal(db.getPortfolio({marks:{"BTC-USDT-SWAP":105}}).totalPnlUsdt,9.9);
+  db.close();
+  const raw=new DatabaseSync(temp.filename);
+  assert.throws(()=>raw.prepare("UPDATE paper_portfolio_events SET occurred_at=0 WHERE event_id=?").run("fill-1"));
+  assert.throws(()=>raw.prepare("DELETE FROM paper_portfolio_events WHERE event_id=?").run("fill-1"));
+  raw.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("kill switch persists, blocks fills and requires explicit resume phrase",()=>{
+  const temp=setup(),db=temp.open();
+  db.halt({eventId:"halt-1",occurredAt:1100,reason:"Daily loss threshold"});
+  assert.equal(db.getPortfolio().halted,true);
+  assert.throws(()=>db.recordFill(fill({eventId:"fill-blocked"})),/PAPER_KILL_SWITCH_ACTIVE/);
+  assert.throws(()=>db.resume({eventId:"resume-bad",occurredAt:1200,actor:"operator",reason:"reviewed",confirmationPhrase:"yes"}),/PAPER_RESUME_CONFIRMATION_REQUIRED/);
+  db.resume({eventId:"resume-1",occurredAt:1300,actor:"operator",reason:"risk reviewed",confirmationPhrase:"RESUME PAPER"});
+  assert.equal(db.getPortfolio().halted,false);
+  assert.equal(db.recordFill(fill({eventId:"fill-after-resume"})).appended,true);
+  cleanup(db,temp);
+});
+
+test("requires fresh mark for each open position and validates fill fields",()=>{
+  const temp=setup(),db=temp.open();
+  db.recordFill(fill());
+  assert.throws(()=>db.getPortfolio(),/FRESH_MARK_REQUIRED/);
+  assert.throws(()=>db.recordFill(fill({quantity:0})),/INVALID_PAPER_FILL/);
+  cleanup(db,temp);
+});
