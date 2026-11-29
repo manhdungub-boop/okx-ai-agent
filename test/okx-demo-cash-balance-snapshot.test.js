@@ -26,19 +26,19 @@ test("persists USDT cashBal snapshots append-only and survives SQLite reopen", a
     mode: "demo", accountClient, ledger, clock: () => now
   });
   assert.deepEqual(first, {
-    appended: true, duplicate: false, snapshotId: `okx_demo_cash_balance:${now - 1000}`
+    appended: true, duplicate: false, snapshotId: `okx_demo_cash_balance:${now}`
   });
   const duplicate = await syncOkxDemoCashBalanceSnapshot({
     mode: "demo", accountClient, ledger, clock: () => now
   });
   assert.equal(duplicate.duplicate, true);
   assert.deepEqual(ledger.getCashBalanceSnapshots(), [{
-    snapshotId: `okx_demo_cash_balance:${now - 1000}`,
-    occurredAt: now - 1000, cashBalanceUsdt: 47.25,
+    snapshotId: `okx_demo_cash_balance:${now}`,
+    occurredAt: now, cashBalanceUsdt: 47.25,
     source: "OKX_DEMO_PRIVATE_REST", sourceRef: String(now - 1000),
     details: {
       currency: "USDT", accountingField: "details.USDT.cashBal",
-      accountSnapshotTimestamp: now - 1000, equityNotSubstituted: true
+      accountSnapshotTimestamp: now - 1000, observedAt: now, equityNotSubstituted: true
     }
   }]);
   ledger.close();
@@ -48,7 +48,7 @@ test("persists USDT cashBal snapshots append-only and survives SQLite reopen", a
   rmSync(temp.directory, { recursive: true, force: true });
 });
 
-test("rejects Live mode, untrusted responses, stale timestamps and invalid cash balance", async () => {
+test("rejects Live mode, untrusted responses, future timestamps and invalid cash balance", async () => {
   const temp = setup(); const ledger = temp.open();
   const client = value => ({ getBalance: async () => value });
   await assert.rejects(() => syncOkxDemoCashBalanceSnapshot({
@@ -58,9 +58,9 @@ test("rejects Live mode, untrusted responses, stale timestamps and invalid cash 
     mode: "demo", accountClient: client({ ...response(), readOnly: false }), ledger, clock: () => now
   }), /UNTRUSTED_CASH_BALANCE_SNAPSHOT/);
   await assert.rejects(() => syncOkxDemoCashBalanceSnapshot({
-    mode: "demo", accountClient: client(response("47", String(now - 6000))),
-    ledger, clock: () => now, maxAgeMs: 5000
-  }), /CASH_BALANCE_SNAPSHOT_STALE/);
+    mode: "demo", accountClient: client(response("47", String(now + 1000))),
+    ledger, clock: () => now
+  }), /CASH_BALANCE_SNAPSHOT_TIMESTAMP_INVALID/);
   await assert.rejects(() => syncOkxDemoCashBalanceSnapshot({
     mode: "demo", accountClient: client(response("-1")), ledger, clock: () => now
   }), /USDT_CASH_BALANCE_INVALID/);
