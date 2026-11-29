@@ -1,6 +1,7 @@
 import { createOkxDemoWebCryptoSigner } from "./okx-demo-webcrypto-signer.js";
 import { createOkxDemoWorkerAccountClient } from "./okx-demo-worker-account-client.js";
 import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
+export { OkxDemoSnapshotLedger } from "./okx-demo-durable-object-ledger.js";
 
 const MIN_INTERVAL_MS = 60_000;
 const LEASE_MS = 30_000;
@@ -80,6 +81,15 @@ export default {
     return new Response("Not Found", { status: 404 });
   },
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(runOkxDemoSnapshotCron(env).catch(() => undefined));
+    const task = runOkxDemoSnapshotCron(env).then(result => {
+      if (result.status === "ATTENTION_REQUIRED" || result.status === "PARTIAL_OR_FAILED") {
+        console.error("OKX_DEMO_CRON_ATTENTION_REQUIRED");
+      }
+      return result;
+    }).catch(() => {
+      // Log only a fixed marker; never expose credentials, signed requests, or exchange payloads.
+      console.error("OKX_DEMO_CRON_FAILED");
+    });
+    ctx.waitUntil(task);
   }
 };
