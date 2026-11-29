@@ -157,3 +157,14 @@ Official OKX reference for fill-level PnL and fee fields: [Get transaction detai
 - No API credentials are configured, no Demo account is connected, and this method is not wired to the Risk Engine or Preview HTTP server.
 
 Official OKX references: [Get bills details (last 3 months)](https://www.okx.com/docs-v5/en/#rest-api-account-get-bills-details-last-3-months) and [Get bill types](https://www.okx.com/docs-v5/en/#rest-api-account-get-bill-types).
+
+
+## Demo PnL normalization and idempotent page ingestion
+- `normalizeOkxDemoFill` creates one net cash-impact event per fill: `fillPnl + fee`. This retains negative trading fees and positive rebates; opening fills normally have zero `fillPnl` but their fee is still included.
+- `normalizeOkxDemoFundingBill` records signed `balChg` exactly once. The API's separate `pnl` field is retained for audit only and is never added to `balChg`.
+- `ingestOkxDemoPnlPage` accepts only tagged `OKX_DEMO_PRIVATE_REST` envelopes with `mode=demo` and `readOnly=true`. It validates the entire supplied page before the first ledger write, uses deterministic event/source references, and relies on the ledger's unique constraints for safe retries.
+- A storage failure part-way through a page can leave a partial page; retry is safe because prior rows are idempotent. This is not a multi-event atomic transaction.
+- This is a page-level normalizer/ingestor only. It does not fetch or paginate, maintain durable cursors, prove that the 3-month API history is complete, reconcile account bills against fills, or create equity snapshots. It is not wired to the Demo risk-state provider, Preview HTTP server, or Risk Engine.
+- Funding bills and fills are separate source streams. Do not ingest funding from position-history `realizedPnl` as well, because OKX documents that position-history realized PnL already includes PnL, fee, funding fee, liquidation penalty, and settled PnL. That would double-count components already ingested from fills and funding bills.
+
+Official OKX references: [fills history](https://www.okx.com/docs-v5/en/#rest-api-trade-get-transaction-details-last-3-months), [bills archive](https://www.okx.com/docs-v5/en/#rest-api-account-get-bills-details-last-3-months), [positions history](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions-history).
