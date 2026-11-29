@@ -122,7 +122,7 @@ test("reconciles ledger realized PnL against FIFO closed lots and costs retained
     instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
   ctx.ledger.recordFill({ eventId: "partial-exit", executionId: "exit", occurredAt: nowMs - 2000,
     instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
-  const portfolio = ctx.ledger.getPortfolio();
+  const portfolio = ctx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 105 } });
   const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 },
     markSource: "TEST", marksAsOfMs: nowMs - 1000, nowMs });
   assert.equal(report.fifoReconciliation.status, "matched");
