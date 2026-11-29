@@ -40,6 +40,16 @@ const validPolicy = p =>
 export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLICY, now = Date.now()) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return deny("INVALID_PROPOSAL");
   if (!validPolicy(policy)) return deny("INVALID_POLICY");
+
+  // Futures risk decisions must use a reconciled, read-only Demo snapshot.
+  // Missing provenance or strategy-loss metrics blocks approval (fail closed).
+  if (!s || s.mode !== "demo" || s.readOnly !== true ||
+      s.source !== "OKX_DEMO_RECONCILIATION") return deny("UNTRUSTED_RISK_STATE");
+  if (!["dailyRealizedLossUsdt", "weeklyRealizedLossUsdt", "strategyDrawdownUsdt"]
+    .every(key => Object.hasOwn(s, key) && nonNegative(s[key]))) {
+    return deny("STRATEGY_RISK_METRICS_REQUIRED");
+  }
+
   if (!policy.allowedInstruments.includes(p.instrumentId)) return deny("INSTRUMENT_NOT_ALLOWED");
   if (!policy.allowedSides.includes(p.side)) return deny("SIDE_NOT_ALLOWED");
   if (!policy.allowedOrderTypes.includes(p.orderType)) return deny("ORDER_TYPE_NOT_ALLOWED");
@@ -86,10 +96,9 @@ export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLI
   if (!positive(s.equityUsdt) || s.equityUsdt > policy.capitalUsdt) return deny("INVALID_SIMULATED_EQUITY");
   if (marginRequired > s.equityUsdt) return deny("INSUFFICIENT_SIMULATED_MARGIN");
 
-  const dailyLoss = s.dailyRealizedLossUsdt ?? 0;
-  const weeklyLoss = s.weeklyRealizedLossUsdt ?? 0;
-  const drawdown = s.strategyDrawdownUsdt ?? 0;
-  if (![dailyLoss, weeklyLoss, drawdown].every(nonNegative)) return deny("INVALID_RISK_STATE");
+  const dailyLoss = s.dailyRealizedLossUsdt;
+  const weeklyLoss = s.weeklyRealizedLossUsdt;
+  const drawdown = s.strategyDrawdownUsdt;
   if (dailyLoss >= policy.dailyLossLimitUsdt) return deny("DAILY_LOSS_STOP");
   if (weeklyLoss >= policy.weeklyLossLimitUsdt) return deny("WEEKLY_LOSS_STOP");
   if (drawdown >= policy.maxDrawdownUsdt) return deny("DRAWDOWN_STOP");
