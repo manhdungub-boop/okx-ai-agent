@@ -24,7 +24,7 @@ function run(overrides={}) {
 
 test("compares fills plus funding to exchange aggregate and exposes unexplained liquidation components",()=>{
   const result=run();
-  assert.equal(result.status,"MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.status,"RECONCILIATION_GAP");
   assert.equal(result.riskEngineEligible,false);
   const btc=result.instruments.find(x=>x.instrumentId==="BTC-USDT-SWAP");
   assert.equal(btc.exchangeRealizedPnlUsdt,1.33);
@@ -33,6 +33,13 @@ test("compares fills plus funding to exchange aggregate and exposes unexplained 
   assert.equal(btc.differenceUsdt,0.02);
   assert.equal(btc.exchangeComponents.liquidationPenaltyUsdt,-0.02);
   assert.equal(btc.exchangeComponentConsistency,true);
+});
+
+test("returns only a diagnostic match when aggregate components align",()=>{
+  const row=historyRow({liqPenalty:"0",realizedPnl:"1.35"});
+  const result=run({positionsHistory:envelope([row])});
+  assert.equal(result.status,"MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.instruments[0].matchedWithinTolerance,true);
 });
 
 test("reports a gap rather than treating incomplete history as reconciled",()=>{
