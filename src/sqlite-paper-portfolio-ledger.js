@@ -137,7 +137,8 @@ export class SqlitePaperPortfolioLedger {
 
   recordEquitySnapshot({ snapshotId, occurredAt, marks, markSource, marksAsOf, initialEquityUsdt } = {}) {
     if (!text(snapshotId) || !time(occurredAt) || !marks || typeof marks !== "object" ||
-        Array.isArray(marks) || !text(markSource) || !time(marksAsOf) || marksAsOf > occurredAt) {
+        Array.isArray(marks) || !text(markSource) || !time(marksAsOf) || marksAsOf > occurredAt ||
+        !positive(initialEquityUsdt) || occurredAt - marksAsOf > 30_000) {
       throw new Error("INVALID_PAPER_EQUITY_SNAPSHOT");
     }
     return this.#transaction(() => {
@@ -149,6 +150,7 @@ export class SqlitePaperPortfolioLedger {
         throw new Error("PAPER_EQUITY_MARK_REQUIRED");
       }
       const equityUsdt = initialEquityUsdt + portfolio.totalPnlUsdt;
+      if (!Number.isFinite(equityUsdt) || equityUsdt < 0) throw new Error("PAPER_EQUITY_INVALID");
       const payload = {
         occurredAt, portfolioEventCount: state.eventCount, equityUsdt,
         realizedPnlUsdt: portfolio.realizedPnlUsdt,
