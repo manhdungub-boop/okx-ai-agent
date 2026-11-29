@@ -4,6 +4,7 @@ const PNL_STREAMS = INSTRUMENTS.flatMap(instId => [
   `okx_demo_funding:${instId}`
 ]);
 const POSITION_STREAMS = INSTRUMENTS.map(instId => `okx_demo_positions_history:${instId}`);
+const ACCOUNT_BILLS_STREAM = "okx_demo_account_bills:USDT";
 
 function fail(code) { throw new Error(code); }
 function validCount(value) { return Number.isSafeInteger(value) && value >= 0; }
@@ -74,7 +75,7 @@ function auditTimeline({ streamKey, audit, checkpoint, cursorField, allowDuplica
 }
 
 /**
- * Read-only integrity audit for the six bounded Demo history import streams.
+ * Read-only integrity audit for the six bounded Demo history import streams and account bills.
  * It checks append-only checkpoint timelines against current SQLite state and
  * persisted imported-event/position counts. It never repairs or mutates data.
  */
@@ -86,6 +87,9 @@ export function auditOkxDemoImportIntegrity({ mode, ledger } = {}) {
       typeof ledger.getPositionsHistoryCheckpoint !== "function" ||
       typeof ledger.getPositionsHistoryCheckpointAudit !== "function" ||
       typeof ledger.getPositionsHistory !== "function" ||
+      typeof ledger.getAccountBillsCheckpoint !== "function" ||
+      typeof ledger.getAccountBillsCheckpointAudit !== "function" ||
+      typeof ledger.getAccountBills !== "function" ||
       typeof ledger.getEvents !== "function") {
     fail("IMPORT_INTEGRITY_LEDGER_REQUIRED");
   }
@@ -121,13 +125,31 @@ export function auditOkxDemoImportIntegrity({ mode, ledger } = {}) {
     return Object.freeze({ ...summary, persistedRecordCount: persistedRecords.length });
   });
 
+  const accountBillsCheckpoint = ledger.getAccountBillsCheckpoint(ACCOUNT_BILLS_STREAM);
+  const accountBillsAudit = ledger.getAccountBillsCheckpointAudit(ACCOUNT_BILLS_STREAM);
+  const accountBills = ledger.getAccountBills();
+  if (!Array.isArray(accountBills)) fail("IMPORT_INTEGRITY_ACCOUNT_BILLS_INVALID");
+  const accountBillsSummary = auditTimeline({
+    streamKey: ACCOUNT_BILLS_STREAM, audit: accountBillsAudit,
+    checkpoint: accountBillsCheckpoint, cursorField: "cursorBillId"
+  });
+  if (accountBills.length !== accountBillsSummary.rows ||
+      accountBills.some(row => !row || !row.raw || row.raw.ccy !== "USDT")) {
+    fail("IMPORT_INTEGRITY_ACCOUNT_BILLS_COUNT_MISMATCH");
+  }
+  const accountBillsStream = Object.freeze({
+    ...accountBillsSummary, persistedRecordCount: accountBills.length
+  });
+
   return Object.freeze({
     mode: "demo", readOnly: true, mutatesLedger: false,
     status: "PASS",
     pnlStreams: Object.freeze(pnlStreams),
     positionStreams: Object.freeze(positionStreams),
-    complete: [...pnlStreams, ...positionStreams].every(stream => stream.complete),
+    accountBillsStream,
+    complete: [...pnlStreams, ...positionStreams, accountBillsStream].every(stream => stream.complete),
     totalImportedPnlEvents: pnlStreams.reduce((sum, stream) => sum + stream.rows, 0),
-    totalPositionRecords: positionStreams.reduce((sum, stream) => sum + stream.rows, 0)
+    totalPositionRecords: positionStreams.reduce((sum, stream) => sum + stream.rows, 0),
+    totalAccountBillRecords: accountBillsStream.rows
   });
 }
