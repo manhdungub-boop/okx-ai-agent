@@ -6,13 +6,13 @@ import { createOkxDemoPerformanceProvider } from "./okx-demo-performance-provide
  * Approval storage and strategy storage remain separate dependencies.
  */
 export function createOkxDemoPreviewServer({
-  approvalLedger, strategyLedger, authenticateRequest, getRiskState,
+  mode = "demo", approvalLedger, strategyLedger, authenticateRequest, getRiskState,
   getSubtypeCatalog = null, getCashBalanceSnapshots = null,
   clock = () => Date.now(), maxEquitySnapshotAgeMs = 30000,
   policy, evaluateRisk, ttlMs
 } = {}) {
   const getDemoPerformance = createOkxDemoPerformanceProvider({
-    mode: "demo", ledger: strategyLedger, getSubtypeCatalog,
+    mode, ledger: strategyLedger, getSubtypeCatalog,
     getCashBalanceSnapshots, clock, maxEquitySnapshotAgeMs
   });
   const preview = createPreviewServer({
