@@ -51,3 +51,15 @@ test("rejects when detailed positions differ from the atomic account snapshot",a
  const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
  await assert.rejects(()=>p(),/ACCOUNT_POSITION_SNAPSHOT_MISMATCH/);
 });
+test("rejects risk-sensitive drift even when position identity and size are unchanged",async()=>{
+ for(const field of ["margin","liqPx","markPx","lever"]){
+  const c=clients({accountClient:{getPositions:async()=>({...detailedPositions,data:[{...position,[field]:field==="margin"?"4":field==="liqPx"?"55000":field==="markPx"?"60500":"1"}]})}});
+  const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
+  await assert.rejects(()=>p(),/ACCOUNT_POSITION_SNAPSHOT_MISMATCH/,field);
+ }
+});
+test("rejects a missing risk-sensitive field on one side of the snapshot",async()=>{
+ const c=clients({accountClient:{getPositions:async()=>({...detailedPositions,data:[{...position,liqPx:undefined}]})}});
+ const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
+ await assert.rejects(()=>p(),/ACCOUNT_POSITION_SNAPSHOT_MISMATCH/);
+});
