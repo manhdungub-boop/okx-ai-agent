@@ -78,3 +78,15 @@ test("rejects live mode, invalid dependency, untrusted envelope, bad order and d
   }));
  }
 });
+
+test("accepts an oversized same-uTime group returned by OKX beyond requested limit",async()=>{
+ const ledger=makeLedger();
+ const data=[row("p1",1800000000000),row("p2",1800000000000)];
+ const accountClient={getPositionsHistory:async()=>tagged(data)};
+ const result=await syncOkxDemoPositionsHistory({
+  mode:"demo",instId:"BTC-USDT-SWAP",accountClient,ledger,limit:1,maxPagesPerRun:1,clock:()=>30
+ });
+ assert.equal(result.rowsThisRun,2);
+ assert.equal(result.complete,false);
+ assert.equal(result.cursorUTime,"1800000000000");
+});
