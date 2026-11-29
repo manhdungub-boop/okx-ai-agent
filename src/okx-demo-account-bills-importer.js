@@ -8,7 +8,7 @@ function fail(code) { throw new Error(code); }
  */
 export async function syncOkxDemoAccountBills({
   mode, accountClient, ledger, clock = () => Date.now(),
-  limit = 100, maxPagesPerRun = 5, begin, end
+  limit = 100, maxPagesPerRun = 5
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!accountClient || typeof accountClient.getAccountBillsHistory !== "function" ||
@@ -21,15 +21,6 @@ export async function syncOkxDemoAccountBills({
   if (!Number.isSafeInteger(maxPagesPerRun) || maxPagesPerRun < 1 || maxPagesPerRun > 100) {
     fail("INVALID_ACCOUNT_BILLS_PAGE_BUDGET");
   }
-  for (const time of [begin, end]) {
-    if (time !== undefined && (typeof time !== "string" || !/^\d{13}$/.test(time))) {
-      fail("INVALID_HISTORY_TIME");
-    }
-  }
-  if (begin !== undefined && end !== undefined && Number(begin) > Number(end)) {
-    fail("INVALID_HISTORY_RANGE");
-  }
-
   let checkpoint = ledger.getAccountBillsCheckpoint(STREAM);
   if (checkpoint?.complete) {
     return Object.freeze({
@@ -45,7 +36,7 @@ export async function syncOkxDemoAccountBills({
     if (checkpoint?.complete) break;
     const after = checkpoint?.cursorBillId ?? undefined;
     const response = await accountClient.getAccountBillsHistory({
-      after, begin, end, limit
+      after, limit
     });
     if (!response || response.source !== SOURCE || response.mode !== "demo" ||
         response.readOnly !== true || !Array.isArray(response.data) ||
