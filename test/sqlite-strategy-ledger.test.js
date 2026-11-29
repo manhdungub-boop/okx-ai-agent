@@ -254,3 +254,84 @@ test("account bills records and audit are append-only and invalid pages fail clo
   assert.throws(()=>db.prepare("DELETE FROM okx_demo_account_bills_checkpoint_audit").run());
   db.close();ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
+
+
+const positionHistoryRow = (posId, uTime, instId="BTC-USDT-SWAP") => ({
+  instType:"SWAP",instId,mgnMode:"isolated",posId,uTime:String(uTime),
+  type:"3",realizedPnl:"0",pnl:"0",fee:"0",fundingFee:"0",liqPenalty:"0"
+});
+
+test("commits positions-history records and uTime checkpoint atomically and survives reopen",()=>{
+  const temp=makeDb();let ledger=temp.open();
+  const streamKey="okx_demo_positions_history:BTC-USDT-SWAP";
+  const first=ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[
+      positionHistoryRow("pos-a",1800000000000),
+      positionHistoryRow("pos-b",1800000000000),
+      positionHistoryRow("pos-c",1799999999000)
+    ],cursorUTime:"1799999999000",complete:false,committedAt:1800000001000
+  });
+  assert.equal(first.appended,3);
+  assert.equal(ledger.getPositionsHistoryCheckpoint(streamKey).cursorUTime,"1799999999000");
+  assert.equal(ledger.getPositionsHistory(streamKey.split(":")[1]).length,3);
+  ledger.close();ledger=temp.open();
+  const second=ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("pos-d",1799999998000)],
+    cursorUTime:"1799999998000",complete:true,committedAt:1800000002000
+  });
+  assert.equal(second.complete,true);
+  assert.equal(ledger.getPositionsHistoryCheckpoint(streamKey).rowsCommitted,4);
+  assert.deepEqual(ledger.getPositionsHistoryCheckpointAudit(streamKey).map(x=>x.cursorUTime),
+    ["1799999999000","1799999998000"]);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("rolls back positions-history rows and checkpoint on duplicate position ID",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  const streamKey="okx_demo_positions_history:BTC-USDT-SWAP";
+  ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("same",1800000000000)],
+    cursorUTime:"1800000000000",complete:false,committedAt:1
+  });
+  assert.throws(()=>ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("new",1799999999000),positionHistoryRow("same",1799999998000)],
+    cursorUTime:"1799999998000",complete:false,committedAt:2
+  }),/POSITIONS_HISTORY_RECORD_ALREADY_IMPORTED/);
+  assert.equal(ledger.getPositionsHistory(streamKey.split(":")[1]).length,1);
+  assert.equal(ledger.getPositionsHistoryCheckpoint(streamKey).cursorUTime,"1800000000000");
+  assert.equal(ledger.getPositionsHistoryCheckpointAudit(streamKey).length,1);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("allows terminal empty positions-history page and keeps prior cursor",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  const streamKey="okx_demo_positions_history:ETH-USDT-SWAP";
+  ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("eth-pos",1800000000000,"ETH-USDT-SWAP")],
+    cursorUTime:"1800000000000",complete:false,committedAt:1
+  });
+  const result=ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[],cursorUTime:"1800000000000",complete:true,committedAt:2
+  });
+  assert.equal(result.complete,true);
+  assert.equal(ledger.getPositionsHistoryCheckpoint(streamKey).cursorUTime,"1800000000000");
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("rejects wrong instrument, cross margin, cursor mismatch and out-of-order position rows",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  const streamKey="okx_demo_positions_history:BTC-USDT-SWAP";
+  assert.throws(()=>ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("x",1800000000000,"ETH-USDT-SWAP")],
+    cursorUTime:"1800000000000",complete:false,committedAt:1
+  }),/INVALID_POSITIONS_HISTORY_RECORD/);
+  assert.throws(()=>ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("x",1800000000000,"BTC-USDT-SWAP")],
+    cursorUTime:"1799999999000",complete:false,committedAt:1
+  }),/POSITIONS_HISTORY_CURSOR_MUST_MATCH_OLDEST_ROW/);
+  assert.throws(()=>ledger.commitPositionsHistoryImportPage({
+    streamKey,records:[positionHistoryRow("x",1799999999000),positionHistoryRow("y",1800000000000)],
+    cursorUTime:"1800000000000",complete:false,committedAt:1
+  }),/POSITIONS_HISTORY_PAGE_ORDER_INVALID/);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
