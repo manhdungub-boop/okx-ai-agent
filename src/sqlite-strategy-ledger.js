@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/008_demo_cash_balance_snapshots.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -467,6 +467,45 @@ export class SqliteStrategyLedger {
       balChg: row.balance_change_usdt, currency: "USDT",
       raw: JSON.parse(row.raw_json)
     }));
+  }
+
+  appendCashBalanceSnapshot({ snapshotId, occurredAt, cashBalanceUsdt, source = "OKX_DEMO_PRIVATE_REST", sourceRef, details } = {}) {
+    if (!validText(snapshotId) || snapshotId.length > 128 || !validTime(occurredAt) || occurredAt <= 0 ||
+        !validFinite(cashBalanceUsdt) || cashBalanceUsdt < 0 || source !== "OKX_DEMO_PRIVATE_REST" ||
+        !validText(sourceRef)) throw new Error("INVALID_CASH_BALANCE_SNAPSHOT");
+    const detailsJson = safeDetails(details);
+    return this.#transaction(() => {
+      const prior = this.#db.prepare("SELECT * FROM okx_demo_cash_balance_snapshots WHERE snapshot_id = ?").get(snapshotId);
+      if (prior) {
+        if (prior.occurred_at !== occurredAt || prior.cash_balance_usdt !== cashBalanceUsdt ||
+            prior.source !== source || prior.source_ref !== sourceRef || prior.details_json !== detailsJson) {
+          throw new Error("CASH_BALANCE_SNAPSHOT_ID_COLLISION");
+        }
+        return Object.freeze({ appended: false, duplicate: true, snapshotId });
+      }
+      this.#db.prepare(`INSERT INTO okx_demo_cash_balance_snapshots
+        (snapshot_id, occurred_at, cash_balance_usdt, source, source_ref, details_json)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(snapshotId, occurredAt, cashBalanceUsdt, source, sourceRef, detailsJson);
+      return Object.freeze({ appended: true, duplicate: false, snapshotId });
+    });
+  }
+
+  getCashBalanceSnapshots({ from, to, limit = 1000 } = {}) {
+    for (const value of [from, to]) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new Error("INVALID_CASH_BALANCE_SNAPSHOT_RANGE");
+    }
+    if (from !== undefined && to !== undefined && from > to) throw new Error("INVALID_CASH_BALANCE_SNAPSHOT_RANGE");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000) throw new Error("INVALID_CASH_BALANCE_SNAPSHOT_LIMIT");
+    const clauses = [], params = [];
+    if (from !== undefined) { clauses.push("occurred_at >= ?"); params.push(from); }
+    if (to !== undefined) { clauses.push("occurred_at <= ?"); params.push(to); }
+    params.push(limit);
+    return this.#db.prepare(`SELECT * FROM okx_demo_cash_balance_snapshots${clauses.length ? " WHERE " + clauses.join(" AND ") : ""}
+      ORDER BY occurred_at, snapshot_id LIMIT ?`).all(...params).map(row => ({
+        snapshotId: row.snapshot_id, occurredAt: row.occurred_at,
+        cashBalanceUsdt: row.cash_balance_usdt, source: row.source,
+        sourceRef: row.source_ref, details: JSON.parse(row.details_json)
+      }));
   }
 
   appendEquitySnapshot({ eventId, occurredAt, equityUsdt, source, sourceRef, details } = {}) {
