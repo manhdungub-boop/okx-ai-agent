@@ -84,6 +84,7 @@ export function reconcileOkxDemoCashBalance({
   const differenceUsdt = billsDeltaUsdt - snapshotDeltaUsdt;
   const matchedWithinTolerance = Math.abs(differenceUsdt) <= toleranceUsdt;
   const status = !accountBillsComplete ? "HISTORY_INCOMPLETE"
+    : !matchedWithinTolerance ? "CASH_BALANCE_RECONCILIATION_GAP"
     : "ACCOUNT_BILLS_FRESHNESS_UNVERIFIED";
 
   return Object.freeze({
