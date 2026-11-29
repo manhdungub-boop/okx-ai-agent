@@ -29,7 +29,8 @@ async function fixture({ authenticated = true, state = riskState, evaluateRisk, 
       if (!authenticated || req.headers.authorization !== "Bearer preview-test-session") return null;
       return { subject: "preview-reviewer", roles: ["reviewer"] };
     },
-    getRiskState: async () => typeof state === "function" ? state() : state,\n    ...(demoPerformance ? { getDemoPerformance: demoPerformance } : {}),
+    getRiskState: async () => typeof state === "function" ? state() : state,
+    ...(demoPerformance ? { getDemoPerformance: demoPerformance } : {}),
     ...(evaluateRisk ? { evaluateRisk } : {}),
     ...(policy ? { policy } : {})
   });
