@@ -7,6 +7,7 @@ const text = value => typeof value === "string" && value.trim().length > 0;
 const time = value => Number.isSafeInteger(value) && value >= 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const nonNegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const finite = value => typeof value === "number" && Number.isFinite(value);
 
 function emptyState() {
   return { halted: false, haltReason: null, positions: {}, realizedPnlUsdt: 0, feesUsdt: 0, fundingUsdt: 0, eventCount: 0 };
@@ -87,7 +88,7 @@ export class SqlitePaperPortfolioLedger {
     if (!text(executionId) || !time(occurredAt) ||
         !["BTC-USDT-SWAP","ETH-USDT-SWAP"].includes(instrument) ||
         !["buy","sell"].includes(side) || !positive(quantity) || !positive(price) ||
-        !nonNegative(feesUsdt) || !nonNegative(fundingUsdt)) throw new Error("INVALID_PAPER_FILL");
+        !nonNegative(feesUsdt) || !finite(fundingUsdt)) throw new Error("INVALID_PAPER_FILL");
     return this.#transaction(() => {
       const rows = this.#rows();
       const prior = rows.find(row => row.event_id === eventId);
