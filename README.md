@@ -214,3 +214,11 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - The function is pure, read-only, and returns `riskEngineEligible: false` in every case. It does not write ledger rows, synthesize missing PnL, or authorize trades.
 - The caller must fetch and validate the complete history window independently. This module does not paginate the position-history endpoint or prove historical coverage.
 - OKX documents position-history `realizedPnl` as `pnl + fee + fundingFee + liqPenalty + settledPnl`; this is why position history must not be ingested as an additional PnL stream alongside fills and funding.
+
+
+## Demo positions-history pagination
+- `collectOkxDemoPositionHistoryPages({mode, accountClient, instId, limit, maxPages})` paginates the read-only `getPositionsHistory()` endpoint using its documented `uTime` cursor. It does not reuse the fills/funding billId paginator.
+- Rows must be newest-first by `uTime`; equal timestamps are allowed within one page because OKX documents that records sharing a `uTime` are returned together. The next page must be strictly older than the prior page's oldest timestamp.
+- The page budget is bounded. If exhausted, the result returns `complete:false` and a resumable `nextAfter`; it never labels a partial result complete.
+- The paginator validates Demo/read-only envelopes, allowlisted isolated SWAP instrument, position ID, timestamp ordering, duplicate position IDs, and response size bounds. It is read-only and does not persist a checkpoint.
+- The resulting records can be passed to `reconcileOkxDemoPnl()` only after the caller has completed pagination for the requested time window. A bounded partial result must set `positionsHistoryComplete:false`.
