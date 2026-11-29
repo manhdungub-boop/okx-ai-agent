@@ -65,22 +65,36 @@ export function createOkxDemoPerformanceProvider({
     }
 
     let cashReconciliation = null;
-    if (getCashBalanceSnapshots) {
-      try {
-        const snapshots = await getCashBalanceSnapshots();
-        if (snapshots?.openingSnapshot && snapshots?.closingSnapshot) {
-          cashReconciliation = reconcileOkxDemoCashBalanceFromLedger({
-            mode, ledger,
-            openingSnapshot: snapshots.openingSnapshot,
-            closingSnapshot: snapshots.closingSnapshot
-          });
-        }
-      } catch {
-        cashReconciliation = Object.freeze({
-          mode: "demo", readOnly: true, status: "RECONCILIATION_UNAVAILABLE",
-          riskEngineEligible: false
+    try {
+      let snapshots;
+      if (getCashBalanceSnapshots) {
+        snapshots = await getCashBalanceSnapshots();
+      } else if (typeof ledger.getCashBalanceSnapshots === "function") {
+        const persisted = ledger.getCashBalanceSnapshots({ limit: 10000 });
+        const toTrustedResponse = snapshot => ({
+          source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true,
+          data: [{ details: [{
+            ccy: "USDT", cashBal: String(snapshot.cashBalanceUsdt),
+            uTime: String(snapshot.occurredAt)
+          }] }]
+        });
+        if (persisted.length >= 2) snapshots = {
+          openingSnapshot: toTrustedResponse(persisted[0]),
+          closingSnapshot: toTrustedResponse(persisted.at(-1))
+        };
+      }
+      if (snapshots?.openingSnapshot && snapshots?.closingSnapshot) {
+        cashReconciliation = reconcileOkxDemoCashBalanceFromLedger({
+          mode, ledger,
+          openingSnapshot: snapshots.openingSnapshot,
+          closingSnapshot: snapshots.closingSnapshot
         });
       }
+    } catch {
+      cashReconciliation = Object.freeze({
+        mode: "demo", readOnly: true, status: "RECONCILIATION_UNAVAILABLE",
+        riskEngineEligible: false
+      });
     }
 
     return buildOkxDemoPerformanceDashboard({
