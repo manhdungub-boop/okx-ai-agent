@@ -176,3 +176,81 @@ test("checkpoint audit is append-only and non-final pages require a cursor",()=>
   assert.throws(()=>db.prepare("DELETE FROM strategy_import_checkpoint_audit WHERE stream_key=?").run("okx_demo_fills:BTC-USDT-SWAP"));
   db.close();ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
+
+
+const accountBill = (billId, type="1", subType="11", balChg="1", ts="1799999999000") => ({
+  ccy:"USDT", billId:String(billId), ts, type, subType, balChg,
+  ...(type==="1" ? {from:"6",to:"18"} : {})
+});
+
+test("commits raw account bill pages and cursor atomically without adding realized PnL",()=>{
+  const temp=makeDb();let ledger=temp.open();
+  const first=ledger.commitAccountBillsImportPage({
+    records:[accountBill("900"),accountBill("899","2","1","-0.1")],
+    cursorBillId:"899",complete:false,committedAt:1800000000000
+  });
+  assert.equal(first.appended,2);
+  assert.equal(ledger.getAccountBillsCheckpoint().cursorBillId,"899");
+  assert.equal(ledger.getAccountBills().length,2);
+  assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,0);
+  ledger.close();ledger=temp.open();
+  const second=ledger.commitAccountBillsImportPage({
+    records:[accountBill("898","8","173","-0.02")],
+    cursorBillId:"898",complete:true,committedAt:1800000001000
+  });
+  assert.equal(second.complete,true);
+  assert.equal(ledger.getAccountBillsCheckpoint().rowsCommitted,3);
+  assert.equal(ledger.getAccountBills({billType:"8",billSubType:"173"}).length,1);
+  assert.deepEqual(ledger.getAccountBillsCheckpointAudit().map(x=>x.cursorBillId),["899","898"]);
+  assert.equal(ledger.getEvents().length,0);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("rolls back raw account bill rows and cursor together on any insert failure",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  ledger.commitAccountBillsImportPage({
+    records:[accountBill("100")],cursorBillId:"100",complete:false,committedAt:1
+  });
+  assert.throws(()=>ledger.commitAccountBillsImportPage({
+    records:[accountBill("99"),accountBill("100")],cursorBillId:"100",
+    complete:false,committedAt:2
+  }));
+  assert.equal(ledger.getAccountBills().length,1);
+  assert.equal(ledger.getAccountBillsCheckpoint().cursorBillId,"100");
+  assert.equal(ledger.getAccountBillsCheckpointAudit().length,1);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("allows terminal empty page to mark a full prior page complete without moving cursor",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  ledger.commitAccountBillsImportPage({
+    records:[accountBill("100")],cursorBillId:"100",complete:false,committedAt:1
+  });
+  const result=ledger.commitAccountBillsImportPage({
+    records:[],cursorBillId:"100",complete:true,committedAt:2
+  });
+  assert.equal(result.complete,true);
+  assert.equal(ledger.getAccountBillsCheckpoint().cursorBillId,"100");
+  assert.equal(ledger.getAccountBillsCheckpoint().complete,true);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("account bills records and audit are append-only and invalid pages fail closed",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  assert.throws(()=>ledger.commitAccountBillsImportPage({
+    records:[accountBill("100"),accountBill("101")],cursorBillId:"101",
+    complete:true,committedAt:1
+  }),/ACCOUNT_BILLS_PAGE_ORDER_INVALID/);
+  assert.throws(()=>ledger.commitAccountBillsImportPage({
+    records:[accountBill("100")],cursorBillId:"99",complete:true,committedAt:1
+  }),/ACCOUNT_BILLS_CURSOR_MUST_MATCH_OLDEST_ROW/);
+  ledger.commitAccountBillsImportPage({
+    records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1
+  });
+  const db=new DatabaseSync(temp.filename);
+  assert.throws(()=>db.prepare("UPDATE okx_demo_account_bills SET balance_change_usdt=0 WHERE bill_id='100'").run());
+  assert.throws(()=>db.prepare("DELETE FROM okx_demo_account_bills WHERE bill_id='100'").run());
+  assert.throws(()=>db.prepare("UPDATE okx_demo_account_bills_checkpoint_audit SET complete=0").run());
+  assert.throws(()=>db.prepare("DELETE FROM okx_demo_account_bills_checkpoint_audit").run());
+  db.close();ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
