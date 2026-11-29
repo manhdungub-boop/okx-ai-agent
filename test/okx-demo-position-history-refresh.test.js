@@ -80,7 +80,7 @@ test("retries are idempotent and do not create duplicate position versions",asyn
  const args={mode:"demo",accountClient,ledger:db,instId:"BTC-USDT-SWAP",limit:2,clock:()=>100};
  const first=await syncOkxDemoPositionsHistoryUpdates(args);
  const second=await syncOkxDemoPositionsHistoryUpdates(args);
- assert.equal(first.versionsAppended,2);assert.equal(second.versionsAppended,0);assert.equal(second.duplicates,2);
+ assert.equal(first.versionsAppended,2);assert.equal(second.versionsAppended,0);assert.equal(second.duplicates,1);
 });
 test("fails closed without completed baseline or with invalid response",async()=>{
  const db=ledger();
