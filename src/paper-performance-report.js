@@ -1,6 +1,60 @@
 const text = value => typeof value === "string" && value.trim().length > 0;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
 
+
+/**
+ * Reconstructs FIFO matched lots from immutable fill events.
+ * Each matched lot is a closed unit of exposure, not necessarily a broker order.
+ * Entry/exit fees and funding are allocated pro-rata to matched quantities.
+ */
+export function reconstructPaperClosedLots(events) {
+  if (!Array.isArray(events)) throw new Error("PAPER_AUDIT_EVENTS_REQUIRED");
+  const books = new Map();
+  const closedLots = [];
+  for (const event of events) {
+    if (!event || event.eventType !== "fill") continue;
+    const fill = event.payload;
+    if (!fill || !["buy", "sell"].includes(fill.side) ||
+        !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(fill.instrument) ||
+        !Number.isFinite(fill.quantity) || fill.quantity <= 0 ||
+        !Number.isFinite(fill.price) || fill.price <= 0 ||
+        !Number.isFinite(fill.feesUsdt) || fill.feesUsdt < 0 ||
+        !Number.isFinite(fill.fundingUsdt) || fill.fundingUsdt < 0 ||
+        !timestamp(event.occurredAt)) throw new Error("PAPER_AUDIT_FILL_INVALID");
+    const direction = fill.side === "buy" ? 1 : -1;
+    const lots = books.get(fill.instrument) ?? [];
+    let remaining = fill.quantity;
+    const feePerUnit = fill.feesUsdt / fill.quantity;
+    const fundingPerUnit = fill.fundingUsdt / fill.quantity;
+    while (remaining > 0 && lots.length && Math.sign(lots[0].direction) !== direction) {
+      const lot = lots[0];
+      const matched = Math.min(remaining, lot.remaining);
+      const grossPnlUsdt = matched * (fill.price - lot.price) * lot.direction;
+      const entryFeesUsdt = matched * lot.feePerUnit;
+      const exitFeesUsdt = matched * feePerUnit;
+      const fundingUsdt = matched * (lot.fundingPerUnit + fundingPerUnit);
+      closedLots.push(Object.freeze({
+        instrument: fill.instrument, entryEventId: lot.eventId, exitEventId: event.eventId,
+        quantity: matched, direction: lot.direction > 0 ? "long" : "short",
+        grossPnlUsdt, entryFeesUsdt, exitFeesUsdt, fundingUsdt,
+        netPnlUsdt: grossPnlUsdt - entryFeesUsdt - exitFeesUsdt - fundingUsdt,
+        closedAt: event.occurredAt, matchingMethod: "FIFO"
+      }));
+      lot.remaining -= matched;
+      remaining -= matched;
+      if (lot.remaining <= Number.EPSILON) lots.shift();
+    }
+    if (remaining > Number.EPSILON) {
+      lots.push({
+        eventId: event.eventId, direction, price: fill.price, remaining,
+        feePerUnit, fundingPerUnit
+      });
+    }
+    books.set(fill.instrument, lots);
+  }
+  return Object.freeze(closedLots);
+}
+
 /**
  * Builds an auditable snapshot from the local paper ledger.
  * Marks are caller-supplied; this module has no exchange or network adapter.
@@ -40,6 +94,12 @@ export function buildPaperPortfolioReport({
       instrument, quantity: position.quantity, averageEntryPrice: position.averageEntryPrice,
       markPrice: marks[instrument]
     }));
+  const closedLots = reconstructPaperClosedLots(events);
+  const closedPnl = closedLots.map(lot => lot.netPnlUsdt);
+  const wins = closedPnl.filter(value => value > 0);
+  const losses = closedPnl.filter(value => value < 0);
+  const grossProfitUsdt = wins.reduce((sum, value) => sum + value, 0);
+  const grossLossUsdt = Math.abs(losses.reduce((sum, value) => sum + value, 0));
   const counts = events.reduce((acc, event) => {
     acc[event.eventType] = (acc[event.eventType] ?? 0) + 1;
     return acc;
@@ -59,9 +119,16 @@ export function buildPaperPortfolioReport({
     totalPnlUsdt: portfolio.totalPnlUsdt,
     feesUsdt: portfolio.feesUsdt,
     fundingUsdt: portfolio.fundingUsdt,
+    closedLots: Object.freeze(closedLots),
     performanceRatios: Object.freeze({
-      winRate: null, profitFactor: null, maxDrawdownUsdt: null,
-      unavailableReason: "CLOSED_TRADE_AND_EQUITY_SNAPSHOT_HISTORY_NOT_YET_RECONSTRUCTED"
+      matchedLots: closedLots.length,
+      winRate: closedLots.length ? wins.length / closedLots.length : null,
+      grossProfitUsdt, grossLossUsdt,
+      profitFactor: grossLossUsdt > 0 ? grossProfitUsdt / grossLossUsdt : null,
+      netClosedLotPnlUsdt: closedPnl.reduce((sum, value) => sum + value, 0),
+      maxDrawdownUsdt: null,
+      drawdownUnavailableReason: "EQUITY_SNAPSHOT_HISTORY_NOT_YET_RECONSTRUCTED",
+      matchingMethod: "FIFO_MATCHED_LOTS_NOT_BROKER_TRADE_COUNT"
     })
   });
 }
