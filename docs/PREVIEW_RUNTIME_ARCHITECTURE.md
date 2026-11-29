@@ -1,0 +1,74 @@
+# Preview Runtime Architecture — Decision Record
+
+Status: design only; not deployed.
+Branch: `preview/futures-risk-controls-v1`
+Scope: OKX Demo, private REST read-only snapshots only.
+
+## Decision
+
+Keep the existing Node.js 22 + `node:sqlite` implementation as the verified reference implementation. Do not deploy it unchanged to Cloudflare Workers or another ephemeral serverless filesystem.
+
+A future isolated Preview runtime may use a dedicated Cloudflare Worker plus one SQLite-backed Durable Object for this single Demo account, subject to a separate implementation review and quota/billing verification. This is a candidate architecture, not an assertion that the account has been provisioned or that free-tier capacity is confirmed.
+
+## Evidence from this repository
+
+- There is no `wrangler.toml`, `wrangler.json`, or `wrangler.jsonc` in this repository at the inspected Preview revision.
+- `README.md` states that the HTTP server is a library module only and is not listening, deployed, or Internet-exposed.
+- `src/sqlite-strategy-ledger.js` imports `node:sqlite`, `node:fs`, and `node:url`; it applies SQL migrations from local files and expects a persistent filesystem database.
+- `src/okx-demo-readonly-account-client.js` uses `node:crypto`, `Buffer`, and Node timers for HMAC-SHA256 request signing and bounded HTTP requests.
+- The existing snapshot scheduler is invocation-driven. It has no timer or autonomous background process.
+- The existing GitHub Actions workflows run CI and an explicitly invoked Demo read-only smoke test. They do not constitute a persistent runtime or a reliable 24/7 scheduler.
+
+## Candidate Preview topology
+
+```text
+Cloudflare Cron Trigger (e.g. every 1 minute)
+                 |
+                 v
+Dedicated OKX Preview Worker
+  - no public trading endpoints
+  - authenticate administrative/manual routes
+  - only invoke the Demo snapshot workflow
+                 |
+                 v
+Dedicated OKX Demo Durable Object (SQLite)
+  - immutable snapshot/event tables
+  - durable scheduler state / last successful capture
+  - overlap guard and idempotency
+  - bounded retry/backoff and alarm/cron coordination
+                 |
+                 v
+OKX Demo private REST API
+  - GET only
+  - x-simulated-trading: 1
+  - Demo read-only API key
+```
+
+The Worker, Durable Object namespace, bindings, secrets, routes, and schedule must be dedicated to this repository and Preview environment. Do not bind, import, or reuse AI Thực Chiến Workers, D1 databases, Durable Objects, DNS, secrets, or deployment workflows.
+
+## Required engineering work before deployment
+
+1. **Storage port:** define a narrow ledger interface matching the snapshot and import operations. Keep the Node SQLite adapter and add a separate Durable Object SQLite adapter. Port migrations explicitly; do not emulate a local filesystem in Workers.
+2. **Signing port:** implement HMAC-SHA256 with Workers Web Crypto and byte-safe base64 conversion. Do not assume Node `Buffer` or every `node:crypto` API is available in the target runtime.
+3. **Runtime split:** separate pure validation/snapshot domain logic from Node-only imports. The current Node modules must remain unchanged until the Worker adapter passes parity tests.
+4. **Scheduler:** use a platform scheduler only to invoke a bounded task. Enforce a minimum 60-second cadence, single-flight execution, bounded HTTP timeouts, retry backoff, and a persisted last-success timestamp. A schedule invocation is not a guarantee of exact wall-clock execution.
+5. **Secrets:** bind only the Demo API key, Demo secret, and Demo passphrase to the dedicated Preview Worker. Never log credentials, signatures, authorization headers, full request URLs containing sensitive data, or raw private responses.
+6. **Access control:** expose no public snapshot mutation route. Any manual status/diagnostic route must be authenticated, rate-limited, and return sanitized data.
+7. **Failure behavior:** on stale/future timestamps, malformed data, authentication failure, storage failure, clock skew, or repeated API errors, stop advancing the success checkpoint and raise an attention state. Never fall back to Live endpoints.
+8. **Recovery and backup:** verify Durable Object SQLite persistence across eviction/restart, test schema migration and recovery, and document export/backup and restore procedures before relying on it.
+9. **Quota/cost gate:** verify the actual account plan, Worker request/CPU limits, Durable Object SQLite storage/operations limits, Cron limits, and any paid-only features. Do not enable a billable resource without confirming it remains within the user's zero-cost constraint.
+10. **Release gate:** deploy only to a new isolated Preview Worker after review, tests, and explicit confirmation of the exact new resource names and expected cost. Production resources remain frozen.
+
+## Required test matrix
+
+- HMAC signing parity against known local test vectors; malformed secrets and clock values fail closed.
+- Worker/Durable Object adapter parity against the Node SQLite reference for inserts, duplicates, ID collisions, immutable triggers, pagination, and migrations.
+- Repeated scheduler invocation, overlap, retry/backoff, delayed/missed invocation, clock skew, restart/eviction, and partial endpoint failure.
+- Verify one Demo read-only account and one USDT balance row; reject Live mode and untrusted source provenance.
+- Verify no order, amend, cancel, transfer, withdrawal, deposit, conversion, or other write endpoint exists in the runtime's exchange client.
+- Verify logs and error responses never contain credentials or raw signed request headers.
+- Confirm the existing Node test suite remains green; do not rerun unrelated Production tests.
+
+## Current release decision
+
+**NO DEPLOYMENT.** The current repository has no Worker runtime configuration, and its verified ledger/account client are Node-specific. The correct next step is a separate adapter-and-test implementation on this Preview branch. Do not create or modify Cloudflare resources until the storage/signing adapters and actual zero-cost quota checks are complete.
