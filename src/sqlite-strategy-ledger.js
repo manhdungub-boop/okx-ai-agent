@@ -694,6 +694,32 @@ export class SqliteStrategyLedger {
     }
     const oldest=ids.at(-1)??state.inProgressAfterBillId??null;
     if(ids.length && cursorBillId!==oldest) throw new Error("INCREMENTAL_CURSOR_MUST_MATCH_OLDEST_ROW");
+    if(streamKey==="okx_demo_account_bills:USDT"){
+      for(const row of records){
+        if(!row || row.ccy!=="USDT" || typeof row.ts!=="string" || !/^\\d{13}$/.test(row.ts) ||
+           typeof row.type!=="string" || !/^\\d+$/.test(row.type) || typeof row.subType!=="string" || !/^\\d+$/.test(row.subType) ||
+           typeof row.balChg!=="string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg)))
+          throw new Error("INVALID_INCREMENTAL_ACCOUNT_BILL");
+      }
+      if(events.length) throw new Error("ACCOUNT_BILLS_CANNOT_CREATE_PNL_EVENTS");
+    } else {
+      const match=streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
+      const expectedSource="okx_demo_"+match[1];
+      const expectedInstrument=match[2]+"-USDT-SWAP";
+      const pageIds=new Set(ids);
+      for(const row of records){
+        if(!row || row.instType!=="SWAP" || row.instId!==expectedInstrument)
+          throw new Error("INCREMENTAL_PNL_RECORD_STREAM_MISMATCH");
+        if(match[1]==="funding" && (row.type!=="8" || row.ccy!=="USDT"))
+          throw new Error("INCREMENTAL_FUNDING_RECORD_INVALID");
+      }
+      for(const event of events){
+        const eventBillId=typeof event?.sourceRef==="string"?event.sourceRef.slice(expectedInstrument.length+1):"";
+        if(event?.source!==expectedSource || event.details?.instrumentId!==expectedInstrument ||
+           !pageIds.has(eventBillId) || (match[1]==="funding" && !["173","174"].includes(event.details?.subtype)))
+          throw new Error("INCREMENTAL_PNL_EVENT_STREAM_MISMATCH");
+      }
+    }
     if(!ids.length && status==="RUNNING") throw new Error("INCREMENTAL_EMPTY_PAGE_CANNOT_RUN");
     const reached=ids.includes(state.targetHighWaterBillId);
     if(status==="COMPLETE"&&!reached) throw new Error("INCREMENTAL_TARGET_NOT_REACHED");
