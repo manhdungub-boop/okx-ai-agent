@@ -223,7 +223,7 @@ export class SqliteStrategyLedger {
     const normalized = records.map(row => {
       if (!row || row.instType !== "SWAP" || row.instId !== instId || row.mgnMode !== "isolated" ||
           !validText(row.posId) || row.posId.length > 128 || typeof row.uTime !== "string" ||
-          !/^\\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime))) {
+          !/^\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime))) {
         throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
       }
       const rawJson = JSON.stringify(row);
