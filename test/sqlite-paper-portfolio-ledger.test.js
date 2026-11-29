@@ -25,7 +25,7 @@ test("replays fills into weighted position and mark-to-market PnL",()=>{
   const p=db.getPortfolio({marks:{"BTC-USDT-SWAP":120}});
   assert.equal(p.positions["BTC-USDT-SWAP"].quantity,3);
   assert.equal(p.positions["BTC-USDT-SWAP"].averageEntryPrice,103.33333333333333);
-  assert.equal(p.realizedPnlUsdt,-0.15);
+  assert.ok(Math.abs(p.realizedPnlUsdt + 0.15)<1e-9);
   assert.ok(Math.abs(p.unrealizedPnlUsdt-50)<1e-9);
   cleanup(db,temp);
 });
@@ -34,10 +34,10 @@ test("realizes PnL correctly when a position is reduced, closed and reversed",()
   const temp=setup(),db=temp.open();
   db.recordFill(fill({feesUsdt:0}));
   db.recordFill(fill({eventId:"sell-half",executionId:"order-2",side:"sell",quantity:1,price:110,feesUsdt:0}));
-  assert.equal(db.getPortfolio().positions["BTC-USDT-SWAP"].quantity,1);
-  assert.equal(db.getPortfolio().realizedPnlUsdt,10);
+  assert.equal(db.getPortfolio({marks:{"BTC-USDT-SWAP":110}}).positions["BTC-USDT-SWAP"].quantity,1);
+  assert.equal(db.getPortfolio({marks:{"BTC-USDT-SWAP":110}}).realizedPnlUsdt,10);
   db.recordFill(fill({eventId:"reverse",executionId:"order-3",side:"sell",quantity:2,price:90,feesUsdt:0}));
-  const p=db.getPortfolio();
+  const p=db.getPortfolio({marks:{"BTC-USDT-SWAP":90}});
   assert.equal(p.positions["BTC-USDT-SWAP"].quantity,-1);
   assert.equal(p.positions["BTC-USDT-SWAP"].averageEntryPrice,90);
   assert.equal(p.realizedPnlUsdt,0);
