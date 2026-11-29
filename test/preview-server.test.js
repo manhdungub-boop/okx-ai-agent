@@ -19,7 +19,7 @@ const riskState = {
   strategyDrawdownUsdt: 0, openPositions: []
 };
 
-async function fixture({ authenticated = true, state = riskState, evaluateRisk, policy } = {}) {
+async function fixture({ authenticated = true, state = riskState, evaluateRisk, policy, demoPerformance } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "okx-preview-server-"));
   const ledger = new SqliteApprovalLedger({ filename: join(directory, "preview.sqlite") });
   const app = createPreviewServer({
@@ -29,7 +29,7 @@ async function fixture({ authenticated = true, state = riskState, evaluateRisk, 
       if (!authenticated || req.headers.authorization !== "Bearer preview-test-session") return null;
       return { subject: "preview-reviewer", roles: ["reviewer"] };
     },
-    getRiskState: async () => typeof state === "function" ? state() : state,
+    getRiskState: async () => typeof state === "function" ? state() : state,\n    ...(demoPerformance ? { getDemoPerformance: demoPerformance } : {}),
     ...(evaluateRisk ? { evaluateRisk } : {}),
     ...(policy ? { policy } : {})
   });
@@ -162,5 +162,64 @@ test("preview approval gate can inject the isolated futures evaluator at ticket 
     });
     assert.equal(approved.status, 200);
     assert.equal((await approved.json()).approved, true);
+  } finally { await f.close(); }
+});
+
+
+const demoDashboard = {
+  reportType: "OKX_DEMO_PERFORMANCE_DASHBOARD",
+  mode: "demo", readOnly: true, mutatesLedger: false,
+  riskEngineEligible: false, orderExecution: false,
+  status: "ATTENTION_REQUIRED", performance: { realizedPnlUsdt: 0 },
+  attention: ["IMPORT_HISTORY_INCOMPLETE"]
+};
+
+test("authenticated GET exposes only a trusted read-only Demo performance report", async () => {
+  let calls = 0;
+  const f = await fixture({ demoPerformance: async () => { calls += 1; return demoDashboard; } });
+  try {
+    const response = await fetch(f.base + "/v1/demo/performance", {
+      method: "GET", headers: { authorization: f.headers.authorization }
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reportType, "OKX_DEMO_PERFORMANCE_DASHBOARD");
+    assert.equal(body.mode, "demo");
+    assert.equal(body.riskEngineEligible, false);
+    assert.equal(body.orderExecution, false);
+    assert.equal(calls, 1);
+    assert.equal(f.ledger.getAuditEvents("unknown").length, 0);
+  } finally { await f.close(); }
+});
+
+test("Demo performance endpoint requires reviewer auth and rejects untrusted providers", async () => {
+  const denied = await fixture({ authenticated: false, demoPerformance: async () => demoDashboard });
+  try {
+    const response = await fetch(denied.base + "/v1/demo/performance", { method: "GET" });
+    assert.equal(response.status, 401);
+  } finally { await denied.close(); }
+
+  const untrusted = await fixture({ demoPerformance: async () => ({ ...demoDashboard, orderExecution: true }) });
+  try {
+    const response = await fetch(untrusted.base + "/v1/demo/performance", {
+      method: "GET", headers: { authorization: untrusted.headers.authorization }
+    });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "DEMO_PERFORMANCE_UNTRUSTED" });
+  } finally { await untrusted.close(); }
+});
+
+test("Demo performance endpoint is GET-only and unavailable unless explicitly configured", async () => {
+  const f = await fixture();
+  try {
+    const post = await fetch(f.base + "/v1/demo/performance", {
+      method: "POST", headers: f.headers, body: JSON.stringify({})
+    });
+    assert.equal(post.status, 405);
+    const get = await fetch(f.base + "/v1/demo/performance", {
+      method: "GET", headers: { authorization: f.headers.authorization }
+    });
+    assert.equal(get.status, 503);
+    assert.deepEqual(await get.json(), { error: "DEMO_PERFORMANCE_UNAVAILABLE" });
   } finally { await f.close(); }
 });
