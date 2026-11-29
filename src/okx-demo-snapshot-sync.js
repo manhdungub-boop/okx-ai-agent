@@ -7,12 +7,11 @@ import { syncOkxDemoCashBalanceSnapshot } from "./okx-demo-cash-balance-snapshot
  */
 export async function syncOkxDemoReadOnlySnapshots({
   mode, accountClient, ledger, clock = () => Date.now(),
-  maxAgeMs = 5000
 } = {}) {
   if (mode !== "demo") throw new Error("DEMO_MODE_REQUIRED");
   const [equity, cashBalance] = await Promise.allSettled([
-    syncOkxDemoEquitySnapshot({ mode, accountClient, ledger, clock, maxAgeMs }),
-    syncOkxDemoCashBalanceSnapshot({ mode, accountClient, ledger, clock, maxAgeMs })
+    syncOkxDemoEquitySnapshot({ mode, accountClient, ledger, clock }),
+    syncOkxDemoCashBalanceSnapshot({ mode, accountClient, ledger, clock })
   ]);
   const summarize = result => result.status === "fulfilled"
     ? Object.freeze({ status: result.value?.duplicate ? "DUPLICATE" : "CAPTURED", result: result.value })
