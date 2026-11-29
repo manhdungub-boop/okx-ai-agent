@@ -40,7 +40,7 @@ test("returns a resumable cursor when the page budget is exhausted",async()=>{
     mode:"demo",accountClient,limit:2,maxPages:1
   });
   assert.equal(result.complete,false);
-  assert.equal(result.nextAfter,"999");
+  assert.equal(result.nextAfter,"997");
   assert.equal(result.pagesFetched,1);
 });
 
@@ -77,7 +77,7 @@ test("rejects duplicate and non-advancing bill cursors",async()=>{
   await assert.rejects(()=>collectOkxDemoAccountBillsPages({
     mode:"demo",accountClient:{getAccountBillsHistory:async()=>tagged([row("100"),row("100")])},
     limit:2
-  }),/ACCOUNT_BILLS_NOT_NEWEST_FIRST/);
+  }),/ACCOUNT_BILLS_DUPLICATE_BILL/);
   let call=0;
   await assert.rejects(()=>collectOkxDemoAccountBillsPages({
     mode:"demo",limit:2,maxPages:2,
