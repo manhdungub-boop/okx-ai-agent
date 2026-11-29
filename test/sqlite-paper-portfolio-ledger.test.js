@@ -99,3 +99,24 @@ test("serializes writes across independent SQLite connections and preserves Kill
   assert.equal(first.getAuditEvents().length,2);
   first.close();rmSync(temp.directory,{recursive:true,force:true});
 });
+
+
+test("equity snapshots are append-only, idempotent, ordered and survive reopen",()=>{
+  const temp=setup();let db=temp.open();
+  db.recordFill(fill({occurredAt:1000,feesUsdt:0}));
+  const first={snapshotId:"eq-1",occurredAt:1100,marks:{"BTC-USDT-SWAP":100},
+    markSource:"TEST_MARK_FEED",marksAsOf:1090,initialEquityUsdt:1000};
+  assert.equal(db.recordEquitySnapshot(first).appended,true);
+  assert.equal(db.recordEquitySnapshot(first).duplicate,true);
+  assert.throws(()=>db.recordEquitySnapshot({...first,initialEquityUsdt:2000}),/PAPER_EQUITY_SNAPSHOT_ID_COLLISION/);
+  assert.throws(()=>db.recordEquitySnapshot({...first,snapshotId:"stale",marksAsOf:1000}),/INVALID_PAPER_EQUITY_SNAPSHOT/);
+  assert.throws(()=>db.recordEquitySnapshot({...first,snapshotId:"old",occurredAt:1050}),/PAPER_EQUITY_SNAPSHOT_OUT_OF_ORDER/);
+  db.close();db=temp.open();
+  assert.equal(db.getEquitySnapshots().length,1);
+  assert.equal(db.getEquitySnapshots()[0].equityUsdt,1000);
+  db.close();
+  const raw=new DatabaseSync(temp.filename);
+  assert.throws(()=>raw.prepare("UPDATE paper_equity_snapshots SET equity_usdt=1 WHERE snapshot_id=?").run("eq-1"));
+  assert.throws(()=>raw.prepare("DELETE FROM paper_equity_snapshots WHERE snapshot_id=?").run("eq-1"));
+  raw.close();rmSync(temp.directory,{recursive:true,force:true});
+});
