@@ -255,3 +255,8 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
   - Any missing or unrecognized mapping: review-required.
 - The classifier emits no PnL events and always returns `riskEngineEligible:false`. Descriptions from the live catalog must agree with the expected semantic labels before a known numeric pair is classified.
 - This is a diagnostic classification, not a complete account accounting model. It does not establish that all balance changes are attributable to the allowlisted BTC/ETH Futures strategy.
+
+
+### Import scope and durable classification
+- The raw account-bills importer deliberately does not accept `begin` or `end` time filters. This prevents a resumed cursor from silently continuing under a changed or narrower history window. The underlying read-only API client may still expose filters for controlled diagnostic reads, but the resumable full-history importer always uses the same unfiltered USDT stream.
+- `classifyPersistedOkxDemoAccountBills({mode,ledger,subtypeCatalog})` classifies the durable raw ledger against the current Demo subtype catalog and includes its persisted checkpoint state. It returns `HISTORY_INCOMPLETE` until the raw-bills stream checkpoint is complete; it always remains diagnostic-only and `riskEngineEligible:false`.
