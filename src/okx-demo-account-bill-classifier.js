@@ -1,0 +1,95 @@
+const SOURCE="OKX_DEMO_PRIVATE_REST";
+function fail(code){throw new Error(code);}
+function isText(v){return typeof v==="string"&&v.trim().length>0;}
+
+/**
+ * Conservative classifier for account-level bills.
+ * Only maps categories whose semantics are explicitly recognized; every other
+ * subtype remains review-required. It never calculates or emits realized PnL.
+ */
+export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={}){
+ if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
+ if(!accountBills||accountBills.source!==SOURCE||accountBills.mode!=="demo"||
+    accountBills.readOnly!==true||!Array.isArray(accountBills.data))fail("UNTRUSTED_ACCOUNT_BILLS");
+ if(!subtypeCatalog||subtypeCatalog.source!==SOURCE||subtypeCatalog.mode!=="demo"||
+    subtypeCatalog.readOnly!==true||!Array.isArray(subtypeCatalog.data))fail("UNTRUSTED_BILL_SUBTYPE_CATALOG");
+
+ const catalog=new Map();
+ for(const typeRow of subtypeCatalog.data){
+  if(!typeRow||! /^\d+$/.test(typeRow.type??"")||!isText(typeRow.typeDesc)||
+     !Array.isArray(typeRow.subTypeDetails)||catalog.has(typeRow.type))fail("BILL_SUBTYPE_CATALOG_INVALID");
+  const subs=new Map();
+  for(const sub of typeRow.subTypeDetails){
+   if(!sub||! /^\d+$/.test(sub.subType??"")||typeof sub.subTypeDesc!=="string"||subs.has(sub.subType)){
+    fail("BILL_SUBTYPE_CATALOG_INVALID");
+   }
+   subs.set(sub.subType,sub.subTypeDesc);
+  }
+  catalog.set(typeRow.type,{description:typeRow.typeDesc,subtypes:subs});
+ }
+
+ const seen=new Set();
+ const items=accountBills.data.map(row=>{
+  if(!row||row.ccy!=="USDT"||! /^\d{1,24}$/.test(row.billId??"")||
+     ! /^\d{13}$/.test(row.ts??"")||! /^\d+$/.test(row.type??"")||
+     ! /^\d+$/.test(row.subType??"")||!isText(row.balChg)||
+     !Number.isFinite(Number(row.balChg)))fail("ACCOUNT_BILL_RECORD_INVALID");
+  if(seen.has(row.billId))fail("ACCOUNT_BILLS_DUPLICATE_BILL");
+  seen.add(row.billId);
+  const type=catalog.get(row.type);
+  const subtypeDescription=type?.subtypes.get(row.subType);
+  const typeDescription=type?.description;
+  let classification="REVIEW_REQUIRED";
+  let pnlTreatment="UNKNOWN_REQUIRES_REVIEW";
+  let reason="No verified classification rule exists for this type/subtype.";
+  if(!type||subtypeDescription===undefined){
+   reason="The current OKX subtype catalog does not contain this type/subtype pair.";
+  } else if(row.type==="1"&&["11","12"].includes(row.subType)&&
+            /transfer/i.test(typeDescription)&&/transfer/i.test(subtypeDescription)){
+   classification="TRANSFER_NON_PNL";
+   pnlTreatment="EXCLUDE_FROM_TRADING_PNL";
+   reason="Account transfer changes cash balance but is not trading profit or loss.";
+  } else if(row.type==="6"&&["160","161","162"].includes(row.subType)&&
+            /margin/i.test(typeDescription)&&/margin/i.test(subtypeDescription)){
+   classification="MARGIN_MOVEMENT_NON_PNL";
+   pnlTreatment="EXCLUDE_FROM_TRADING_PNL";
+   reason="Margin allocation movement is not itself realized trading profit or loss.";
+  } else if(row.type==="8"&&["173","174"].includes(row.subType)&&
+            /funding/i.test(typeDescription)&&/funding/i.test(subtypeDescription)){
+   classification="FUNDING_FEE_REQUIRES_DEDUPLICATION";
+   pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
+   reason="Funding may overlap the dedicated funding-bills import; reconcile by source reference before accounting.";
+  } else if(row.type==="2"&&["1","2","3","4","5","6"].includes(row.subType)&&
+            /trade/i.test(typeDescription)){
+   classification="TRADE_BILL_REQUIRES_FILL_RECONCILIATION";
+   pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
+   reason="Trade bills may overlap fills and position-history accounting; do not count as a separate PnL stream.";
+  } else if((row.type==="5"||row.type==="9")&&
+            /(liquidat|adl)/i.test(typeDescription+" "+subtypeDescription)){
+   classification="LIQUIDATION_OR_ADL_REVIEW";
+   pnlTreatment="REVIEW_REQUIRED";
+   reason="Liquidation or ADL impacts require position-history component reconciliation.";
+  }
+  return Object.freeze({
+   billId:row.billId,occurredAt:Number(row.ts),type:row.type,subType:row.subType,
+   typeDescription:typeDescription??null,subTypeDescription:subtypeDescription??null,
+   balanceChangeUsdt:Number(row.balChg),classification,pnlTreatment,reason
+  });
+ });
+ const counts={};
+ for(const item of items)counts[item.classification]=(counts[item.classification]??0)+1;
+ const reviewCount=items.filter(x=>x.pnlTreatment==="REVIEW_REQUIRED"||
+   x.pnlTreatment==="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION").length;
+ return Object.freeze({
+  mode:"demo",readOnly:true,riskEngineEligible:false,realizedPnlEmitted:false,
+  total:items.length,reviewCount,counts:Object.freeze(counts),items:Object.freeze(items),
+  status:reviewCount===0?"CLASSIFIED_WITH_NO_PNL_IMPORT":"REVIEW_REQUIRED",
+  limitations:Object.freeze([
+   "Classification uses the live OKX subtype catalog but only a conservative allowlist of known meanings.",
+   "A category label is not proof that its cash movement is fully reconciled to positions, fills, fees or funding.",
+   "Funding and trade bills are not added to realized PnL because they can overlap dedicated source feeds.",
+   "Unknown or unverified type/subtype pairs remain review-required.",
+   "This output is diagnostic only and is never eligible as a Risk Engine input."
+  ])
+ });
+}
