@@ -737,7 +737,10 @@ export class SqliteStrategyLedger {
           const rawJson=JSON.stringify(row);
           if(row.billId===state.targetHighWaterBillId){
             const existing=this.#db.prepare("SELECT raw_json FROM okx_demo_account_bills WHERE bill_id=?").get(row.billId);
-            if(!existing || existing.raw_json!==rawJson) throw new Error("INCREMENTAL_TARGET_BILL_PAYLOAD_MISMATCH");
+            if(!existing) throw new Error("INCREMENTAL_TARGET_BILL_MISSING_FROM_BASELINE");
+            const priorRow=JSON.parse(existing.raw_json);
+            const canonical=value=>JSON.stringify(Object.keys(value).sort().map(key=>[key,value[key]]));
+            if(canonical(priorRow)!==canonical(row)) throw new Error("INCREMENTAL_TARGET_BILL_PAYLOAD_MISMATCH");
             continue;
           }
           insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
