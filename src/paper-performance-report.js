@@ -1,6 +1,5 @@
 const text = value => typeof value === "string" && value.trim().length > 0;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0;
-const finite = value => typeof value === "number" && Number.isFinite(value);
 
 /**
  * Builds an auditable snapshot from the local paper ledger.
@@ -21,7 +20,14 @@ export function buildPaperPortfolioReport({
     throw new Error("PAPER_REPORT_RECONCILIATION_STATUS_INVALID");
   }
   const events = ledger.getAuditEvents();
-  const hasOpenPosition = events.length > 0 && Object.keys(ledger.getPortfolio({ marks: {} }).positions).length > 0;
+  const quantities = {};
+  for (const event of events) {
+    if (event.eventType !== "fill") continue;
+    const fill = event.payload;
+    quantities[fill.instrument] = (quantities[fill.instrument] ?? 0) +
+      (fill.side === "buy" ? fill.quantity : -fill.quantity);
+  }
+  const hasOpenPosition = Object.values(quantities).some(quantity => quantity !== 0);
   // getPortfolio itself enforces a mark for every non-zero position.
   if (hasOpenPosition && (!text(markSource) || !timestamp(marksAsOfMs) ||
       marksAsOfMs > nowMs || nowMs - marksAsOfMs > maxMarkAgeMs)) {
