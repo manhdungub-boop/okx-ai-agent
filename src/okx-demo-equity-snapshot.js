@@ -6,20 +6,22 @@ function fail(code) { throw new Error(code); }
  * position-risk response. It never substitutes USD totalEq for USDT eq.
  */
 export async function syncOkxDemoEquitySnapshot({
-  mode, accountClient, ledger, clock = () => Date.now(), maxAgeMs = 5000
+  mode, accountClient, ledger, clock = () => Date.now()
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!accountClient || typeof accountClient.getAccountPositionRisk !== "function" ||
       !ledger || typeof ledger.appendEquitySnapshot !== "function") {
     fail("EQUITY_SNAPSHOT_DEPENDENCIES_REQUIRED");
   }
-  if (typeof clock !== "function" || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
+  if (typeof clock !== "function") {
     fail("INVALID_EQUITY_SNAPSHOT_CONFIGURATION");
   }
-  const now = clock();
-  if (!Number.isSafeInteger(now) || now < 0) fail("INVALID_EQUITY_SNAPSHOT_CLOCK");
+  const requestedAt = clock();
+  if (!Number.isSafeInteger(requestedAt) || requestedAt <= 0) fail("INVALID_EQUITY_SNAPSHOT_CLOCK");
 
   const response = await accountClient.getAccountPositionRisk();
+  const observedAt = clock();
+  if (!Number.isSafeInteger(observedAt) || observedAt < requestedAt) fail("INVALID_EQUITY_SNAPSHOT_CLOCK");
   if (!response || response.source !== SOURCE || response.mode !== "demo" ||
       response.readOnly !== true || !Array.isArray(response.data) ||
       response.data.length !== 1) fail("UNTRUSTED_EQUITY_SNAPSHOT");
@@ -28,11 +30,9 @@ export async function syncOkxDemoEquitySnapshot({
       !Array.isArray(snapshot.balData) || !Array.isArray(snapshot.posData)) {
     fail("OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID");
   }
-  const occurredAt = Number(snapshot.ts);
-  if (!Number.isSafeInteger(occurredAt) || occurredAt <= 0 ||
-      occurredAt > now || now - occurredAt > maxAgeMs) {
-    fail("EQUITY_SNAPSHOT_STALE");
-  }
+  const accountSnapshotTimestamp = Number(snapshot.ts);
+  if (!Number.isSafeInteger(accountSnapshotTimestamp) || accountSnapshotTimestamp <= 0 ||
+      accountSnapshotTimestamp > observedAt) fail("EQUITY_SNAPSHOT_TIMESTAMP_INVALID");
   const rows = snapshot.balData.filter(row => row && row.ccy === "USDT");
   if (rows.length !== 1 || typeof rows[0].eq !== "string" || !rows[0].eq.trim()) {
     fail("USDT_EQUITY_MISSING_OR_AMBIGUOUS");
@@ -41,14 +41,15 @@ export async function syncOkxDemoEquitySnapshot({
   if (!Number.isFinite(equityUsdt) || equityUsdt <= 0) fail("USDT_EQUITY_INVALID");
 
   return ledger.appendEquitySnapshot({
-    eventId: `okx_demo_equity:${occurredAt}`,
-    occurredAt,
+    eventId: `okx_demo_equity:${observedAt}`,
+    occurredAt: observedAt,
     equityUsdt,
     source: "okx_demo_account_position_risk",
-    sourceRef: String(occurredAt),
+    sourceRef: String(accountSnapshotTimestamp),
     details: Object.freeze({
       currency: "USDT",
-      accountSnapshotTimestamp: occurredAt,
+      accountSnapshotTimestamp,
+      observedAt,
       accountingField: "balData.USDT.eq",
       totalEqIgnored: true
     })
