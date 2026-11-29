@@ -54,3 +54,46 @@ test("rejects invalid reconciliation states and timestamps", () => {
     /PAPER_REPORT_TIMESTAMP_INVALID/);
   ctx.close();
 });
+
+
+test("reconstructs FIFO matched lots with entry/exit costs and computes realized ratios", () => {
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "entry", executionId: "open", occurredAt: nowMs - 3000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
+  ctx.ledger.recordFill({ eventId: "exit-win", executionId: "close-a", occurredAt: nowMs - 2000,
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
+  ctx.ledger.recordFill({ eventId: "exit-loss", executionId: "close-b", occurredAt: nowMs - 1000,
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 90, feesUsdt: 1, fundingUsdt: 0.1 });
+  const report = buildPaperPortfolioReport({ ledger: ctx.ledger, nowMs });
+  assert.equal(report.closedLots.length, 2);
+  assert.equal(report.closedLots[0].matchingMethod, "FIFO");
+  assert.ok(Math.abs(report.closedLots[0].netPnlUsdt - 7.85) < 1e-9);
+  assert.ok(Math.abs(report.closedLots[1].netPnlUsdt + 12.15) < 1e-9);
+  assert.equal(report.performanceRatios.winRate, 0.5);
+  assert.ok(Math.abs(report.performanceRatios.profitFactor - (7.85 / 12.15)) < 1e-9);
+  assert.ok(Math.abs(report.performanceRatios.netClosedLotPnlUsdt + 4.3) < 1e-9);
+  assert.equal(report.performanceRatios.maxDrawdownUsdt, null);
+  ctx.close();
+});
+test("reconstructs short exposure and handles a reversal into a new long lot", () => {
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "short", executionId: "s", occurredAt: nowMs - 3000,
+    instrument: "ETH-USDT-SWAP", side: "sell", quantity: 2, price: 100 });
+  ctx.ledger.recordFill({ eventId: "reverse", executionId: "r", occurredAt: nowMs - 2000,
+    instrument: "ETH-USDT-SWAP", side: "buy", quantity: 3, price: 90 });
+  const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "ETH-USDT-SWAP": 95 },
+    markSource: "TEST_FIXTURE", marksAsOfMs: nowMs - 1000, nowMs });
+  assert.equal(report.closedLots.length, 1);
+  assert.equal(report.closedLots[0].direction, "short");
+  assert.equal(report.closedLots[0].quantity, 2);
+  assert.equal(report.closedLots[0].grossPnlUsdt, 20);
+  assert.equal(report.positions[0].quantity, 1);
+  ctx.close();
+});
+test("rejects malformed fill events during closed-lot reconstruction", async () => {
+  const { reconstructPaperClosedLots } = await import("../src/paper-performance-report.js");
+  assert.throws(() => reconstructPaperClosedLots([{
+    eventType: "fill", occurredAt: nowMs, eventId: "bad",
+    payload: { instrument: "BTC-USDT-SWAP", side: "buy", quantity: -1, price: 10, feesUsdt: 0, fundingUsdt: 0 }
+  }]), /PAPER_AUDIT_FILL_INVALID/);
+});
