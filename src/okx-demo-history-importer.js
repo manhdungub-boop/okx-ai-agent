@@ -19,8 +19,14 @@ export async function syncOkxDemoPnlHistory({mode,accountClient,ledger,clock=()=
     let taggedPage;const pageResult=await collectOkxDemoHistoryPages({instId,after:checkpoint?.cursorBillId??undefined,limit,maxPages:1,
      fetchPage:async args=>{taggedPage=await fetchPage(args);if(!taggedPage||taggedPage.source!==SOURCE||taggedPage.mode!=="demo"||taggedPage.readOnly!==true||!Array.isArray(taggedPage.data))fail("OKX_DEMO_HISTORY_ENVELOPE_INVALID");return taggedPage.data;}});
     const rows=pageResult.records,cursorBillId=pageResult.oldestBillId,complete=pageResult.complete;
+    const baselineHighWaterBillId=checkpoint ? undefined : rows[0]?.billId;
+    if(!checkpoint && (typeof baselineHighWaterBillId!=="string" || !/^\d{1,24}$/.test(baselineHighWaterBillId)))
+      fail("IMPORT_BASELINE_HIGH_WATER_MISSING");
     const importRows=kind==="funding"?rows.filter(row=>row.subType==="173"||row.subType==="174"):rows;
-    const committed=commitOkxDemoPnlImportPage({streamKey,page:Object.freeze({source:SOURCE,mode:"demo",readOnly:true,data:importRows}),ledger,cursorBillId,complete,committedAt:clock()});
+    const committed=ledger.commitRealizedPnlImportPage({
+     streamKey,events:importRows.map(kind==="fills"?normalizeOkxDemoFill:normalizeOkxDemoFundingBill),
+     cursorBillId,complete,committedAt:clock(),baselineHighWaterBillId
+    });
     pagesThisRun++;appendedThisRun+=committed.appended;duplicatesThisRun+=committed.duplicates;
     if(complete)break;if(!pageResult.nextAfter)fail("IMPORT_CURSOR_MISSING");
    }
