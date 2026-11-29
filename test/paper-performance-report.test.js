@@ -162,3 +162,26 @@ test("reconciles fully closed long and short positions with FIFO accounting", as
   assert.equal(result.openLotCount, 0);
   ctx.close();
 });
+
+
+test("FIFO accounting and reconciliation include funding income as a signed adjustment", async () => {
+  const { reconcilePaperLedgerWithFifo } = await import("../src/paper-performance-report.js");
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "signed-entry", executionId: "entry", occurredAt: nowMs - 3000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 0.2, fundingUsdt: -0.4 });
+  ctx.ledger.recordFill({ eventId: "signed-partial-exit", executionId: "exit", occurredAt: nowMs - 2000,
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 105, feesUsdt: 0.1, fundingUsdt: -0.2 });
+  const portfolio = ctx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 105 } });
+  const result = reconcilePaperLedgerWithFifo({
+    events: ctx.ledger.getAuditEvents(), ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt
+  });
+  assert.equal(result.status, "matched");
+  assert.ok(Math.abs(result.fifoClosedNetPnlUsdt - 5.3) < 1e-9);
+  assert.ok(Math.abs(result.openUnmatchedAdjustmentsUsdt + 0.1) < 1e-9);
+  assert.ok(Math.abs(result.expectedLedgerRealizedPnlUsdt - portfolio.realizedPnlUsdt) < 1e-9);
+  const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 },
+    markSource: "TEST", marksAsOfMs: nowMs - 1000, nowMs });
+  assert.equal(report.fifoReconciliation.status, "matched");
+  assert.ok(Math.abs(report.fifoReconciliation.openUnmatchedAdjustmentsUsdt + 0.1) < 1e-9);
+  ctx.close();
+});
