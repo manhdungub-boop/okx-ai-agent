@@ -42,8 +42,8 @@ function validateRecord(record, kind, instrument) {
     if (record.instType !== "SWAP" || record.instId !== instrument ||
         typeof record.tradeId !== "string" || !record.tradeId ||
         typeof record.fillTime !== "string" || !/^\d{13}$/.test(record.fillTime) ||
-        typeof record.fillPnl !== "string" || !record.fillPnl.trim() ||
-        typeof record.fee !== "string" || !record.fee.trim() ||
+        !isFiniteDecimal(record.fillPnl) ||
+        !isFiniteDecimal(record.fee) ||
         record.feeCcy !== "USDT" || typeof record.subType !== "string" ||
         !/^\d+$/.test(record.subType) || !["long", "short", "net"].includes(record.posSide)) {
       fail("RECOVERY_FILL_RECORD_INVALID");
@@ -53,8 +53,8 @@ function validateRecord(record, kind, instrument) {
         record.type !== "8" || record.ccy !== "USDT" || record.mgnMode !== "isolated" ||
         typeof record.subType !== "string" || !/^\d+$/.test(record.subType) ||
         typeof record.ts !== "string" || !/^\d{13}$/.test(record.ts) ||
-        typeof record.balChg !== "string" || !record.balChg.trim() ||
-        typeof record.pnl !== "string" || !record.pnl.trim()) {
+        !isFiniteDecimal(record.balChg) ||
+        !isFiniteDecimal(record.pnl)) {
       fail("RECOVERY_FUNDING_RECORD_INVALID");
     }
   } else if (kind === "account-bills") {
