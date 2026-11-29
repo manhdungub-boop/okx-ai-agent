@@ -9,7 +9,7 @@ import { capturePaperEquitySnapshot } from "../src/paper-equity-snapshot-schedul
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "okx-paper-scheduler-"));
   const ledger = new SqlitePaperPortfolioLedger({ filename: join(dir, "ledger.sqlite") });
-  return { ledger, close() { ledger.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, ledger, close() { ledger.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 const base = {
   nowMs: 100_000, intervalMs: 60_000, marks: {},
@@ -45,7 +45,10 @@ test("persists cadence across ledger reopen and rejects stale or untrusted input
   const ctx = setup();
   capturePaperEquitySnapshot({ ledger: ctx.ledger, ...base });
   ctx.ledger.close();
-  const reopened = new SqlitePaperPortfolioLedger({ filename: join(ctx.dir ?? "", "ledger.sqlite") });
+  const reopened = new SqlitePaperPortfolioLedger({ filename: join(ctx.dir, "ledger.sqlite") });
+  assert.equal(reopened.getEquitySnapshots().length, 1);
+  const early = capturePaperEquitySnapshot({ ledger: reopened, ...base, nowMs: 159_999, marksAsOfMs: 159_990 });
+  assert.equal(early.captured, false);
   reopened.close();
   rmSync(ctx.dir, { recursive: true, force: true });
 });
