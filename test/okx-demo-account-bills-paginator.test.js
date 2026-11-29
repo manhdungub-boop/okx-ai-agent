@@ -82,7 +82,7 @@ test("rejects duplicate and non-advancing bill cursors",async()=>{
   await assert.rejects(()=>collectOkxDemoAccountBillsPages({
     mode:"demo",limit:2,maxPages:2,
     accountClient:{getAccountBillsHistory:async()=>tagged(
-      ++call===1?[row("100"),row("99")]:[row("99"),row("98")]
+      ++call===1?[row("100"),row("99")]:[row("101"),row("98")]
     )}
   }),/ACCOUNT_BILLS_DUPLICATE_BILL/);
 });
