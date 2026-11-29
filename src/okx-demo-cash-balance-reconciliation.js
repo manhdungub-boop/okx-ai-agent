@@ -127,14 +127,22 @@ export function reconcileOkxDemoCashBalanceFromLedger({
   },
   accountBillsComplete:checkpoint.complete===true,toleranceUsdt
  });
+ const incrementalState=typeof ledger.getIncrementalRefreshState==="function"
+  ?ledger.getIncrementalRefreshState("okx_demo_account_bills:USDT"):null;
+ const freshnessVerified=checkpoint.complete===true&&incrementalState?.status==="COMPLETE";
+ const verifiedStatus=result.status==="ACCOUNT_BILLS_FRESHNESS_UNVERIFIED"&&freshnessVerified
+  ?"MATCHED_NOT_PROOF_OF_COMPLETENESS":result.status;
+
  return Object.freeze({
   ...result,
-  accountBillsFreshnessVerified:false,
+  status:verifiedStatus,
+  accountBillsFreshnessVerified:freshnessVerified,
   importCheckpoint:Object.freeze({
    cursorBillId:checkpoint.cursorBillId,complete:checkpoint.complete,
    pagesCommitted:checkpoint.pagesCommitted,rowsCommitted:checkpoint.rowsCommitted,
    updatedAt:checkpoint.updatedAt
   }),
+  incrementalRefreshState:incrementalState?Object.freeze({status:incrementalState.status,lastSuccessfulHighWaterBillId:incrementalState.lastSuccessfulHighWaterBillId,targetHighWaterBillId:incrementalState.targetHighWaterBillId,updatedAt:incrementalState.updatedAt}):null,
   riskEngineEligible:false
  });
 }
