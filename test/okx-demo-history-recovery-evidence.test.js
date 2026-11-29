@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { validateHistoryRecoveryEvidence } from "../src/okx-demo-history-recovery-evidence.js";
+import { canonicalizeRecoveryManifest, validateHistoryRecoveryEvidence } from "../src/okx-demo-history-recovery-evidence.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const sourceId = "archive-vault-prod";
@@ -30,27 +30,33 @@ function fixture() {
     evidence_sha256:hash(evidenceBytes),
     completeness_attestation:{issuer:"archive-operator",attestation_id:"attest-001",statement:"complete-interval-and-scope"}
   };
-  const unsigned = JSON.stringify(Object.fromEntries(Object.entries(manifest).sort(([a],[b])=>a.localeCompare(b))));
-  // The production canonicalizer sorts recursively; this fixture contains only scalar/object leaves.
-  const canonical = JSON.stringify(manifest, Object.keys(manifest).sort());
-  const canonicalPayload = Buffer.from(canonical, "utf8");
-  manifest.signature = {algorithm:"Ed25519",key_id:"archive-key-1",value:sign(null,canonicalPayload,privateKey).toString("base64")};
-  return {
+  const f = {
     manifest,evidenceBytes,
     trustedKeys:[{keyId:"archive-key-1",algorithm:"Ed25519",sourceId,publicKey:publicKey.export({type:"spki",format:"pem"})}],
     trustedSources:[{sourceId,issuer:"archive-operator",accountScope,streams:[streamKey]}],
     privateKey
   };
+  resign(f);
+  return f;
 }
 
 function resign(f) {
   const { signature, ...unsigned } = f.manifest;
-  const { privateKey } = f;
-  const canonical = JSON.stringify(unsigned, Object.keys(unsigned).sort());
-  f.manifest.signature.value = sign(null,Buffer.from(canonical),privateKey).toString("base64");
+  f.manifest.signature = {
+    algorithm:"Ed25519",key_id:"archive-key-1",
+    value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),f.privateKey).toString("base64")
+  };
 }
 function expectFailure(f, code) {
   assert.throws(()=>validateHistoryRecoveryEvidence(f),new RegExp(code));
+}
+function replaceRecords(f, records) {
+  f.evidenceBytes=Buffer.from(JSON.stringify(records),"utf8");
+  f.manifest.row_count=records.length;
+  f.manifest.evidence_sha256=hash(f.evidenceBytes);
+  f.manifest.bill_ids_sha256=hash(Buffer.from(JSON.stringify(records.map(row=>row.billId))));
+  f.manifest.coverage.to_bill_id_inclusive=records[0]?.billId;
+  resign(f);
 }
 
 test("accepts a signed Demo evidence package but never authorizes ledger recovery",()=>{
@@ -78,22 +84,12 @@ test("rejects malformed, regressing, or incorrectly bounded coverage",()=>{
 });
 
 test("rejects duplicate IDs and non-descending records",()=>{
-  for (const rows of [
-    [fixture().evidenceBytes, "RECOVERY_DUPLICATE_BILL_ID"],
-    [Buffer.from(JSON.stringify([fixture().manifest,fixture().manifest])), "RECOVERY_FILL_RECORD_INVALID"]
-  ]) {
-    const f=fixture();
-    const records=JSON.parse(f.evidenceBytes.toString());
-    if(rows[1]==="RECOVERY_DUPLICATE_BILL_ID")records[1].billId="102";
-    f.evidenceBytes=Buffer.from(JSON.stringify(records));f.manifest.row_count=records.length;
-    f.manifest.evidence_sha256=hash(f.evidenceBytes);
-    f.manifest.bill_ids_sha256=hash(Buffer.from(JSON.stringify(records.map(x=>x.billId))));
-    resign(f);expectFailure(f,rows[1]);
-  }
-  const f=fixture();const records=JSON.parse(f.evidenceBytes.toString());records.reverse();
-  f.evidenceBytes=Buffer.from(JSON.stringify(records));f.manifest.evidence_sha256=hash(f.evidenceBytes);
-  f.manifest.bill_ids_sha256=hash(Buffer.from(JSON.stringify(records.map(x=>x.billId))));
-  resign(f);expectFailure(f,"RECOVERY_ORDER_INVALID");
+  const duplicate=fixture();const duplicateRows=JSON.parse(duplicate.evidenceBytes.toString());
+  duplicateRows[1].billId="102";replaceRecords(duplicate,duplicateRows);
+  expectFailure(duplicate,"RECOVERY_DUPLICATE_BILL_ID");
+
+  const ascending=fixture();const ascendingRows=JSON.parse(ascending.evidenceBytes.toString()).reverse();
+  replaceRecords(ascending,ascendingRows);expectFailure(ascending,"RECOVERY_ORDER_INVALID");
 });
 
 test("rejects row count, evidence bytes, and bill ID digest tampering",()=>{
@@ -110,9 +106,7 @@ test("rejects untrusted source, wrong key, and altered signed metadata",()=>{
 
 test("rejects malformed payload records and missing signature",()=>{
   const f=fixture();const rows=JSON.parse(f.evidenceBytes.toString());rows[0].instId="ETH-USDT-SWAP";
-  f.evidenceBytes=Buffer.from(JSON.stringify(rows));f.manifest.evidence_sha256=hash(f.evidenceBytes);
-  f.manifest.bill_ids_sha256=hash(Buffer.from(JSON.stringify(rows.map(x=>x.billId))));
-  resign(f);expectFailure(f,"RECOVERY_FILL_RECORD_INVALID");
+  replaceRecords(f,rows);expectFailure(f,"RECOVERY_FILL_RECORD_INVALID");
   const g=fixture();delete g.manifest.signature;expectFailure(g,"RECOVERY_SIGNATURE_METADATA_INVALID");
 });
 
