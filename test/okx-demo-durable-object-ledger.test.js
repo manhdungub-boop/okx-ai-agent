@@ -105,3 +105,27 @@ test("Durable Object ledger data survives reopening the same SQLite database", (
   assert.equal(second.getCashBalanceSnapshots().length, 1);
   db.close();
 });
+
+
+test("Durable scheduler lease is single-flight, expires, and only owner can release", () => {
+  const { ledger, db } = createLedger();
+  try {
+    const first = ledger.claimSnapshotRun({ token: "owner-a", now: 1800000000000, leaseMs: 30000 });
+    assert.equal(first.claimed, true);
+    const second = ledger.claimSnapshotRun({ token: "owner-b", now: 1800000001000, leaseMs: 30000 });
+    assert.equal(second.claimed, false);
+    assert.equal(ledger.releaseSnapshotRun({ token: "owner-b" }), false);
+    assert.equal(ledger.claimSnapshotRun({ token: "owner-b", now: 1800000031000, leaseMs: 30000 }).claimed, true);
+    assert.equal(ledger.releaseSnapshotRun({ token: "owner-a" }), false);
+    assert.equal(ledger.releaseSnapshotRun({ token: "owner-b" }), true);
+  } finally { db.close(); }
+});
+
+test("Durable scheduler lease rejects invalid tokens and lease windows", () => {
+  const { ledger, db } = createLedger();
+  try {
+    assert.throws(() => ledger.claimSnapshotRun({ token: "", now: 1800000000000 }), /INVALID_SNAPSHOT_RUN_LEASE/);
+    assert.throws(() => ledger.claimSnapshotRun({ token: "a", now: 1800000000000, leaseMs: 1000 }), /INVALID_SNAPSHOT_RUN_LEASE/);
+    assert.throws(() => ledger.releaseSnapshotRun({ token: "" }), /INVALID_SNAPSHOT_RUN_TOKEN/);
+  } finally { db.close(); }
+});
