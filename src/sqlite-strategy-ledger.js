@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -143,6 +143,83 @@ export class SqliteStrategyLedger {
     });
   }
 
+  /**
+   * Atomically stores a positions-history page and advances its uTime cursor.
+   * Position-history rows are aggregate audit records, never PnL ledger events.
+   */
+  commitPositionsHistoryImportPage({ streamKey, records, cursorUTime, complete, committedAt } = {}) {
+    const match = typeof streamKey === "string" &&
+      streamKey.match(/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/);
+    if (!match || !Array.isArray(records) || !Number.isSafeInteger(committedAt) ||
+        committedAt < 0 || typeof complete !== "boolean" ||
+        (cursorUTime !== null && (typeof cursorUTime !== "string" || !/^\d{13}$/.test(cursorUTime))) ||
+        (records.length > 0 && cursorUTime === null) || (!complete && cursorUTime === null)) {
+      throw new Error("INVALID_POSITIONS_HISTORY_CHECKPOINT");
+    }
+    const instrumentId = match[1] + "-USDT-SWAP";
+    const normalized = records.map(row => {
+      if (!row || row.instType !== "SWAP" || row.instId !== instrumentId ||
+          row.mgnMode !== "isolated" || !validText(row.posId) || row.posId.length > 128 ||
+          typeof row.uTime !== "string" || !/^\d{13}$/.test(row.uTime) ||
+          !Number.isSafeInteger(Number(row.uTime))) throw new Error("INVALID_POSITIONS_HISTORY_RECORD");
+      const rawJson = JSON.stringify(row);
+      if (typeof rawJson !== "string" || Buffer.byteLength(rawJson) > 16384) throw new Error("POSITIONS_HISTORY_RECORD_TOO_LARGE");
+      return { posId: row.posId, updatedAt: Number(row.uTime), uTime: row.uTime, rawJson };
+    });
+    let priorTime;
+    const pageIds = new Set();
+    for (const row of normalized) {
+      if (priorTime !== undefined && row.updatedAt > priorTime) throw new Error("POSITIONS_HISTORY_PAGE_ORDER_INVALID");
+      if (pageIds.has(row.posId)) throw new Error("POSITIONS_HISTORY_PAGE_DUPLICATE_ID");
+      pageIds.add(row.posId); priorTime = row.updatedAt;
+    }
+    if (normalized.length > 0 && normalized.at(-1).uTime !== cursorUTime) throw new Error("POSITIONS_HISTORY_CURSOR_MUST_MATCH_OLDEST_ROW");
+    return this.#transaction(() => {
+      const prior = this.#db.prepare("SELECT * FROM okx_demo_positions_history_checkpoints WHERE stream_key = ?").get(streamKey);
+      if (prior?.complete) throw new Error("POSITIONS_HISTORY_STREAM_ALREADY_COMPLETE");
+      if (prior?.cursor_u_time && cursorUTime !== null && Number(cursorUTime) >= Number(prior.cursor_u_time)) throw new Error("POSITIONS_HISTORY_CURSOR_NOT_ADVANCING");
+      if (prior?.cursor_u_time && cursorUTime === null) throw new Error("POSITIONS_HISTORY_CURSOR_REQUIRED");
+      const insert = this.#db.prepare("INSERT INTO okx_demo_positions_history (inst_id, pos_id, updated_at, raw_json) VALUES (?, ?, ?, ?)");
+      for (const row of normalized) {
+        try { insert.run(instrumentId, row.posId, row.updatedAt, row.rawJson); }
+        catch (error) { if (String(error?.message ?? "").includes("UNIQUE constraint failed")) throw new Error("POSITIONS_HISTORY_RECORD_ALREADY_IMPORTED"); throw error; }
+      }
+      const pagesCommitted = (prior?.pages_committed ?? 0) + 1;
+      const rowsCommitted = (prior?.rows_committed ?? 0) + normalized.length;
+      const finalCursor = cursorUTime ?? prior?.cursor_u_time ?? null;
+      this.#db.prepare(`INSERT INTO okx_demo_positions_history_checkpoints
+        (stream_key, cursor_u_time, complete, updated_at, pages_committed, rows_committed)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(stream_key) DO UPDATE SET
+        cursor_u_time=excluded.cursor_u_time, complete=excluded.complete, updated_at=excluded.updated_at,
+        pages_committed=excluded.pages_committed, rows_committed=excluded.rows_committed`)
+        .run(streamKey, finalCursor, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
+      this.#db.prepare(`INSERT INTO okx_demo_positions_history_checkpoint_audit
+        (stream_key, cursor_u_time, complete, committed_at, page_rows, pages_committed, rows_committed)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(streamKey, finalCursor, complete ? 1 : 0, committedAt, normalized.length, pagesCommitted, rowsCommitted);
+      return Object.freeze({ streamKey, pagesCommitted, rowsCommitted, appended: normalized.length, complete, cursorUTime: finalCursor });
+    });
+  }
+
+  getPositionsHistoryCheckpoint(streamKey) {
+    if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey)) throw new Error("INVALID_POSITIONS_HISTORY_STREAM_KEY");
+    const row = this.#db.prepare("SELECT * FROM okx_demo_positions_history_checkpoints WHERE stream_key = ?").get(streamKey);
+    if (!row) return null;
+    return Object.freeze({ streamKey: row.stream_key, cursorUTime: row.cursor_u_time, complete: row.complete === 1, updatedAt: row.updated_at, pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed });
+  }
+
+  getPositionsHistoryCheckpointAudit(streamKey) {
+    if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey)) throw new Error("INVALID_POSITIONS_HISTORY_STREAM_KEY");
+    return this.#db.prepare("SELECT * FROM okx_demo_positions_history_checkpoint_audit WHERE stream_key = ? ORDER BY audit_id").all(streamKey).map(row => ({
+      streamKey: row.stream_key, cursorUTime: row.cursor_u_time, complete: row.complete === 1, committedAt: row.committed_at,
+      pageRows: row.page_rows, pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
+    }));
+  }
+
+  getPositionsHistory(instId) {
+    if (!["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(instId)) throw new Error("INSTRUMENT_NOT_ALLOWED");
+    return this.#db.prepare("SELECT raw_json FROM okx_demo_positions_history WHERE inst_id = ? ORDER BY updated_at DESC, pos_id").all(instId).map(row => JSON.parse(row.raw_json));
+  }
   getImportCheckpoint(streamKey) {
     if (!validText(streamKey)) throw new Error("INVALID_IMPORT_STREAM_KEY");
     const row = this.#db.prepare("SELECT * FROM strategy_import_checkpoints WHERE stream_key = ?").get(streamKey);
