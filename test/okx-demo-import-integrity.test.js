@@ -28,7 +28,7 @@ function setup() {
   return { directory, open: () => new SqliteStrategyLedger({ filename }) };
 }
 
-function seedCompleteEmptyStreams(ledger) {
+function seedCompleteEmptyStreams(ledger, includeAccountBills = true) {
   for (const [, streamKey] of pnlStreams) {
     ledger.commitRealizedPnlImportPage({
       streamKey, events: [], cursorBillId: null,
@@ -41,10 +41,12 @@ function seedCompleteEmptyStreams(ledger) {
       complete: true, committedAt: 1800000000000
     });
   }
-  ledger.commitAccountBillsImportPage({
-    streamKey: "okx_demo_account_bills:USDT", records: [],
-    cursorBillId: null, complete: true, committedAt: 1800000000000
-  });
+  if (includeAccountBills) {
+    ledger.commitAccountBillsImportPage({
+      streamKey: "okx_demo_account_bills:USDT", records: [],
+      cursorBillId: null, complete: true, committedAt: 1800000000000
+    });
+  }
 }
 
 test("passes for realistic partially imported streams and preserves state", () => {
@@ -84,6 +86,10 @@ test("passes for realistic partially imported streams and preserves state", () =
       }
     }
 
+    ledger.commitAccountBillsImportPage({
+      streamKey: "okx_demo_account_bills:USDT", records: [],
+      cursorBillId: null, complete: true, committedAt: 1800000000000
+    });
     const beforeEvents = ledger.getEvents({ eventType: "realized_pnl" });
     const beforePnl = pnlStreams.map(([, key]) => ledger.getImportCheckpoint(key));
     const beforePositions = positionStreams.map(key => ledger.getPositionsHistoryCheckpoint(key));
@@ -157,7 +163,7 @@ test("audits persisted account bills and reconciles cash without double-counting
     data: [{ details: [{ ccy: "USDT", cashBal: String(cashBal), uTime: String(uTime) }] }]
   });
   try {
-    seedCompleteEmptyStreams(ledger);
+    seedCompleteEmptyStreams(ledger, false);
     ledger.commitAccountBillsImportPage({
       streamKey: "okx_demo_account_bills:USDT", records: rawBills,
       cursorBillId: "898", complete: true, committedAt: 1800000001000
