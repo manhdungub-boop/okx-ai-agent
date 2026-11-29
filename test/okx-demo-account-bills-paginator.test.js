@@ -84,5 +84,5 @@ test("rejects duplicate and non-advancing bill cursors",async()=>{
     accountClient:{getAccountBillsHistory:async()=>tagged(
       ++call===1?[row("100"),row("99")]:[row("99"),row("98")]
     )}
-  }),/ACCOUNT_BILLS_CURSOR_DID_NOT_ADVANCE/);
+  }),/ACCOUNT_BILLS_DUPLICATE_BILL/);
 });
