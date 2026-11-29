@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-const API_BASE="https://www.okx.com", DEMO_HEADER="1", ALLOWED=["BTC-USDT-SWAP","ETH-USDT-SWAP"], MAX_BYTES=256*1024;
+const API_BASE="https://openapi.okx.com", DEMO_HEADER="1", ALLOWED=["BTC-USDT-SWAP","ETH-USDT-SWAP"], MAX_BYTES=256*1024;
 function fail(code){throw new Error(code);}
 function timestamp(clock){const d=new Date(clock());if(!Number.isFinite(d.getTime()))fail("INVALID_CLOCK");return d.toISOString();}
 function sign(secret,t,path){return createHmac("sha256",secret).update(t+"GET"+path).digest("base64");}
