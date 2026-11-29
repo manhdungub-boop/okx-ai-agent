@@ -189,7 +189,7 @@ export function reconcileOkxDemoPnlFromLedger({
   ledgerEvents:ledger.getEvents({eventType:"realized_pnl"}),
   windowStart,windowEnd,toleranceUsdt
  });
- const status=!pnlImportComplete?"PNL_IMPORT_INCOMPLETE":result.status;
+ const status=!historyComplete?"HISTORY_INCOMPLETE":!pnlImportComplete?"PNL_IMPORT_INCOMPLETE":result.status;
  return Object.freeze({
   ...result,status,
   positionsHistoryComplete:historyComplete,
