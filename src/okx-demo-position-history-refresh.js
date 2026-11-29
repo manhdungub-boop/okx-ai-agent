@@ -4,8 +4,9 @@ function fail(code) { throw new Error(code); }
 
 /**
  * Incremental refresh for an already completed retained-history baseline.
- * It scans newest-first, persists new position versions, and stops when it
- * reaches the previous high-water uTime. It never creates PnL events.
+ * It scans newest-first, persists new position versions, and stops only when
+ * it reaches the previous high-water uTime. Exhausting the endpoint before
+ * that point is a retention gap, never a successful completion.
  */
 export async function syncOkxDemoPositionsHistoryUpdates({
   mode,accountClient,ledger,instId,clock=()=>Date.now(),limit=100,maxPagesPerRun=5
@@ -27,24 +28,24 @@ export async function syncOkxDemoPositionsHistoryUpdates({
  if(!baseline?.complete)fail("POSITIONS_HISTORY_BASELINE_INCOMPLETE");
  const refreshState=ledger.getPositionsHistoryRefreshState(streamKey);
  const highWater=refreshState?.highWaterUTime??ledger.getPositionsHistoryHighWater(instId);
- if(typeof highWater!=="string"||!/^\d{13}$/.test(highWater))fail("POSITIONS_HISTORY_BASELINE_EMPTY");
+ if(typeof highWater!=="string"||!/^\\d{13}$/.test(highWater))fail("POSITIONS_HISTORY_BASELINE_EMPTY");
  const highWaterNumber=Number(highWater);
  let after;
  let pagesThisRun=0,rowsSeen=0,versionsAppended=0,duplicates=0;
- let reachedHighWater=false,shortPage=false;
- while(pagesThisRun<maxPagesPerRun&&!reachedHighWater&&!shortPage){
+ let reachedHighWater=false,endpointExhausted=false;
+ while(pagesThisRun<maxPagesPerRun&&!reachedHighWater&&!endpointExhausted){
   const response=await accountClient.getPositionsHistory({instId,after,limit});
   if(!response||response.source!==SOURCE||response.mode!=="demo"||response.readOnly!==true||
      !Array.isArray(response.data)||response.data.length>500)fail("POSITIONS_HISTORY_ENVELOPE_INVALID");
   const rows=response.data;
   pagesThisRun++;
-  if(rows.length===0){shortPage=true;break;}
+  if(rows.length===0){endpointExhausted=true;break;}
   let previousTime;
   const pageIds=new Set();
   for(const row of rows){
    if(!row||row.instType!=="SWAP"||row.instId!==instId||row.mgnMode!=="isolated"||
       typeof row.posId!=="string"||!row.posId||row.posId.length>128||
-      typeof row.uTime!=="string"||!/^\d{13}$/.test(row.uTime)||
+      typeof row.uTime!=="string"||!/^\\d{13}$/.test(row.uTime)||
       !Number.isSafeInteger(Number(row.uTime)))fail("POSITION_HISTORY_RECORD_INVALID");
    const timestamp=Number(row.uTime);
    if(previousTime!==undefined&&timestamp>previousTime)fail("POSITION_HISTORY_NOT_NEWEST_FIRST");
@@ -63,15 +64,18 @@ export async function syncOkxDemoPositionsHistoryUpdates({
    duplicates+=committed.duplicates;
   }
   if(oldest<=highWaterNumber)reachedHighWater=true;
-  if(rows.length<limit)shortPage=true;
+  if(rows.length<limit&&!reachedHighWater)endpointExhausted=true;
   after=rows[rows.length-1].uTime;
  }
+ const historyGap=endpointExhausted&&!reachedHighWater;
+ const complete=reachedHighWater;
  return Object.freeze({
   mode:"demo",readOnly:true,orderExecution:false,streamKey,
   pagesThisRun,rowsSeen,versionsAppended,duplicates,
   priorHighWaterUTime:highWater,
   currentHighWaterUTime:ledger.getPositionsHistoryHighWater(instId),
-  reachedHighWater,complete:reachedHighWater||shortPage,
-  continuationRequired:!reachedHighWater&&!shortPage
+  reachedHighWater,endpointExhausted,historyGap,complete,
+  status:complete?"REFRESHED":historyGap?"HISTORY_GAP":"CONTINUATION_REQUIRED",
+  continuationRequired:!reachedHighWater&&!endpointExhausted
  });
 }
