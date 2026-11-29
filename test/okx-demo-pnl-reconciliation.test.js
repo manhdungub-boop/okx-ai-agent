@@ -12,8 +12,8 @@ const envelope=(data=[historyRow()],overrides={})=>({
   source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data,...overrides
 });
 const ledgerEvents=[
-  {eventType:"realized_pnl",source:"okx_demo_fills",occurredAt:end-2000,pnlUsdt:1.4,details:{instrumentId:"BTC-USDT-SWAP"}},
-  {eventType:"realized_pnl",source:"okx_demo_funding",occurredAt:end-1500,pnlUsdt:-0.05,details:{instrumentId:"BTC-USDT-SWAP"}}
+  {eventType:"realized_pnl",eventId:"fill-1",sourceRef:"BTC-USDT-SWAP:fill-1",source:"okx_demo_fills",occurredAt:end-2000,pnlUsdt:1.4,details:{instrumentId:"BTC-USDT-SWAP"}},
+  {eventType:"realized_pnl",eventId:"fund-1",sourceRef:"BTC-USDT-SWAP:fund-1",source:"okx_demo_funding",occurredAt:end-1500,pnlUsdt:-0.05,details:{instrumentId:"BTC-USDT-SWAP"}}
 ];
 function run(overrides={}) {
   return reconcileOkxDemoPnl({
@@ -91,4 +91,19 @@ test("rejects malformed imported events for eligible sources",()=>{
     eventType:"realized_pnl",source:"okx_demo_fills",occurredAt:end-1,pnlUsdt:"1",
     details:{instrumentId:"BTC-USDT-SWAP"}
   }]}),/IMPORTED_PNL_EVENT_INVALID/);
+});
+
+
+test("rejects duplicated fill or funding source references before summing",()=>{
+ const duplicate={...ledgerEvents[0]};
+ assert.throws(()=>run({ledgerEvents:[...ledgerEvents,duplicate]}),
+  /IMPORTED_PNL_DUPLICATE_SOURCE_EVENT/);
+ const collision={...ledgerEvents[1],eventId:"different-id",sourceRef:ledgerEvents[0].sourceRef};
+ assert.throws(()=>run({ledgerEvents:[...ledgerEvents,collision]}),
+  /IMPORTED_PNL_DUPLICATE_SOURCE_EVENT/);
+});
+
+test("rejects eligible PnL events missing stable event and source references",()=>{
+ const malformed={...ledgerEvents[0],eventId:undefined};
+ assert.throws(()=>run({ledgerEvents:[malformed]}),/IMPORTED_PNL_EVENT_INVALID/);
 });
