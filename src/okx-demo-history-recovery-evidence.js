@@ -16,7 +16,7 @@ function fail(code) { throw new Error(code); }
 function isObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
 function isDecimalString(value) { return typeof value === "string" && DECIMAL_ID.test(value); }
 function isFiniteDecimal(value) {
-  return typeof value === "string" && /^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(value) && Number.isFinite(Number(value));
+  return typeof value === "string" && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value));
 }
 function sha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
 
