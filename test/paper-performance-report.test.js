@@ -113,3 +113,52 @@ test("calculates maximum drawdown from timestamped equity snapshots", () => {
   assert.equal(report.performanceRatios.maxDrawdownUsdt, 10);
   ctx.close();
 });
+
+
+test("reconciles ledger realized PnL against FIFO closed lots and costs retained by open lots", async () => {
+  const { reconcilePaperLedgerWithFifo } = await import("../src/paper-performance-report.js");
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "partial-entry", executionId: "entry", occurredAt: nowMs - 3000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
+  ctx.ledger.recordFill({ eventId: "partial-exit", executionId: "exit", occurredAt: nowMs - 2000,
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
+  const portfolio = ctx.ledger.getPortfolio();
+  const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 },
+    markSource: "TEST", marksAsOfMs: nowMs - 1000, nowMs });
+  assert.equal(report.fifoReconciliation.status, "matched");
+  assert.equal(report.fifoReconciliation.closedLotCount, 1);
+  assert.equal(report.fifoReconciliation.openLotCount, 1);
+  assert.ok(Math.abs(report.fifoReconciliation.fifoClosedNetPnlUsdt - 7.8) < 1e-9);
+  assert.ok(Math.abs(report.fifoReconciliation.openUnrealizedCostsUsdt - 1.1) < 1e-9);
+  assert.ok(Math.abs(report.fifoReconciliation.expectedLedgerRealizedPnlUsdt - portfolio.realizedPnlUsdt) < 1e-9);
+  assert.equal(report.openLots.length, 1);
+  assert.ok(Math.abs(report.openLots[0].remainingEntryFeesUsdt - 1) < 1e-9);
+  const mismatch = reconcilePaperLedgerWithFifo({
+    events: ctx.ledger.getAuditEvents(),
+    ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt + 0.05
+  });
+  assert.equal(mismatch.status, "mismatch");
+  assert.ok(Math.abs(mismatch.differenceUsdt - 0.05) < 1e-9);
+  ctx.close();
+});
+
+test("reconciles fully closed long and short positions with FIFO accounting", async () => {
+  const { reconcilePaperLedgerWithFifo } = await import("../src/paper-performance-report.js");
+  const ctx = setup();
+  ctx.ledger.recordFill({ eventId: "long-open", executionId: "lo", occurredAt: nowMs - 4000,
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0.2 });
+  ctx.ledger.recordFill({ eventId: "long-close", executionId: "lc", occurredAt: nowMs - 3000,
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 105, feesUsdt: 0.2 });
+  ctx.ledger.recordFill({ eventId: "short-open", executionId: "so", occurredAt: nowMs - 2000,
+    instrument: "ETH-USDT-SWAP", side: "sell", quantity: 2, price: 50, feesUsdt: 0.1 });
+  ctx.ledger.recordFill({ eventId: "short-close", executionId: "sc", occurredAt: nowMs - 1000,
+    instrument: "ETH-USDT-SWAP", side: "buy", quantity: 2, price: 45, feesUsdt: 0.1 });
+  const portfolio = ctx.ledger.getPortfolio();
+  const result = reconcilePaperLedgerWithFifo({
+    events: ctx.ledger.getAuditEvents(), ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt
+  });
+  assert.equal(result.status, "matched");
+  assert.equal(result.closedLotCount, 2);
+  assert.equal(result.openLotCount, 0);
+  ctx.close();
+});
