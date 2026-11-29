@@ -74,3 +74,24 @@ export function summarizePaperPerformance({ closedTradePnl = [], equityCurve = [
     source: "CALLER_SUPPLIED_PAPER_CLOSED_TRADES_AND_EQUITY_CURVE"
   });
 }
+
+/**
+ * Reads risk metrics from the trusted, read-only strategy-ledger provider.
+ * Freshness is checked again at the consumer boundary before any paper halt.
+ */
+export async function evaluatePaperRiskFromProvider({ ledger, getMetrics, limits, nowMs, maxSnapshotAgeMs = 30_000 } = {}) {
+  if (typeof getMetrics !== "function") throw new Error("PAPER_RISK_METRICS_PROVIDER_REQUIRED");
+  if (!positiveInteger(nowMs) || !Number.isSafeInteger(maxSnapshotAgeMs) || maxSnapshotAgeMs < 0) {
+    throw new Error("PAPER_RISK_TIMESTAMP_INVALID");
+  }
+  const metrics = await getMetrics();
+  validateMetrics(metrics);
+  if (metrics.source !== "SQLITE_STRATEGY_LEDGER" || metrics.readOnly !== true) {
+    throw new Error("PAPER_RISK_METRICS_UNTRUSTED");
+  }
+  if (!positiveInteger(metrics.equitySnapshotAt) || metrics.equitySnapshotAt > nowMs ||
+      nowMs - metrics.equitySnapshotAt > maxSnapshotAgeMs) {
+    throw new Error("PAPER_RISK_EQUITY_SNAPSHOT_STALE");
+  }
+  return evaluatePaperRiskStops({ ledger, metrics, limits, nowMs });
+}
