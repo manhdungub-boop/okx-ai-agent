@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SqliteStrategyLedger } from "../src/sqlite-strategy-ledger.js";
 import { syncOkxDemoPnlHistory } from "../src/okx-demo-history-importer.js";
 
 const SOURCE="OKX_DEMO_PRIVATE_REST";
@@ -96,4 +100,36 @@ test("fails closed on non-Demo mode, missing dependencies, bad page budget and u
   await assert.rejects(()=>syncOkxDemoPnlHistory({mode:"demo",accountClient:client,ledger,maxPagesPerStream:21}),/INVALID_IMPORT_PAGE_BUDGET/);
   const badClient={...client,getFillsHistory:async()=>({data:[]})};
   await assert.rejects(()=>syncOkxDemoPnlHistory({mode:"demo",accountClient:badClient,ledger}),/OKX_DEMO_HISTORY_ENVELOPE_INVALID/);
+});
+
+
+test("runs the importer against real SQLite and restores completed stream checkpoints after reopen",async()=>{
+  const directory=mkdtempSync(join(tmpdir(),"okx-demo-importer-"));
+  const filename=join(directory,"strategy.sqlite");
+  let ledger=new SqliteStrategyLedger({filename});
+  const client={
+    getFillsHistory:async({instId})=>envelope([fill(instId,instId.startsWith("BTC")?"501":"601")]),
+    getFundingBillsHistory:async({instId})=>envelope([bill(instId,instId.startsWith("BTC")?"701":"801","173")])
+  };
+  try{
+    const result=await syncOkxDemoPnlHistory({
+      mode:"demo",accountClient:client,ledger,limit:2,maxPagesPerStream:2,clock:()=>1800000000000
+    });
+    assert.equal(result.complete,true);
+    assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,4);
+    assert.equal(ledger.getImportCheckpoint("okx_demo_fills:BTC-USDT-SWAP").complete,true);
+    ledger.close();
+    ledger=new SqliteStrategyLedger({filename});
+    assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,4);
+    assert.equal(ledger.getImportCheckpoint("okx_demo_funding:ETH-USDT-SWAP").cursorBillId,"801");
+    const rerun=await syncOkxDemoPnlHistory({
+      mode:"demo",accountClient:client,ledger,limit:2,maxPagesPerStream:2,clock:()=>1800000001000
+    });
+    assert.equal(rerun.complete,true);
+    assert.equal(rerun.streams.every(x=>x.skipped),true);
+    assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,4);
+  }finally{
+    ledger.close();
+    rmSync(directory,{recursive:true,force:true});
+  }
 });
