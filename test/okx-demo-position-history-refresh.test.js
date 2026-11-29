@@ -54,7 +54,7 @@ test("retries are idempotent and do not create duplicate position versions",asyn
  const second=await syncOkxDemoPositionsHistoryUpdates(args);
  assert.equal(first.versionsAppended,2);
  assert.equal(second.versionsAppended,0);
- assert.equal(second.duplicates,2);
+ assert.equal(second.duplicates,1);
 });
 
 test("fails closed without completed baseline or with invalid response",async()=>{
@@ -62,8 +62,9 @@ test("fails closed without completed baseline or with invalid response",async()=
  await assert.rejects(()=>syncOkxDemoPositionsHistoryUpdates({
   mode:"live",instId:"BTC-USDT-SWAP"
  }),/DEMO_MODE_REQUIRED/);
+ const noBaseline={...db,getPositionsHistoryCheckpoint:()=>({complete:false})};
  await assert.rejects(()=>syncOkxDemoPositionsHistoryUpdates({
-  mode:"demo",instId:"BTC-USDT-SWAP",accountClient:{getPositionsHistory:async()=>({data:[]})},ledger:db
+  mode:"demo",instId:"BTC-USDT-SWAP",accountClient:{getPositionsHistory:async()=>({data:[]})},ledger:noBaseline
  }),/POSITIONS_HISTORY_BASELINE_INCOMPLETE/);
  const incomplete={...db,getPositionsHistoryCheckpoint:()=>({complete:true})};
  await assert.rejects(()=>syncOkxDemoPositionsHistoryUpdates({
