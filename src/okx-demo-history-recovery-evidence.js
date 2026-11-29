@@ -20,7 +20,7 @@ function isFiniteDecimal(value) {
 }
 function sha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
 function isCalendarValidRfc3339(value) {
-  const match = value.match(/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(Z|([+-])(\\d{2}):(\\d{2}))$/);
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/);
   if (!match) return false;
   const [, year, month, day, hour, minute, second, zone, , offsetHour, offsetMinute] = match;
   const y = Number(year), m = Number(month), d = Number(day);
@@ -51,7 +51,7 @@ export function canonicalizeRecoveryManifest(value) {
           parts.push(encode(item[index]));
         }
         if (Reflect.ownKeys(item).some(key => typeof key === "symbol" ||
-            (key !== "length" && !(typeof key === "string" && /^(0|[1-9]\\d*)$/.test(key) && Number(key) < item.length)))) {
+            (key !== "length" && !(typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < item.length)))) {
           fail("RECOVERY_MANIFEST_NON_JSON_VALUE");
         }
         return "[" + parts.join(",") + "]";
