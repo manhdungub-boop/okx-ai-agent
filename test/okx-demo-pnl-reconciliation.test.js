@@ -57,7 +57,7 @@ test("aggregates only allowlisted Demo fill/funding ledger events within the exp
   const events=[
     ...ledgerEvents,
     {eventType:"realized_pnl",source:"manual_adjustment",occurredAt:end-1000,pnlUsdt:500,details:{instrumentId:"BTC-USDT-SWAP"}},
-    {eventType:"realized_pnl",source:"okx_demo_fills",occurredAt:start-1,pnlUsdt:500,details:{instrumentId:"BTC-USDT-SWAP"}}
+    {eventType:"realized_pnl",eventId:"old-fill",sourceRef:"BTC-USDT-SWAP:old-fill",source:"okx_demo_fills",occurredAt:start-1,pnlUsdt:500,details:{instrumentId:"BTC-USDT-SWAP"}}
   ];
   const result=run({ledgerEvents:events});
   assert.equal(result.instruments[0].importedEventCount,2);
@@ -98,7 +98,7 @@ test("rejects duplicated fill or funding source references before summing",()=>{
  const duplicate={...ledgerEvents[0]};
  assert.throws(()=>run({ledgerEvents:[...ledgerEvents,duplicate]}),
   /IMPORTED_PNL_DUPLICATE_SOURCE_EVENT/);
- const collision={...ledgerEvents[1],eventId:"different-id",sourceRef:ledgerEvents[0].sourceRef};
+ const collision={...ledgerEvents[0],eventId:"different-id"};
  assert.throws(()=>run({ledgerEvents:[...ledgerEvents,collision]}),
   /IMPORTED_PNL_DUPLICATE_SOURCE_EVENT/);
 });
