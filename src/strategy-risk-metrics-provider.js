@@ -18,7 +18,8 @@ export function createStrategyRiskMetricsProvider({ledger,getRiskWindow}={}){
    strategyDrawdownUsdt:metrics.strategyDrawdownUsdt,
    currentEquityUsdt:metrics.currentEquityUsdt,
    equitySnapshotAt:metrics.equitySnapshotAt,
-   source:metrics.source,\n   readOnly:metrics.readOnly
+   source:metrics.source,
+   readOnly:metrics.readOnly
   });
  };
 }
