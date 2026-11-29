@@ -178,3 +178,11 @@ Official OKX references: [fills history](https://www.okx.com/docs-v5/en/#rest-ap
 - For a durable importer, persist the cursor and page checkpoint transactionally with the ledger write, and reconcile the initial high-water mark / oldest cursor across both streams. Until that atomic checkpointing exists, do not mark a synchronization run complete or feed it into Risk Engine.
 
 Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/en/#rest-api-account-get-bills-details-last-3-months) and [general pagination behavior](https://www.okx.com/docs-v5/en/#overview-pagination).
+
+
+## Atomic Demo PnL import checkpoints
+- Migration `003_import_checkpoints.sql` adds one durable checkpoint per instrument/source stream (fills or funding) plus an append-only checkpoint audit.
+- `SqliteStrategyLedger.commitRealizedPnlImportPage()` appends every normalized event in a fetched page, updates its cursor, and writes the checkpoint audit row inside one `BEGIN IMMEDIATE` transaction. If any event insert or checkpoint write fails, SQLite rolls back the whole page and cursor together.
+- The ledger rejects source/instrument mismatches, duplicate references within a page, non-advancing billId cursors, missing cursors on non-final pages, and any further writes after a stream is marked complete. Checkpoints and audit survive process restarts.
+- `commitOkxDemoPnlImportPage()` connects the Demo-only tagged page envelope to the atomic ledger method. The caller must supply the page's actual oldest raw `billId` as `cursorBillId`, even when that page is the final short page; an empty terminal page may use `null`.
+- This is a transactional page-commit primitive, not a running importer. It does not fetch OKX pages, persist network retry state before the first commit, schedule background polling, establish historical completeness, reconcile other balance adjustments, or create equity snapshots. Do not connect it to Risk Engine until all relevant PnL components and account-equity reconciliation are complete.
