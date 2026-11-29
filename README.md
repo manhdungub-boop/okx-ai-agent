@@ -274,3 +274,12 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - It rejects wrong-instrument paginator envelopes and duplicate event IDs/source references before summing imported PnL.
 - Status priority preserves missing position-history coverage as `HISTORY_INCOMPLETE`, then missing fills/funding coverage as `PNL_IMPORT_INCOMPLETE`, followed by component mismatch or reconciliation gap.
 - This remains a read-only diagnostic and always returns `riskEngineEligible:false`; a complete scan only covers the endpoint's retained history window and is not proof of lifetime account completeness.
+
+
+### Durable positions-history import and reconciliation
+- Migration `005_positions_history_ledger.sql` adds an append-only raw positions-history table, one independent checkpoint per BTC/ETH SWAP instrument, and append-only checkpoint audit.
+- `syncOkxDemoPositionsHistory({mode,accountClient,ledger,instId,limit,maxPagesPerRun})` imports bounded pages using the OKX `uTime` cursor. Each page and checkpoint update commit atomically; interrupted runs resume from the stored cursor.
+- Equal `uTime` rows are accepted within a page; subsequent pages must be strictly older. Duplicate position IDs, wrong instruments, cross margin, malformed timestamps, and non-advancing cursors fail closed.
+- `getPositionsHistory(instId)` returns the durable raw aggregate records. They are never inserted into the realized-PnL event ledger.
+- `reconcileOkxDemoPnlFromPersistentLedger({mode,ledger,windowStart,windowEnd})` derives positions-history completeness from the two SQLite checkpoints and fills/funding completeness from four independent PnL checkpoints.
+- A complete scan is bounded by the exchange endpoint's available retention. It is not proof of lifetime history completeness and never makes the result Risk Engine eligible.
