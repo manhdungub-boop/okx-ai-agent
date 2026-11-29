@@ -168,3 +168,13 @@ Official OKX references: [Get bills details (last 3 months)](https://www.okx.com
 - Funding bills and fills are separate source streams. Do not ingest funding from position-history `realizedPnl` as well, because OKX documents that position-history realized PnL already includes PnL, fee, funding fee, liquidation penalty, and settled PnL. That would double-count components already ingested from fills and funding bills.
 
 Official OKX references: [fills history](https://www.okx.com/docs-v5/en/#rest-api-trade-get-transaction-details-last-3-months), [bills archive](https://www.okx.com/docs-v5/en/#rest-api-account-get-bills-details-last-3-months), [positions history](https://www.okx.com/docs-v5/en/#rest-api-account-get-positions-history).
+
+
+## Bounded Demo history pagination
+- `collectOkxDemoHistoryPages({fetchPage, instId, after, limit, maxPages})` walks OKX's newest-first billId pages sequentially. It advances using the last (oldest) `billId` from each page as the next `after` cursor, because OKX defines `after` as records earlier than that bill ID.
+- Every page is checked for instrument identity, numeric bill IDs, newest-first ordering, cross-page duplicates, and strict cursor advancement. Any inconsistency aborts collection instead of silently skipping or double-counting records.
+- The page limit is 1–100 rows; the page cap is 1–100. If the cap is reached while the last page is full, the result explicitly says `complete: false` and returns `nextAfter` for a caller to persist and resume. A short or empty page is treated as the end of the currently traversed result set.
+- This paginator is transport-agnostic and must be called with an injected read-only Demo client method such as `getFillsHistory` or `getFundingBillsHistory`. It does not create a network connection itself, write ledger rows, persist cursors, schedule polling, or prove historical coverage beyond the endpoint's documented three-month window.
+- For a durable importer, persist the cursor and page checkpoint transactionally with the ledger write, and reconcile the initial high-water mark / oldest cursor across both streams. Until that atomic checkpointing exists, do not mark a synchronization run complete or feed it into Risk Engine.
+
+Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/en/#rest-api-account-get-bills-details-last-3-months) and [general pagination behavior](https://www.okx.com/docs-v5/en/#overview-pagination).
