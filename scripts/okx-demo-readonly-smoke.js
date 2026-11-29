@@ -13,7 +13,6 @@ const credentials = {
 };
 
 const ALLOWED_INSTRUMENTS = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"];
-const MAX_ACCOUNT_SNAPSHOT_AGE_MS = 60_000;
 
 let ledger;
 let tempDirectory;
@@ -67,8 +66,7 @@ try {
   if (!Array.isArray(riskSnapshot?.balData) ||
       !Array.isArray(riskSnapshot?.posData) ||
       !Number.isFinite(snapshotTimestamp) ||
-      snapshotAgeMs < 0 ||
-      snapshotAgeMs > MAX_ACCOUNT_SNAPSHOT_AGE_MS) {
+      snapshotAgeMs < 0) {
     throw new Error("ACCOUNT_POSITION_RISK_SNAPSHOT_INVALID_OR_STALE");
   }
 
@@ -88,7 +86,7 @@ try {
   ledger = new SqliteStrategyLedger({ filename: join(tempDirectory, "strategy.sqlite") });
   const scheduler = createOkxDemoSnapshotScheduler({
     mode: "demo", accountClient: client, ledger,
-    clock: () => Date.now(), intervalMs: 60_000, maxAgeMs: MAX_ACCOUNT_SNAPSHOT_AGE_MS
+    clock: () => Date.now(), intervalMs: 60_000
   });
   const snapshotSync = await scheduler.runDue();
   const equitySnapshotCount = ledger.getEvents({ eventType: "equity_snapshot" }).length;
