@@ -71,3 +71,39 @@ test("fails closed without completed baseline or with invalid response",async()=
   mode:"demo",instId:"BTC-USDT-SWAP",accountClient:{getPositionsHistory:async()=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[row("x","bad")]})},ledger:incomplete
  }),/POSITION_HISTORY_RECORD_INVALID/);
 });
+
+test("does not mark refresh complete when retained history ends before prior high-water",async()=>{
+ const db=ledger("1800000000000");
+ const accountClient={getPositionsHistory:async()=>tagged([
+  row("recent-1",1800000003000),row("recent-2",1800000002000)
+ ])};
+ const result=await syncOkxDemoPositionsHistoryUpdates({
+  mode:"demo",accountClient,ledger:db,instId:"BTC-USDT-SWAP",
+  limit:3,maxPagesPerRun:5,clock:()=>101
+ });
+ assert.equal(result.reachedHighWater,false);
+ assert.equal(result.endpointExhausted,true);
+ assert.equal(result.historyGap,true);
+ assert.equal(result.complete,false);
+ assert.equal(result.status,"HISTORY_GAP");
+ assert.equal(result.continuationRequired,false);
+});
+
+test("keeps a bounded multi-page refresh incomplete when its page budget is exhausted",async()=>{
+ const db=ledger("1800000000000");
+ const pages=[
+  [row("p1",1800000004000),row("p2",1800000003000)],
+  [row("p3",1800000002000),row("p4",1800000001000)]
+ ];
+ const accountClient={getPositionsHistory:async()=>tagged(pages.shift())};
+ const result=await syncOkxDemoPositionsHistoryUpdates({
+  mode:"demo",accountClient,ledger:db,instId:"BTC-USDT-SWAP",
+  limit:2,maxPagesPerRun:2,clock:()=>102
+ });
+ assert.equal(result.reachedHighWater,false);
+ assert.equal(result.endpointExhausted,false);
+ assert.equal(result.historyGap,false);
+ assert.equal(result.complete,false);
+ assert.equal(result.status,"CONTINUATION_REQUIRED");
+ assert.equal(result.continuationRequired,true);
+});
