@@ -96,6 +96,29 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   }
   return tagged(data);
  }
+ async function getAccountBillsHistory({after,begin,end,limit=100}={}){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
+  for(const cursor of [after])if(cursor!==undefined&&(typeof cursor!=="string"||!/^d{1,24}$/.test(cursor)))fail("INVALID_HISTORY_CURSOR");
+  for(const time of [begin,end])if(time!==undefined&&(typeof time!=="string"||!/^\d{13}$/.test(time)))fail("INVALID_HISTORY_TIME");
+  if(begin!==undefined&&end!==undefined&&Number(begin)>Number(end))fail("INVALID_HISTORY_RANGE");
+  // Deliberately do not filter instType, type, or subtype: transfers and
+  // account-level adjustments can have no instrument classification.
+  const params=new URLSearchParams({ccy:"USDT",limit:String(limit)});
+  if(after!==undefined)params.set("after",after);
+  if(begin!==undefined)params.set("begin",begin);
+  if(end!==undefined)params.set("end",end);
+  const data=await requestJson(ctx,"/api/v5/account/bills-archive?"+params);
+  for(const row of data){
+   if(!row||row.ccy!=="USDT"||typeof row.billId!=="string"||!/^[0-9]+$/.test(row.billId)||
+      typeof row.ts!=="string"||!/^\d{13}$/.test(row.ts)||
+      typeof row.type!=="string"||!/^\d+$/.test(row.type)||
+      typeof row.subType!=="string"||!/^\d+$/.test(row.subType)||
+      typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg))) {
+     fail("OKX_DEMO_ACCOUNT_BILL_INVALID");
+   }
+  }
+  return tagged(data);
+ }
  async function getLeverageInfo(instId){if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");const q=new URLSearchParams({instId,mgnMode:"isolated"});const data=await requestJson(ctx,"/api/v5/account/leverage-info?"+q);if(!data.length||data.some(r=>!r||r.instId!==instId||r.mgnMode!=="isolated"||!["long","short","net"].includes(r.posSide)))fail("OKX_DEMO_LEVERAGE_INFO_INVALID");return tagged(data);}
- return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getFundingBillsHistory,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
+ return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getFundingBillsHistory,getAccountBillsHistory,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
 }
