@@ -90,11 +90,17 @@ test("fails closed when checkpoint audit disagrees with imported PnL events", ()
   const ledger = temp.open();
   try {
     seedCompleteEmptyStreams(ledger);
-    const tamperedView = Object.create(ledger);
-    tamperedView.getEvents = () => [{
-      eventId: "unexpected", eventType: "realized_pnl", source: "okx_demo_fills",
-      occurredAt: 1, pnlUsdt: 1, details: { instrumentId: "BTC-USDT-SWAP" }
-    }];
+    const tamperedView = {
+      getImportCheckpoint: ledger.getImportCheckpoint.bind(ledger),
+      getImportCheckpointAudit: ledger.getImportCheckpointAudit.bind(ledger),
+      getPositionsHistoryCheckpoint: ledger.getPositionsHistoryCheckpoint.bind(ledger),
+      getPositionsHistoryCheckpointAudit: ledger.getPositionsHistoryCheckpointAudit.bind(ledger),
+      getPositionsHistory: ledger.getPositionsHistory.bind(ledger),
+      getEvents: () => [{
+        eventId: "unexpected", eventType: "realized_pnl", source: "okx_demo_fills",
+        occurredAt: 1, pnlUsdt: 1, details: { instrumentId: "BTC-USDT-SWAP" }
+      }]
+    };
     assert.throws(() => auditOkxDemoImportIntegrity({ mode: "demo", ledger: tamperedView }),
       /IMPORT_INTEGRITY_PNL_EVENT_COUNT_MISMATCH/);
   } finally {
