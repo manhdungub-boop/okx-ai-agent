@@ -119,3 +119,46 @@ test("rejects malformed numeric amounts in Demo evidence rows",()=>{
   const f=fixture();const rows=JSON.parse(f.evidenceBytes.toString());rows[0].fee="NaN";
   replaceRecords(f,rows);expectFailure(f,"RECOVERY_FILL_RECORD_INVALID");
 });
+
+test("accepts funding evidence while preserving every traversed type-8 bill",()=>{
+  const f=fixture();
+  const rows=[
+    {instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"202",type:"8",subType:"8",ccy:"USDT",mgnMode:"isolated",ts:"1799999999000",balChg:"0",pnl:"0"},
+    {instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"201",type:"8",subType:"173",ccy:"USDT",mgnMode:"isolated",ts:"1799999998000",balChg:"-0.1",pnl:"-0.1"}
+  ];
+  f.manifest.stream_key="funding:BTC-USDT-SWAP";
+  f.manifest.coverage={from_bill_id_exclusive:"200",to_bill_id_inclusive:"202"};
+  replaceRecords(f,rows);
+  const result=validateHistoryRecoveryEvidence(f);
+  assert.equal(result.valid,true);
+  assert.equal(result.rowCount,2);
+  assert.equal(result.streamKey,"funding:BTC-USDT-SWAP");
+});
+
+test("accepts independent USDT account-bills evidence",()=>{
+  const f=fixture();
+  const rows=[
+    {billId:"302",ccy:"USDT",ts:"1799999999000",type:"1",subType:"2",balChg:"-2.5"},
+    {billId:"301",ccy:"USDT",ts:"1799999998000",type:"1",subType:"3",balChg:"2.5"}
+  ];
+  f.manifest.stream_key="account-bills:USDT";
+  f.manifest.scope={instrument:null,currency:"USDT"};
+  f.manifest.coverage={from_bill_id_exclusive:"300",to_bill_id_inclusive:"302"};
+  replaceRecords(f,rows);
+  const result=validateHistoryRecoveryEvidence(f);
+  assert.equal(result.valid,true);
+  assert.equal(result.streamKey,"account-bills:USDT");
+});
+
+test("supports trusted RSA-SHA256 keys without algorithm substitution",()=>{
+  const f=fixture();
+  const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+  const {signature,...unsigned}=f.manifest;
+  f.manifest.signature={
+    algorithm:"RSA-SHA256",
+    key_id:"archive-rsa-1",
+    value:sign("RSA-SHA256",Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),privateKey).toString("base64")
+  };
+  f.trustedKeys=[{keyId:"archive-rsa-1",algorithm:"RSA-SHA256",sourceId,publicKey:publicKey.export({type:"spki",format:"pem"})}];
+  assert.equal(validateHistoryRecoveryEvidence(f).valid,true);
+});
