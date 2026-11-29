@@ -140,3 +140,18 @@ test("legacy completed baseline without explicit high-water metadata fails close
   assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_funding:BTC-USDT-SWAP",2),/HIGH_WATER_MISSING/);
  }finally{f.close();}
 });
+
+test("a conflicting account-bill baseline target rolls back the entire page",()=>{
+ const f=fixture();try{
+  f.ledger.commitAccountBillsImportPage({records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1});
+  f.ledger.beginIncrementalRefresh("okx_demo_account_bills:USDT",10);
+  const rows=[accountBill("102"),accountBill("101"),{...accountBill("100"),balChg:"999"}];
+  assert.throws(()=>f.ledger.commitIncrementalAccountBillsPage({
+   streamKey:"okx_demo_account_bills:USDT",records:rows,cursorBillId:"100",status:"COMPLETE",committedAt:11
+  }),/INCREMENTAL_TARGET_BILL_PAYLOAD_MISMATCH/);
+  assert.deepEqual(f.ledger.getAccountBills().map(x=>x.billId),["100"]);
+  const state=f.ledger.getIncrementalRefreshState("okx_demo_account_bills:USDT");
+  assert.equal(state.status,"RUNNING");assert.equal(state.inProgressAfterBillId,null);
+  assert.equal(state.pagesCommitted,0);assert.equal(f.ledger.getIncrementalRefreshAudit("okx_demo_account_bills:USDT").length,0);
+ }finally{f.close();}
+});
