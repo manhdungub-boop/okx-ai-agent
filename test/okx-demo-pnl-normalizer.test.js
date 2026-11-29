@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   normalizeOkxDemoFill,
   normalizeOkxDemoFundingBill,
-  ingestOkxDemoPnlPage
+  ingestOkxDemoPnlPage,
+  commitOkxDemoPnlImportPage
 } from "../src/okx-demo-pnl-normalizer.js";
 
 const fill = overrides => ({
@@ -98,4 +99,34 @@ test("requires a durable strategy ledger append interface",()=>{
   assert.throws(()=>ingestOkxDemoPnlPage({
     fills:envelope([]),fundingBills:envelope([]),ledger:{}
   }),/STRATEGY_LEDGER_REQUIRED/);
+});
+
+
+test("normalizes a fetched page and delegates ledger rows plus cursor in one atomic commit",()=>{
+  let received;
+  const ledger={commitRealizedPnlImportPage(value){received=value;return {committed:true};}};
+  const result=commitOkxDemoPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+    page:envelope([fill({billId:"777",fillPnl:"-0.1",fee:"-0.01"})]),
+    ledger,cursorBillId:"777",complete:false,committedAt:1800000000000
+  });
+  assert.deepEqual(result,{committed:true});
+  assert.equal(received.streamKey,"okx_demo_fills:BTC-USDT-SWAP");
+  assert.equal(received.events.length,1);
+  assert.equal(received.events[0].pnlUsdt,-0.11);
+  assert.equal(received.cursorBillId,"777");
+  assert.equal(received.complete,false);
+  assert.equal(received.committedAt,1800000000000);
+});
+
+test("atomic page committer rejects wrong stream source and non-atomic ledger interfaces",()=>{
+  const ledger={commitRealizedPnlImportPage(){}};
+  assert.throws(()=>commitOkxDemoPnlImportPage({
+    streamKey:"okx_demo_funding:BTC-USDT-SWAP",page:envelope([fill()]),ledger,
+    cursorBillId:"123",complete:true,committedAt:1
+  }),/OKX_DEMO_FUNDING_NOT_NORMALIZABLE/);
+  assert.throws(()=>commitOkxDemoPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",page:envelope([]),ledger:{},
+    cursorBillId:null,complete:true,committedAt:1
+  }),/ATOMIC_IMPORT_LEDGER_REQUIRED/);
 });
