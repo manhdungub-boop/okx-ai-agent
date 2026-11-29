@@ -228,7 +228,7 @@ export class SqliteStrategyLedger {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_START");
     }
     return this.#transaction(()=>{
-      const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
+      const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?").get(streamKey);
       if (prior?.status==="HISTORY_GAP") throw new Error("POSITIONS_HISTORY_REFRESH_GAP_REQUIRES_OPERATOR_RECOVERY");
       if (prior?.status==="RUNNING") {
         if (prior.target_high_water_u_time!==targetHighWaterUTime) throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_CHANGED");
@@ -239,7 +239,7 @@ export class SqliteStrategyLedger {
       const baseline=this.getPositionsHistoryBaselineHighWater(streamKey.endsWith("BTC-USDT-SWAP")?"BTC-USDT-SWAP":"ETH-USDT-SWAP");
       const lastSuccess=prior?.last_successful_high_water_u_time??baseline;
       if (!lastSuccess || lastSuccess!==targetHighWaterUTime) throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_NOT_LAST_SUCCESSFUL");
-      this.#db.prepare(`INSERT INTO okx_demo_positions_history_refresh_state
+      this.#db.prepare(`INSERT INTO okx_demo_positions_history_refresh_cycles
         (stream_key,high_water_u_time,updated_at,pages_committed,rows_committed,last_successful_high_water_u_time,
          target_high_water_u_time,in_progress_after_u_time,cycle_max_u_time,status,cycle_started_at)
         VALUES (?,?,?,?,?,?,?,?,?,'RUNNING',?)
@@ -274,7 +274,7 @@ export class SqliteStrategyLedger {
       pageKeys.add(key);priorTime=row.updatedAt;
     }
     return this.#transaction(()=>{
-      const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
+      const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?").get(streamKey);
       if(!prior||prior.status!=="RUNNING") throw new Error("POSITIONS_HISTORY_REFRESH_NOT_RUNNING");
       if(prior.target_high_water_u_time!==targetHighWaterUTime) throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_CHANGED");
       if(prior.in_progress_after_u_time&&nextAfterUTime!==null&&Number(nextAfterUTime)>=Number(prior.in_progress_after_u_time)) {
@@ -296,7 +296,7 @@ export class SqliteStrategyLedger {
       const priorHigh=Number(prior.high_water_u_time??0),baseHigh=Number(this.getPositionsHistoryBaselineHighWater(instId)??0);
       const compatibilityHigh=Math.max(priorHigh,baseHigh,maxPage);
       const completeHigh=Math.max(Number(prior.last_successful_high_water_u_time),maxPage,Number(targetHighWaterUTime));
-      this.#db.prepare(`UPDATE okx_demo_positions_history_refresh_state SET high_water_u_time=?,updated_at=?,pages_committed=?,rows_committed=?,
+      this.#db.prepare(`UPDATE okx_demo_positions_history_refresh_cycles SET high_water_u_time=?,updated_at=?,pages_committed=?,rows_committed=?,
         cycle_max_u_time=?,in_progress_after_u_time=?,status=?,last_successful_high_water_u_time=?,target_high_water_u_time=?
         WHERE stream_key=?`).run(String(compatibilityHigh),committedAt,pages,rows,maxPage,
           reachedTarget?null:nextAfterUTime,reachedTarget?"COMPLETE":"RUNNING",
@@ -315,10 +315,10 @@ export class SqliteStrategyLedger {
       typeof targetHighWaterUTime!=="string"||!/^\d{13}$/.test(targetHighWaterUTime)||!validTime(committedAt))
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_GAP");
     return this.#transaction(()=>{
-      const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
+      const prior=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?").get(streamKey);
       if(!prior||prior.status!=="RUNNING"||prior.target_high_water_u_time!==targetHighWaterUTime)
         throw new Error("POSITIONS_HISTORY_REFRESH_NOT_RUNNING");
-      this.#db.prepare("UPDATE okx_demo_positions_history_refresh_state SET status='HISTORY_GAP',updated_at=? WHERE stream_key=?")
+      this.#db.prepare("UPDATE okx_demo_positions_history_refresh_cycles SET status='HISTORY_GAP',updated_at=? WHERE stream_key=?")
         .run(committedAt,streamKey);
       return Object.freeze({streamKey,status:"HISTORY_GAP",lastSuccessfulHighWaterUTime:prior.last_successful_high_water_u_time});
     });
@@ -326,7 +326,7 @@ export class SqliteStrategyLedger {
 
   getPositionsHistoryRefreshState(streamKey) {
     if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey)) throw new Error("INVALID_POSITIONS_HISTORY_STREAM_KEY");
-    const row=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
+    const row=this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?").get(streamKey);
     if (!row) return null;
     return Object.freeze({streamKey,highWaterUTime:row.high_water_u_time,updatedAt:row.updated_at,pagesCommitted:row.pages_committed,
       rowsCommitted:row.rows_committed,lastSuccessfulHighWaterUTime:row.last_successful_high_water_u_time,
