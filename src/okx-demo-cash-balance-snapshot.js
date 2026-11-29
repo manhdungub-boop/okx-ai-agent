@@ -27,7 +27,7 @@ export async function syncOkxDemoCashBalanceSnapshot({
   const rows = response.data[0].details.filter(row => row && row.ccy === "USDT");
   if (rows.length !== 1) fail("USDT_CASH_BALANCE_MISSING_OR_AMBIGUOUS");
   const row = rows[0];
-  if (typeof row.uTime !== "string" || !/^\\d{13}$/.test(row.uTime)) {
+  if (typeof row.uTime !== "string" || !/^\d{13}$/.test(row.uTime)) {
     fail("USDT_CASH_BALANCE_TIMESTAMP_INVALID");
   }
   const occurredAt = Number(row.uTime);
