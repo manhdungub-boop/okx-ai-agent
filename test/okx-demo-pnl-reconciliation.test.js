@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcileOkxDemoPnl, reconcileOkxDemoPnlFromLedger } from "../src/okx-demo-pnl-reconciliation.js";
+import { reconcileOkxDemoPnl, reconcileOkxDemoPnlFromLedger, reconcileOkxDemoPnlFromPersistentLedger } from "../src/okx-demo-pnl-reconciliation.js";
 
 const start=1700000000000,end=1800000000000;
 const historyRow=(overrides={})=>({
@@ -157,4 +157,41 @@ test("reports incomplete position-history pagination even when PnL streams are c
  });
  assert.equal(result.status,"HISTORY_INCOMPLETE");
  assert.equal(result.pnlImportComplete,true);
+});
+
+
+test("reconciles persisted positions-history records and derives completeness from SQLite checkpoints",()=>{
+ const records={
+  "BTC-USDT-SWAP":[historyRow({liqPenalty:"0",realizedPnl:"1.35"})],
+  "ETH-USDT-SWAP":[]
+ };
+ const checkpoints={
+  "okx_demo_positions_history:BTC-USDT-SWAP":{complete:true,cursorUTime:String(end-1000),pagesCommitted:1,rowsCommitted:1},
+  "okx_demo_positions_history:ETH-USDT-SWAP":{complete:false,cursorUTime:null,pagesCommitted:0,rowsCommitted:0}
+ };
+ const pnlCheckpoints={
+  "okx_demo_fills:BTC-USDT-SWAP":{complete:true},
+  "okx_demo_fills:ETH-USDT-SWAP":{complete:true},
+  "okx_demo_funding:BTC-USDT-SWAP":{complete:true},
+  "okx_demo_funding:ETH-USDT-SWAP":{complete:true}
+ };
+ const ledger={
+  getPositionsHistoryCheckpoint:key=>checkpoints[key]??null,
+  getPositionsHistory:instId=>records[instId],
+  getImportCheckpoint:key=>pnlCheckpoints[key]??null,
+  getEvents:()=>ledgerEvents
+ };
+ const result=reconcileOkxDemoPnlFromPersistentLedger({
+  mode:"demo",ledger,windowStart:start,windowEnd:end
+ });
+ assert.equal(result.positionsHistoryComplete,false);
+ assert.equal(result.status,"HISTORY_INCOMPLETE");
+ assert.equal(result.positionsHistoryCheckpoints.length,2);
+ assert.equal(result.riskEngineEligible,false);
+});
+
+test("persistent reconciliation fails closed when position history ledger methods are absent",()=>{
+ assert.throws(()=>reconcileOkxDemoPnlFromPersistentLedger({
+  mode:"demo",ledger:{},windowStart:start,windowEnd:end
+ }),/POSITIONS_HISTORY_LEDGER_REQUIRED/);
 });
