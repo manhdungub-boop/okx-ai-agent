@@ -335,3 +335,40 @@ test("rejects wrong instrument, cross margin, cursor mismatch and out-of-order p
   }),/POSITIONS_HISTORY_PAGE_ORDER_INVALID/);
   ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
+
+
+test("stores later updates for an existing position as append-only versions and reads latest state",()=>{
+ const temp=makeDb();const ledger=temp.open();
+ const streamKey="okx_demo_positions_history:BTC-USDT-SWAP";
+ ledger.commitPositionsHistoryImportPage({
+  streamKey,records:[positionHistoryRow("pos-versioned",1800000000000)],
+  cursorUTime:"1800000000000",complete:true,committedAt:1
+ });
+ const first=ledger.commitPositionsHistoryRefreshPage({
+  streamKey,records:[positionHistoryRow("pos-versioned",1800000001000)],
+  committedAt:2
+ });
+ assert.equal(first.appended,1);
+ assert.equal(ledger.getPositionsHistory("BTC-USDT-SWAP")[0].uTime,"1800000001000");
+ assert.equal(ledger.getPositionsHistoryHighWater("BTC-USDT-SWAP"),"1800000001000");
+ const duplicate=ledger.commitPositionsHistoryRefreshPage({
+  streamKey,records:[positionHistoryRow("pos-versioned",1800000001000)],committedAt:3
+ });
+ assert.equal(duplicate.duplicates,1);
+ assert.equal(ledger.getPositionsHistoryRefreshState(streamKey).pagesCommitted,2);
+ ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("rejects conflicting payload for the same position ID and uTime version",()=>{
+ const temp=makeDb();const ledger=temp.open();
+ const streamKey="okx_demo_positions_history:ETH-USDT-SWAP";
+ const original=positionHistoryRow("pos-1",1800000000000,"ETH-USDT-SWAP");
+ ledger.commitPositionsHistoryRefreshPage({streamKey,records:[original],committedAt:1});
+ const changed={...original,pnl:"99"};
+ assert.throws(()=>ledger.commitPositionsHistoryRefreshPage({
+  streamKey,records:[changed],committedAt:2
+ }),/POSITIONS_HISTORY_VERSION_COLLISION/);
+ assert.equal(ledger.getPositionsHistory("ETH-USDT-SWAP")[0].pnl,"0");
+ assert.equal(ledger.getPositionsHistoryRefreshAudit(streamKey).length,1);
+ ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
