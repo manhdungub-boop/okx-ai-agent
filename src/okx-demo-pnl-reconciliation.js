@@ -179,6 +179,8 @@ export function reconcileOkxDemoPnlFromLedger({
  }
  const historyComplete=histories.every(h=>h.complete);
  const pnlImportComplete=checkpoints.every(x=>x.complete);
+ const pnlImportFreshnessVerified=typeof ledger.getPnlHistoryRefreshState==="function"&&
+  streams.every(streamKey=>ledger.getPnlHistoryRefreshState(streamKey)?.status==="COMPLETE");
  const result=reconcileOkxDemoPnl({
   mode,
   positionsHistory:{
