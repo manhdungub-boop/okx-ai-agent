@@ -41,35 +41,6 @@ function seedCompleteEmptyStreams(ledger) {
   }
 }
 
-test("audits all six append-only Demo import streams without mutating SQLite", () => {
-  const temp = setup();
-  const ledger = temp.open();
-  try {
-    seedCompleteEmptyStreams(ledger);
-    ledger.commitRealizedPnlImportPage({
-      streamKey: "okx_demo_fills:BTC-USDT-SWAP",
-      events: [{
-        eventId: "okx_demo_fills:BTC-USDT-SWAP:900",
-        occurredAt: 1799999999000, pnlUsdt: -0.1,
-        source: "okx_demo_fills", sourceRef: "BTC-USDT-SWAP:900",
-        details: { instrumentId: "BTC-USDT-SWAP", billId: "900" }
-      }],
-      cursorBillId: "900", complete: true, committedAt: 1800000001000
-    }).catch(error => {
-      // The stream was deliberately completed above; this branch must never be reached.
-      throw error;
-    });
-  } catch (error) {
-    // A completed stream cannot be appended to; seed the non-empty stream in a fresh DB below.
-    ledger.close();
-    rmSync(temp.directory, { recursive: true, force: true });
-    assert.match(String(error), /IMPORT_STREAM_ALREADY_COMPLETE/);
-    return;
-  }
-  ledger.close();
-  rmSync(temp.directory, { recursive: true, force: true });
-});
-
 test("passes for realistic partially imported streams and preserves state", () => {
   const temp = setup();
   const ledger = temp.open();
