@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteStrategyLedger } from "../src/sqlite-strategy-ledger.js";
 import { auditOkxDemoImportIntegrity } from "../src/okx-demo-import-integrity.js";
+import { classifyPersistedOkxDemoAccountBills } from "../src/okx-demo-account-bill-classifier.js";
+import { reconcileOkxDemoCashBalanceFromLedger } from "../src/okx-demo-cash-balance-reconciliation.js";
 
 const instruments = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"];
 const pnlStreams = instruments.flatMap(instId => [
@@ -39,6 +41,10 @@ function seedCompleteEmptyStreams(ledger) {
       complete: true, committedAt: 1800000000000
     });
   }
+  ledger.commitAccountBillsImportPage({
+    streamKey: "okx_demo_account_bills:USDT", records: [],
+    cursorBillId: null, complete: true, committedAt: 1800000000000
+  });
 }
 
 test("passes for realistic partially imported streams and preserves state", () => {
@@ -106,6 +112,9 @@ test("fails closed when checkpoint audit disagrees with imported PnL events", ()
       getPositionsHistoryCheckpoint: ledger.getPositionsHistoryCheckpoint.bind(ledger),
       getPositionsHistoryCheckpointAudit: ledger.getPositionsHistoryCheckpointAudit.bind(ledger),
       getPositionsHistory: ledger.getPositionsHistory.bind(ledger),
+      getAccountBillsCheckpoint: ledger.getAccountBillsCheckpoint.bind(ledger),
+      getAccountBillsCheckpointAudit: ledger.getAccountBillsCheckpointAudit.bind(ledger),
+      getAccountBills: ledger.getAccountBills.bind(ledger),
       getEvents: () => [{
         eventId: "unexpected", eventType: "realized_pnl", source: "okx_demo_fills",
         occurredAt: 1, pnlUsdt: 1, details: { instrumentId: "BTC-USDT-SWAP" }
@@ -122,4 +131,67 @@ test("fails closed when checkpoint audit disagrees with imported PnL events", ()
 test("fails closed for incomplete or untrusted audit requests", () => {
   assert.throws(() => auditOkxDemoImportIntegrity({ mode: "live", ledger: {} }), /DEMO_MODE_REQUIRED/);
   assert.throws(() => auditOkxDemoImportIntegrity({ mode: "demo", ledger: {} }), /IMPORT_INTEGRITY_LEDGER_REQUIRED/);
+});
+
+
+test("audits persisted account bills and reconciles cash without double-counting trading PnL", () => {
+  const temp = setup();
+  const ledger = temp.open();
+  const openingTime = 1799999990000;
+  const closingTime = 1799999999000;
+  const rawBills = [
+    { ccy: "USDT", billId: "900", ts: "1799999991000", type: "1", subType: "11", balChg: "10", from: "6", to: "18" },
+    { ccy: "USDT", billId: "899", ts: "1799999992000", type: "2", subType: "5", balChg: "-0.1" },
+    { ccy: "USDT", billId: "898", ts: "1799999993000", type: "8", subType: "173", balChg: "-0.02" }
+  ];
+  const catalog = {
+    source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true,
+    data: [
+      { type: "1", typeDesc: "Transfer", subTypeDetails: [{ subType: "11", subTypeDesc: "Transfer in" }] },
+      { type: "2", typeDesc: "Trade", subTypeDetails: [{ subType: "5", subTypeDesc: "Close long" }] },
+      { type: "8", typeDesc: "Funding fee", subTypeDetails: [{ subType: "173", subTypeDesc: "Funding fee expense" }] }
+    ]
+  };
+  const snapshot = (cashBal, uTime) => ({
+    source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true,
+    data: [{ details: [{ ccy: "USDT", cashBal: String(cashBal), uTime: String(uTime) }] }]
+  });
+  try {
+    seedCompleteEmptyStreams(ledger);
+    ledger.commitAccountBillsImportPage({
+      streamKey: "okx_demo_account_bills:USDT", records: rawBills,
+      cursorBillId: "898", complete: true, committedAt: 1800000001000
+    });
+
+    const audit = auditOkxDemoImportIntegrity({ mode: "demo", ledger });
+    assert.equal(audit.status, "PASS");
+    assert.equal(audit.complete, true);
+    assert.equal(audit.accountBillsStream.rows, 3);
+    assert.equal(audit.totalAccountBillRecords, 3);
+
+    const classification = classifyPersistedOkxDemoAccountBills({
+      mode: "demo", ledger, subtypeCatalog: catalog
+    });
+    assert.equal(classification.historyComplete, true);
+    assert.equal(classification.realizedPnlEmitted, false);
+    assert.deepEqual(classification.items.map(item => item.classification), [
+      "TRANSFER_NON_PNL",
+      "TRADE_BILL_REQUIRES_FILL_RECONCILIATION",
+      "FUNDING_FEE_REQUIRES_DEDUPLICATION"
+    ]);
+
+    const cash = reconcileOkxDemoCashBalanceFromLedger({
+      mode: "demo", ledger,
+      openingSnapshot: snapshot(50, openingTime),
+      closingSnapshot: snapshot(59.88, closingTime)
+    });
+    assert.equal(cash.status, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
+    assert.ok(Math.abs(cash.differenceUsdt) < 1e-9);
+    assert.equal(cash.billCount, 3);
+    assert.equal(cash.riskEngineEligible, false);
+    assert.equal(ledger.getEvents({ eventType: "realized_pnl" }).length, 0);
+  } finally {
+    ledger.close();
+    rmSync(temp.directory, { recursive: true, force: true });
+  }
 });
