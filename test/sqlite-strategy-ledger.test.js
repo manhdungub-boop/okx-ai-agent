@@ -375,7 +375,8 @@ test("rejects conflicting payload for the same position ID and uTime version",()
   nextAfterUTime:"1800000001000",reachedTarget:false,committedAt:3});
  const changed={...original,pnl:"99"};
  assert.throws(()=>ledger.commitPositionsHistoryRefreshPage({
-  streamKey,records:[changed],targetHighWaterUTime:"1800000000000",nextAfterUTime:"1800000001000",
+  streamKey,records:[changed,positionHistoryRow("older",1800000000500,"ETH-USDT-SWAP")],
+  targetHighWaterUTime:"1800000000000",nextAfterUTime:"1800000000500",
   reachedTarget:false,committedAt:4
  }),/POSITIONS_HISTORY_VERSION_COLLISION/);
  assert.equal(ledger.getPositionsHistory("ETH-USDT-SWAP")[0].pnl,"0");
