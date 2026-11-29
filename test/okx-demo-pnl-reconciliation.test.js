@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcileOkxDemoPnl } from "../src/okx-demo-pnl-reconciliation.js";
+import { reconcileOkxDemoPnl, reconcileOkxDemoPnlFromLedger } from "../src/okx-demo-pnl-reconciliation.js";
 
 const start=1700000000000,end=1800000000000;
 const historyRow=(overrides={})=>({
@@ -106,4 +106,55 @@ test("rejects duplicated fill or funding source references before summing",()=>{
 test("rejects eligible PnL events missing stable event and source references",()=>{
  const malformed={...ledgerEvents[0],eventId:undefined};
  assert.throws(()=>run({ledgerEvents:[malformed]}),/IMPORTED_PNL_EVENT_INVALID/);
+});
+
+
+test("derives PnL reconciliation completeness from both history paginators and four durable import checkpoints",()=>{
+ const position=(instId,posId)=>historyRow({instId,posId,liqPenalty:"0",realizedPnl:instId==="BTC-USDT-SWAP"?"1.35":"0"});
+ const btc={mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",readOnly:true,
+  instId:"BTC-USDT-SWAP",records:[position("BTC-USDT-SWAP","btc-1")],complete:true};
+ const eth={mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",readOnly:true,
+  instId:"ETH-USDT-SWAP",records:[],complete:true};
+ const checkpoints=new Map([
+  ["okx_demo_fills:BTC-USDT-SWAP",{complete:true}],
+  ["okx_demo_fills:ETH-USDT-SWAP",{complete:true}],
+  ["okx_demo_funding:BTC-USDT-SWAP",{complete:true}],
+  ["okx_demo_funding:ETH-USDT-SWAP",{complete:false}]
+ ]);
+ const ledger={
+  getImportCheckpoint:key=>checkpoints.get(key)??null,
+  getEvents:()=>ledgerEvents
+ };
+ const result=reconcileOkxDemoPnlFromLedger({
+  mode:"demo",btcPositionsHistory:btc,ethPositionsHistory:eth,ledger,
+  windowStart:start,windowEnd:end
+ });
+ assert.equal(result.positionsHistoryComplete,true);
+ assert.equal(result.pnlImportComplete,false);
+ assert.equal(result.status,"PNL_IMPORT_INCOMPLETE");
+ assert.equal(result.riskEngineEligible,false);
+ assert.equal(result.importCheckpoints.length,4);
+});
+
+test("rejects a positions-history paginator result for the wrong instrument",()=>{
+ const history={mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",
+  readOnly:true,instId:"ETH-USDT-SWAP",records:[],complete:true};
+ const ledger={getImportCheckpoint:()=>({complete:true}),getEvents:()=>[]};
+ assert.throws(()=>reconcileOkxDemoPnlFromLedger({
+  mode:"demo",btcPositionsHistory:history,ethPositionsHistory:history,ledger,
+  windowStart:start,windowEnd:end
+ }),/POSITION_HISTORY_PAGINATION_INVALID/);
+});
+
+test("reports incomplete position-history pagination even when PnL streams are complete",()=>{
+ const btc={mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",
+  readOnly:true,instId:"BTC-USDT-SWAP",records:[],complete:false};
+ const eth={...btc,instId:"ETH-USDT-SWAP",complete:true};
+ const ledger={getImportCheckpoint:()=>({complete:true}),getEvents:()=>[]};
+ const result=reconcileOkxDemoPnlFromLedger({
+  mode:"demo",btcPositionsHistory:btc,ethPositionsHistory:eth,ledger,
+  windowStart:start,windowEnd:end
+ });
+ assert.equal(result.status,"HISTORY_INCOMPLETE");
+ assert.equal(result.pnlImportComplete,true);
 });
