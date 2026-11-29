@@ -84,8 +84,7 @@ export function reconcileOkxDemoCashBalance({
   const differenceUsdt = billsDeltaUsdt - snapshotDeltaUsdt;
   const matchedWithinTolerance = Math.abs(differenceUsdt) <= toleranceUsdt;
   const status = !accountBillsComplete ? "HISTORY_INCOMPLETE"
-    : matchedWithinTolerance ? "MATCHED_NOT_PROOF_OF_COMPLETENESS"
-    : "CASH_BALANCE_RECONCILIATION_GAP";
+    : "ACCOUNT_BILLS_FRESHNESS_UNVERIFIED";
 
   return Object.freeze({
     mode: "demo", readOnly: true, riskEngineEligible: false, status,
@@ -93,7 +92,7 @@ export function reconcileOkxDemoCashBalance({
     openingCashBalUsdt: opening.cashBalUsdt,
     closingCashBalUsdt: closing.cashBalUsdt,
     snapshotDeltaUsdt, billsDeltaUsdt, differenceUsdt,
-    matchedWithinTolerance, toleranceUsdt, billCount,
+    matchedWithinTolerance, accountBillsFreshnessVerified:false, toleranceUsdt, billCount,
     groups: Object.freeze([...groups.values()].map(group => Object.freeze(group))),
     limitations: Object.freeze([
       "Only USDT account-level cashBal is reconciled; equity, unrealized PnL, margin valuation and USD totals are excluded.",
@@ -129,6 +128,7 @@ export function reconcileOkxDemoCashBalanceFromLedger({
  });
  return Object.freeze({
   ...result,
+  accountBillsFreshnessVerified:false,
   importCheckpoint:Object.freeze({
    cursorBillId:checkpoint.cursorBillId,complete:checkpoint.complete,
    pagesCommitted:checkpoint.pagesCommitted,rowsCommitted:checkpoint.rowsCommitted,
