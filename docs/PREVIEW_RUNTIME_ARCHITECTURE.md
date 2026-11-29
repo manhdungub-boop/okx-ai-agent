@@ -46,11 +46,17 @@ OKX Demo private REST API
 
 The Worker, Durable Object namespace, bindings, secrets, routes, and schedule must be dedicated to this repository and Preview environment. Do not bind, import, or reuse AI Thực Chiến Workers, D1 databases, Durable Objects, DNS, secrets, or deployment workflows.
 
+## Implementation progress
+
+- `src/okx-demo-webcrypto-signer.js` now signs only the two required Demo snapshot GET paths using Web Crypto HMAC-SHA256 and byte-safe Base64. It requires `mode: demo` and `readOnly: true`.
+- `src/okx-demo-worker-account-client.js` now provides Workers-compatible GET-only balance and account-position-risk calls with simulated-trading header, bounded response size, JSON/API validation, redirect rejection, and request timeout.
+- Tests compare the Web Crypto signature against Node's HMAC-SHA256 reference vector and verify that write endpoints and unapproved paths are rejected. The Worker client tests verify both GET endpoints and sanitized response validation.
+- These modules are not yet wired to a deployed Worker, and the Durable Object ledger adapter does not yet exist.
+
 ## Required engineering work before deployment
 
-1. **Storage port:** define a narrow ledger interface matching the snapshot and import operations. Keep the Node SQLite adapter and add a separate Durable Object SQLite adapter. Port migrations explicitly; do not emulate a local filesystem in Workers.
-2. **Signing port:** implement HMAC-SHA256 with Workers Web Crypto and byte-safe base64 conversion. Do not assume Node `Buffer` or every `node:crypto` API is available in the target runtime.
-3. **Runtime split:** separate pure validation/snapshot domain logic from Node-only imports. The current Node modules must remain unchanged until the Worker adapter passes parity tests.
+1. **Storage port:** define a narrow ledger interface matching the snapshot operations and add a separate Durable Object SQLite adapter. Port append-only schema and idempotency explicitly; do not emulate a local filesystem in Workers.
+2. **Runtime split:** separate pure validation/snapshot domain logic from Node-only imports. The current Node modules must remain unchanged until the Worker adapter passes parity tests.
 4. **Scheduler:** use a platform scheduler only to invoke a bounded task. Enforce a minimum 60-second cadence, single-flight execution, bounded HTTP timeouts, retry backoff, and a persisted last-success timestamp. A schedule invocation is not a guarantee of exact wall-clock execution.
 5. **Secrets:** bind only the Demo API key, Demo secret, and Demo passphrase to the dedicated Preview Worker. Never log credentials, signatures, authorization headers, full request URLs containing sensitive data, or raw private responses.
 6. **Access control:** expose no public snapshot mutation route. Any manual status/diagnostic route must be authenticated, rate-limited, and return sanitized data.
