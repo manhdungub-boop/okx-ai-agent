@@ -119,6 +119,23 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   }
   return tagged(data);
  }
+ async function getAccountBillSubtypes({type}={}){
+  if(type!==undefined&&(typeof type!=="string"||!/^\d+(?:,\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
+  const params=new URLSearchParams();
+  if(type!==undefined)params.set("type",type);
+  const data=await requestJson(ctx,"/api/v5/account/subtypes"+(params.size?"?"+params:""));
+  for(const row of data){
+   if(!row||typeof row.type!=="string"||!/^\d+$/.test(row.type)||
+      typeof row.typeDesc!=="string"||!Array.isArray(row.subTypeDetails))fail("OKX_DEMO_BILL_SUBTYPES_INVALID");
+   const seen=new Set();
+   for(const sub of row.subTypeDetails){
+    if(!sub||typeof sub.subType!=="string"||!/^\d+$/.test(sub.subType)||
+       typeof sub.subTypeDesc!=="string"||seen.has(sub.subType))fail("OKX_DEMO_BILL_SUBTYPES_INVALID");
+    seen.add(sub.subType);
+   }
+  }
+  return tagged(data);
+ }
  async function getLeverageInfo(instId){if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");const q=new URLSearchParams({instId,mgnMode:"isolated"});const data=await requestJson(ctx,"/api/v5/account/leverage-info?"+q);if(!data.length||data.some(r=>!r||r.instId!==instId||r.mgnMode!=="isolated"||!["long","short","net"].includes(r.posSide)))fail("OKX_DEMO_LEVERAGE_INFO_INVALID");return tagged(data);}
- return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getFundingBillsHistory,getAccountBillsHistory,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
+ return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getFundingBillsHistory,getAccountBillsHistory,getAccountBillSubtypes,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
 }
