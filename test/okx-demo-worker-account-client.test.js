@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createOkxDemoWorkerAccountClient } from "../src/okx-demo-worker-account-client.js";
+
+function response(data, { code = "0", contentType = "application/json" } = {}) {
+  return new Response(JSON.stringify({ code, data }), {
+    status: 200, headers: { "content-type": contentType }
+  });
+}
+function createClient(fetchImpl) {
+  const calls = [];
+  const signer = {
+    mode: "demo", readOnly: true,
+    async signGet(path) {
+      calls.push(path);
+      return Object.freeze({ "x-simulated-trading": "1", "OK-ACCESS-SIGN": "test-signature" });
+    }
+  };
+  return {
+    calls,
+    client: createOkxDemoWorkerAccountClient({
+      mode: "demo", readOnly: true, signer, fetchImpl, timeoutMs: 1000
+    })
+  };
+}
+
+test("Workers account client reads only Demo balance and account-position-risk endpoints", async () => {
+  const { calls, client } = createClient(async (url, init) => {
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.headers["x-simulated-trading"], "1");
+    if (url.endsWith("/api/v5/account/balance")) {
+      return response([{ details: [{ ccy: "USDT", cashBal: "50", uTime: "1800000000000" }] }]);
+    }
+    return response([{ ts: "1800000000000", balData: [{ ccy: "USDT", eq: "50" }], posData: [] }]);
+  });
+
+  const balance = await client.getBalance();
+  const risk = await client.getAccountPositionRisk();
+  assert.equal(balance.source, "OKX_DEMO_PRIVATE_REST");
+  assert.equal(balance.mode, "demo");
+  assert.equal(balance.readOnly, true);
+  assert.equal(balance.data[0].details[0].cashBal, "50");
+  assert.equal(risk.data[0].balData[0].eq, "50");
+  assert.deepEqual(calls, [
+    "/api/v5/account/balance",
+    "/api/v5/account/account-position-risk?instType=SWAP"
+  ]);
+  assert.equal(typeof client.placeOrder, "undefined");
+  assert.equal(typeof client.cancelOrder, "undefined");
+});
+
+test("Workers account client rejects Live mode, invalid responses and non-JSON payloads", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  assert.throws(() => createOkxDemoWorkerAccountClient({
+    mode: "live", readOnly: true, signer, fetchImpl: async () => response([])
+  }), /DEMO_MODE_REQUIRED/);
+  const bad = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer, fetchImpl: async () => response([], { code: "500" })
+  });
+  await assert.rejects(() => bad.getBalance(), /OKX_DEMO_API_ERROR/);
+  const html = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer,
+    fetchImpl: async () => response([], { contentType: "text/html" })
+  });
+  await assert.rejects(() => html.getBalance(), /OKX_DEMO_CONTENT_TYPE_INVALID/);
+  const malformed = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer,
+    fetchImpl: async () => new Response("{", { status: 200, headers: { "content-type": "application/json" } })
+  });
+  await assert.rejects(() => malformed.getBalance(), /OKX_DEMO_JSON_INVALID/);
+});
