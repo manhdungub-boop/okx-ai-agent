@@ -73,7 +73,7 @@ test("Demo fills and funding reconcile against persisted position history withou
     assert.equal(report.instruments[0].exchangeRealizedPnlUsdt, 1.35);
     assert.equal(report.instruments[0].importedFillUsdt, 1.4);
     assert.equal(report.instruments[0].importedFundingUsdt, -0.05);
-    assert.equal(report.instruments[0].differenceUsdt, 0);
+    assert.ok(Math.abs(report.instruments[0].differenceUsdt) < 1e-12);
     assert.equal(ledger.getEvents({ eventType: "realized_pnl" }).length, 2);
     assert.equal(ledger.getPaperPortfolio, undefined);
     assert.equal(calls.every(call => call.limit === 10), true);
