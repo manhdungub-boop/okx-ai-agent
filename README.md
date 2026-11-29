@@ -196,3 +196,11 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - The page budget is bounded to 1–20 pages per stream and each page to 1–100 rows. The caller is responsible for invoking the function on a schedule; this module does not create a background worker, timer, credential store, or 24/7 service.
 - This is still not an authoritative complete strategy PnL feed. It only imports fills and isolated funding events returned by these endpoints. Liquidation penalties, settled PnL, other account adjustments, historical coverage boundaries, and equity snapshots must be reconciled before the resulting ledger can drive Risk Engine decisions.
 - Credentials must be supplied to the Demo-only account client by a secure runtime secret store. Never paste API secrets into chat or commit them to the repository. No credentials are configured by this change.
+
+
+## Timestamped Demo equity snapshots
+- `syncOkxDemoEquitySnapshot({mode, accountClient, ledger, clock, maxAgeMs})` reads the timestamped `getAccountPositionRisk` response and appends one equity snapshot using exactly one USDT `balData[].eq` row.
+- It ignores `totalEq` (USD-denominated aggregate), requires a trusted Demo/read-only envelope, one unambiguous USDT row, positive finite equity, and a non-future snapshot within the configured age limit.
+- Snapshot event IDs and source references are deterministic from the exchange snapshot timestamp. Reprocessing the same unchanged snapshot is idempotent through the strategy ledger; conflicting content at the same timestamp fails closed.
+- This module only records an equity observation. It does not reconcile deposits, withdrawals, transfers, liquidation penalties, settled PnL, or other balance adjustments. A fresh equity snapshot is necessary for risk metrics but is not proof that imported fills/funding explain every equity movement.
+- It is not scheduled or connected to the Preview server/Risk Engine. No Demo credentials are configured.
