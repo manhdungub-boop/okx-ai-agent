@@ -108,8 +108,8 @@ export class SqliteStrategyLedger {
     return this.#transaction(() => {
       const prior = this.#db.prepare("SELECT * FROM strategy_import_checkpoints WHERE stream_key = ?").get(streamKey);
       if (prior?.complete) throw new Error("IMPORT_STREAM_ALREADY_COMPLETE");
-      if (prior?.baseline_high_water_bill_id && baselineHighWaterBillId !== undefined &&
-          prior.baseline_high_water_bill_id !== baselineHighWaterBillId) {
+      const priorBaseline = this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key = ?").get(streamKey);
+      if (priorBaseline && baselineHighWaterBillId !== undefined && priorBaseline.bill_id !== baselineHighWaterBillId) {
         throw new Error("IMPORT_BASELINE_HIGH_WATER_IMMUTABLE");
       }
       if (prior?.cursor_bill_id && cursorBillId !== null &&
@@ -128,15 +128,17 @@ export class SqliteStrategyLedger {
       const rowsCommitted = (prior?.rows_committed ?? 0) + results.filter(x => x.appended).length;
       this.#db.prepare(`
         INSERT INTO strategy_import_checkpoints
-          (stream_key, cursor_bill_id, complete, updated_at, pages_committed, rows_committed, baseline_high_water_bill_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+          (stream_key, cursor_bill_id, complete, updated_at, pages_committed, rows_committed)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(stream_key) DO UPDATE SET
           cursor_bill_id=excluded.cursor_bill_id, complete=excluded.complete,
           updated_at=excluded.updated_at, pages_committed=excluded.pages_committed,
-          rows_committed=excluded.rows_committed,
-          baseline_high_water_bill_id=COALESCE(strategy_import_checkpoints.baseline_high_water_bill_id, excluded.baseline_high_water_bill_id)
-      `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted,
-        prior?.baseline_high_water_bill_id ?? baselineHighWaterBillId ?? null);
+          rows_committed=excluded.rows_committed
+      `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
+      if (!priorBaseline && baselineHighWaterBillId !== undefined) {
+        this.#db.prepare("INSERT INTO strategy_import_baseline_high_water (stream_key,bill_id) VALUES (?,?)")
+          .run(streamKey, baselineHighWaterBillId);
+      }
       this.#db.prepare(`
         INSERT INTO strategy_import_checkpoint_audit
           (stream_key, cursor_bill_id, complete, committed_at, page_rows, pages_committed, rows_committed)
@@ -370,7 +372,7 @@ export class SqliteStrategyLedger {
     if (!row) return null;
     return Object.freeze({
       streamKey: row.stream_key, cursorBillId: row.cursor_bill_id,
-      baselineHighWaterBillId: row.baseline_high_water_bill_id ?? null,
+      baselineHighWaterBillId: this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key = ?").get(streamKey)?.bill_id ?? null,
       complete: row.complete === 1, updatedAt: row.updated_at,
       pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
     });
