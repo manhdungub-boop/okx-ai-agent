@@ -12,7 +12,7 @@ const tagged=data=>({source:SOURCE,mode:"demo",readOnly:true,data});
 const fill=(instId,billId)=>({instType:"SWAP",instId,billId:String(billId),tradeId:"t"+billId,fillTime:"1799999999000",fillPnl:"0.10",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long"});
 const funding=(instId,billId,subType="173")=>({instType:"SWAP",instId,billId:String(billId),type:"8",subType,ts:"1799999998000",ccy:"USDT",mgnMode:"isolated",balChg:"-0.02",pnl:"-0.02"});
 const accountBill=(billId)=>({ccy:"USDT",billId:String(billId),ts:"1799999997000",type:"2",subType:"1",balChg:"1"});
-function fixture(){const dir=mkdtempSync(join(tmpdir(),"okx-incremental-"));const filename=join(dir,"ledger.sqlite");const ledger=new SqliteStrategyLedger({filename});return{dir,filename,ledger,close(){ledger.close();rmSync(dir,{recursive:true,force:true});}};}
+function fixture(){const dir=mkdtempSync(join(tmpdir(),"okx-incremental-"));const filename=join(dir,"ledger.sqlite");const ledger=new SqliteStrategyLedger({filename});return{dir,filename,ledger,close(){this.ledger.close();rmSync(dir,{recursive:true,force:true});}};}
 function seedPnl(ledger,kind,instId,row){
  const event=kind==="fills"?normalizeOkxDemoFill(row):normalizeOkxDemoFundingBill(row);
  ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_"+kind+":"+instId,events:[event],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
