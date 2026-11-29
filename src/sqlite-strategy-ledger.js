@@ -616,15 +616,13 @@ export class SqliteStrategyLedger {
       if (!rows.length) return null;
       return rows.map(row => row.bill_id).sort((a,b) => BigInt(a) > BigInt(b) ? -1 : BigInt(a) < BigInt(b) ? 1 : 0)[0];
     }
-    const match = typeof streamKey === "string" && streamKey.match(/^(okx_demo_(fills|funding)):(BTC|ETH)-USDT-SWAP$/);
-    if (!match) throw new Error("INVALID_INCREMENTAL_STREAM_KEY");
+    const valid = typeof streamKey === "string" && /^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey);
+    if (!valid) throw new Error("INVALID_INCREMENTAL_STREAM_KEY");
     const checkpoint = this.getImportCheckpoint(streamKey);
     if (!checkpoint?.complete) throw new Error("INCREMENTAL_BASELINE_INCOMPLETE");
-    const prefix = match[3] + "-USDT-SWAP:";
-    const rows = this.#db.prepare("SELECT source_ref FROM strategy_ledger_events WHERE source = ?").all(match[1]);
-    const ids = rows.filter(row => row.source_ref.startsWith(prefix)).map(row => row.source_ref.slice(prefix.length)).filter(id => /^\d{1,24}$/.test(id));
-    if (!ids.length) return null;
-    return ids.sort((a,b) => BigInt(a) > BigInt(b) ? -1 : BigInt(a) < BigInt(b) ? 1 : 0)[0];
+    // Never infer the funding high-water from normalized PnL events: subtype filtering
+    // deliberately excludes other bills. Legacy checkpoints without this metadata fail closed.
+    return checkpoint.baselineHighWaterBillId ?? null;
   }
 
   beginIncrementalRefresh(streamKey, committedAt) {
