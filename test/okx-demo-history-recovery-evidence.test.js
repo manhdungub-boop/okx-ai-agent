@@ -164,3 +164,25 @@ test("supports trusted RSA-SHA256 keys without algorithm substitution",()=>{
   f.trustedKeys=[{keyId:"archive-rsa-1",algorithm:"RSA-SHA256",sourceId,publicKey:publicKey.export({type:"spki",format:"pem"})}];
   assert.equal(validateHistoryRecoveryEvidence(f).valid,true);
 });
+
+test("canonical JSON rejects values that JSON cannot represent faithfully",()=>{
+  const cyclic={};cyclic.self=cyclic;
+  const sparse=[];sparse.length=1;
+  const withUndefined={value:undefined};
+  const withBigInt={value:1n};
+  const withDate={value:new Date("2026-11-29T00:00:00Z")};
+  for(const value of [cyclic,sparse,withUndefined,withBigInt,withDate]) {
+    assert.throws(()=>canonicalizeRecoveryManifest(value),/RECOVERY_MANIFEST_NON_JSON_VALUE/);
+  }
+});
+
+test("rejects impossible RFC3339 calendar timestamps even when Date.parse normalizes them",()=>{
+  const f=fixture();
+  f.manifest.exported_at="2026-02-30T10:00:00Z";
+  resign(f);
+  expectFailure(f,"RECOVERY_EXPORT_TIMESTAMP_INVALID");
+  const g=fixture();
+  g.manifest.exported_at="2026-11-29T25:00:00Z";
+  resign(g);
+  expectFailure(g,"RECOVERY_EXPORT_TIMESTAMP_INVALID");
+});
