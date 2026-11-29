@@ -18,8 +18,14 @@ const MAX_ACCOUNT_SNAPSHOT_AGE_MS = 60_000;
 let ledger;
 let tempDirectory;
 
-function safeFail() {
-  console.error("OKX_DEMO_READONLY_CHECK_FAILED");
+function safeFail(error) {
+  const rawCode = String(error?.message ?? "");
+  const failureCode = /^[A-Z0-9_]{1,96}$/.test(rawCode) ? rawCode : "UNCLASSIFIED_FAILURE";
+  console.error(JSON.stringify({
+    status: "failed",
+    failureCode,
+    credentialsPrinted: false
+  }));
   process.exitCode = 1;
 }
 
@@ -91,6 +97,15 @@ try {
       snapshotSync.sync?.equity?.status !== "CAPTURED" ||
       snapshotSync.sync?.cashBalance?.status !== "CAPTURED" ||
       equitySnapshotCount !== 1 || cashSnapshotCount !== 1) {
+    console.error(JSON.stringify({
+      status: "snapshot_sync_failed",
+      equityStatus: snapshotSync.sync?.equity?.status ?? "MISSING",
+      equityErrorCode: snapshotSync.sync?.equity?.errorCode ?? null,
+      cashBalanceStatus: snapshotSync.sync?.cashBalance?.status ?? "MISSING",
+      cashBalanceErrorCode: snapshotSync.sync?.cashBalance?.errorCode ?? null,
+      equitySnapshotCount, cashSnapshotCount,
+      credentialsPrinted: false
+    }));
     throw new Error("DEMO_SNAPSHOT_SYNC_FAILED");
   }
 
@@ -119,8 +134,8 @@ try {
       "account/account-position-risk (snapshot sync)",
     ],
   }));
-} catch {
-  safeFail();
+} catch (error) {
+  safeFail(error);
 } finally {
   ledger?.close();
   if (tempDirectory) rmSync(tempDirectory, { recursive: true, force: true });
