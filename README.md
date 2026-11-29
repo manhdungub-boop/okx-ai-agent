@@ -266,3 +266,11 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - `reconcileOkxDemoCashBalanceFromLedger({mode,openingSnapshot,closingSnapshot,ledger})` reads raw USDT bills from the durable account-bills ledger and derives history completeness only from the persisted import checkpoint. Callers cannot assert completeness with a free boolean.
 - It compares all bill balance changes in the open-exclusive / close-inclusive snapshot window with the change in USDT `cashBal`. A numeric match with an incomplete import remains `HISTORY_INCOMPLETE`; even a complete match remains `MATCHED_NOT_PROOF_OF_COMPLETENESS`.
 - The diagnostic never creates balancing entries, never classifies transfers as PnL, and always returns `riskEngineEligible:false`.
+
+
+### Checkpoint-backed end-to-end PnL reconciliation
+- `reconcileOkxDemoPnlFromLedger({mode,btcPositionsHistory,ethPositionsHistory,ledger,windowStart,windowEnd})` composes the two instrument-specific position-history paginator results with the SQLite realized-PnL event ledger.
+- It derives positions-history completeness from both paginator results and fills/funding completeness from all four durable stream checkpoints (BTC/ETH fills and BTC/ETH funding). No caller-supplied completeness boolean is accepted.
+- It rejects wrong-instrument paginator envelopes and duplicate event IDs/source references before summing imported PnL.
+- Status priority preserves missing position-history coverage as `HISTORY_INCOMPLETE`, then missing fills/funding coverage as `PNL_IMPORT_INCOMPLETE`, followed by component mismatch or reconciliation gap.
+- This remains a read-only diagnostic and always returns `riskEngineEligible:false`; a complete scan only covers the endpoint's retained history window and is not proof of lifetime account completeness.
