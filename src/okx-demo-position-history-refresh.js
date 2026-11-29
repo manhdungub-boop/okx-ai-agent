@@ -28,7 +28,7 @@ export async function syncOkxDemoPositionsHistoryUpdates({
  if(!baseline?.complete)fail("POSITIONS_HISTORY_BASELINE_INCOMPLETE");
  const refreshState=ledger.getPositionsHistoryRefreshState(streamKey);
  const highWater=refreshState?.highWaterUTime??ledger.getPositionsHistoryHighWater(instId);
- if(typeof highWater!=="string"||!/^\\d{13}$/.test(highWater))fail("POSITIONS_HISTORY_BASELINE_EMPTY");
+ if(typeof highWater!=="string"||!/^\d{13}$/.test(highWater))fail("POSITIONS_HISTORY_BASELINE_EMPTY");
  const highWaterNumber=Number(highWater);
  let after;
  let pagesThisRun=0,rowsSeen=0,versionsAppended=0,duplicates=0;
@@ -45,7 +45,7 @@ export async function syncOkxDemoPositionsHistoryUpdates({
   for(const row of rows){
    if(!row||row.instType!=="SWAP"||row.instId!==instId||row.mgnMode!=="isolated"||
       typeof row.posId!=="string"||!row.posId||row.posId.length>128||
-      typeof row.uTime!=="string"||!/^\\d{13}$/.test(row.uTime)||
+      typeof row.uTime!=="string"||!/^\d{13}$/.test(row.uTime)||
       !Number.isSafeInteger(Number(row.uTime)))fail("POSITION_HISTORY_RECORD_INVALID");
    const timestamp=Number(row.uTime);
    if(previousTime!==undefined&&timestamp>previousTime)fail("POSITION_HISTORY_NOT_NEWEST_FIRST");
