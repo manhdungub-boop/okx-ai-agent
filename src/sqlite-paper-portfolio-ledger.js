@@ -134,6 +134,56 @@ export class SqlitePaperPortfolioLedger {
       totalPnlUsdt: state.realizedPnlUsdt + unrealizedPnlUsdt
     });
   }
+
+  recordEquitySnapshot({ snapshotId, occurredAt, marks, markSource, marksAsOf } = {}) {
+    if (!text(snapshotId) || !time(occurredAt) || !marks || typeof marks !== "object" ||
+        Array.isArray(marks) || !text(markSource) || !time(marksAsOf) || marksAsOf > occurredAt) {
+      throw new Error("INVALID_PAPER_EQUITY_SNAPSHOT");
+    }
+    return this.#transaction(() => {
+      const state = this.#state();
+      const portfolio = this.getPortfolio({ marks });
+      const openPositions = Object.values(state.positions).some(position => position.quantity !== 0);
+      if (openPositions && Object.entries(state.positions).some(([instrument, position]) =>
+        position.quantity !== 0 && !positive(marks[instrument]))) {
+        throw new Error("PAPER_EQUITY_MARK_REQUIRED");
+      }
+      const equityUsdt = portfolio.totalPnlUsdt;
+      const payload = {
+        occurredAt, portfolioEventCount: state.eventCount, equityUsdt,
+        realizedPnlUsdt: portfolio.realizedPnlUsdt,
+        unrealizedPnlUsdt: portfolio.unrealizedPnlUsdt,
+        markSource, marksAsOf, marksJson: JSON.stringify(marks)
+      };
+      const prior = this.#db.prepare("SELECT occurred_at,portfolio_event_count,equity_usdt,realized_pnl_usdt,unrealized_pnl_usdt,mark_source,marks_as_of,marks_json FROM paper_equity_snapshots WHERE snapshot_id=?").get(snapshotId);
+      if (prior) {
+        const same = prior.occurred_at === payload.occurredAt &&
+          prior.portfolio_event_count === payload.portfolioEventCount &&
+          prior.equity_usdt === payload.equityUsdt &&
+          prior.realized_pnl_usdt === payload.realizedPnlUsdt &&
+          prior.unrealized_pnl_usdt === payload.unrealizedPnlUsdt &&
+          prior.mark_source === payload.markSource && prior.marks_as_of === payload.marksAsOf &&
+          prior.marks_json === payload.marksJson;
+        if (same) return { appended: false, duplicate: true, snapshotId };
+        throw new Error("PAPER_EQUITY_SNAPSHOT_ID_COLLISION");
+      }
+      const latest = this.#db.prepare("SELECT occurred_at FROM paper_equity_snapshots ORDER BY occurred_at DESC, rowid DESC LIMIT 1").get();
+      if (latest && occurredAt < latest.occurred_at) throw new Error("PAPER_EQUITY_SNAPSHOT_OUT_OF_ORDER");
+      this.#db.prepare("INSERT INTO paper_equity_snapshots(snapshot_id,occurred_at,portfolio_event_count,equity_usdt,realized_pnl_usdt,unrealized_pnl_usdt,mark_source,marks_as_of,marks_json) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(snapshotId, occurredAt, state.eventCount, equityUsdt, portfolio.realizedPnlUsdt,
+          portfolio.unrealizedPnlUsdt, markSource, marksAsOf, payload.marksJson);
+      return { appended: true, duplicate: false, snapshotId, equityUsdt };
+    });
+  }
+  getEquitySnapshots() {
+    return this.#db.prepare("SELECT snapshot_id,occurred_at,portfolio_event_count,equity_usdt,realized_pnl_usdt,unrealized_pnl_usdt,mark_source,marks_as_of,marks_json FROM paper_equity_snapshots ORDER BY occurred_at, rowid")
+      .all().map(row => Object.freeze({
+        snapshotId: row.snapshot_id, occurredAt: row.occurred_at,
+        portfolioEventCount: row.portfolio_event_count, equityUsdt: row.equity_usdt,
+        realizedPnlUsdt: row.realized_pnl_usdt, unrealizedPnlUsdt: row.unrealized_pnl_usdt,
+        markSource: row.mark_source, marksAsOf: row.marks_as_of, marks: JSON.parse(row.marks_json)
+      }));
+  }
   getAuditEvents() {
     return this.#rows().map(row => ({
       eventId: row.event_id, eventType: row.event_type, executionId: row.execution_id,
