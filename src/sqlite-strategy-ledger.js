@@ -82,7 +82,7 @@ export class SqliteStrategyLedger {
         !Array.isArray(events) || !Number.isSafeInteger(committedAt) || committedAt < 0 ||
         typeof complete !== "boolean" ||
         (!complete && cursorBillId === null) || (events.length > 0 && cursorBillId === null) ||
-        (cursorBillId !== null && (typeof cursorBillId !== "string" || !/\d{1,24}$/.test(cursorBillId)))) {
+        (cursorBillId !== null && (typeof cursorBillId !== "string" || !/^\d{1,24}$/.test(cursorBillId)))) {
       throw new Error("INVALID_IMPORT_CHECKPOINT");
     }
     const [, sourceKind, symbol] = streamKey.match(/^(okx_demo_(?:fills|funding)):(BTC|ETH)-USDT-SWAP$/);
