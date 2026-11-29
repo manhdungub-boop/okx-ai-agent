@@ -53,10 +53,18 @@ The Worker, Durable Object namespace, bindings, secrets, routes, and schedule mu
 - Tests compare the Web Crypto signature against Node's HMAC-SHA256 reference vector and verify that write endpoints and unapproved paths are rejected. The Worker client tests verify both GET endpoints and sanitized response validation.
 - These modules are not yet wired to a deployed Worker, and the Durable Object ledger adapter does not yet exist.
 
+## Implementation progress
+
+- `src/okx-demo-webcrypto-signer.js`: Web Crypto HMAC-SHA256 signer restricted to two Demo snapshot GET paths.
+- `src/okx-demo-worker-account-client.js`: Workers-compatible GET-only balance and account-position-risk client with Demo header, timeout, response-size/content-type checks, and sanitized validation errors.
+- `src/okx-demo-durable-object-ledger.js`: dedicated Durable Object SQLite snapshot store for Equity and Cash Balance, append-only triggers, exact-duplicate idempotency, ID-collision rejection, bounded reads, and latest-snapshot timestamp lookup. It contains no exchange network client or credentials.
+- `test/okx-demo-durable-object-ledger.test.js`: tests append/read, duplicates, collisions, invalid provenance, immutable triggers, and reopening the same SQLite store. The test uses Node SQLite as a local API-compatible test harness; it does not prove execution inside Cloudflare's production runtime.
+
 ## Required engineering work before deployment
 
-1. **Storage port:** define a narrow ledger interface matching the snapshot operations and add a separate Durable Object SQLite adapter. Port append-only schema and idempotency explicitly; do not emulate a local filesystem in Workers.
-2. **Runtime split:** separate pure validation/snapshot domain logic from Node-only imports. The current Node modules must remain unchanged until the Worker adapter passes parity tests.
+1. **Runtime integration:** implement a separate Worker entry point and bind a new isolated SQLite Durable Object namespace. Do not modify or reuse any existing AI Thực Chiến resource.
+2. **Domain port:** adapt the existing snapshot sync and scheduler to the DO ledger contract without importing Node-only `node:sqlite`, `node:fs`, `Buffer`, or `node:crypto` modules.
+3. **Platform validation:** run compatibility tests in a Cloudflare Preview deployment before enabling Cron. Local Node adapter parity alone is not sufficient.
 4. **Scheduler:** use a platform scheduler only to invoke a bounded task. Enforce a minimum 60-second cadence, single-flight execution, bounded HTTP timeouts, retry backoff, and a persisted last-success timestamp. A schedule invocation is not a guarantee of exact wall-clock execution.
 5. **Secrets:** bind only the Demo API key, Demo secret, and Demo passphrase to the dedicated Preview Worker. Never log credentials, signatures, authorization headers, full request URLs containing sensitive data, or raw private responses.
 6. **Access control:** expose no public snapshot mutation route. Any manual status/diagnostic route must be authenticated, rate-limited, and return sanitized data.
