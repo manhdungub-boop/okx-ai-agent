@@ -88,7 +88,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
     const expected = createHmac("sha256", SECRET)
       .update(timestamp + "GET" + path)
       .digest("base64");
-    assert.equal(new URL(url).origin, "https://www.okx.com");
+    assert.equal(new URL(url).origin, "https://openapi.okx.com");
     assert.equal(options.method, "GET");
     assert.equal(options.redirect, "error");
     assert.equal(options.headers["x-simulated-trading"], "1");
