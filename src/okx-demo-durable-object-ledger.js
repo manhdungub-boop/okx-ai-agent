@@ -39,7 +39,8 @@ export class OkxDemoSnapshotLedger {
       "CREATE TABLE IF NOT EXISTS okx_demo_cash_balance_snapshots (snapshot_id TEXT PRIMARY KEY CHECK(length(snapshot_id) BETWEEN 1 AND 128), occurred_at INTEGER NOT NULL CHECK(occurred_at > 0), cash_balance_usdt REAL NOT NULL CHECK(cash_balance_usdt >= 0), source TEXT NOT NULL CHECK(source = 'OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL CHECK(length(source_ref) > 0), details_json TEXT NOT NULL)",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_cash_time ON okx_demo_cash_balance_snapshots(occurred_at, snapshot_id)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_update BEFORE UPDATE ON okx_demo_cash_balance_snapshots BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END",
-      "CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_delete BEFORE DELETE ON okx_demo_cash_balance_snapshots BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END"
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_delete BEFORE DELETE ON okx_demo_cash_balance_snapshots BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END",
+      "CREATE TABLE IF NOT EXISTS okx_demo_scheduler_lock (lock_name TEXT PRIMARY KEY, token TEXT NOT NULL, lease_until INTEGER NOT NULL CHECK(lease_until > 0))"
     ];
     for (const statement of schema) ctx.storage.sql.exec(statement);
   }
@@ -139,6 +140,40 @@ export class OkxDemoSnapshotLedger {
       pnlUsdt: null, equityUsdt: row.equityUsdt, source: row.source,
       sourceRef: row.sourceRef, details: row.details
     }));
+  }
+
+  claimSnapshotRun({ token, now, leaseMs = 30000 } = {}) {
+    if (!validText(token) || token.length > 128 || !validTime(now) ||
+        !Number.isSafeInteger(leaseMs) || leaseMs < 5000 || leaseMs > 120000) {
+      fail("INVALID_SNAPSHOT_RUN_LEASE");
+    }
+    const sql = this.ctx.storage.sql;
+    const current = rows(sql.exec(
+      "SELECT token, lease_until FROM okx_demo_scheduler_lock WHERE lock_name = ?",
+      "snapshot_sync"
+    ))[0];
+    if (current && current.lease_until > now) {
+      return Object.freeze({ claimed: false, leaseUntil: current.lease_until });
+    }
+    const leaseUntil = now + leaseMs;
+    if (!Number.isSafeInteger(leaseUntil)) fail("INVALID_SNAPSHOT_RUN_LEASE");
+    sql.exec(
+      "INSERT INTO okx_demo_scheduler_lock (lock_name, token, lease_until) VALUES (?, ?, ?) ON CONFLICT(lock_name) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until",
+      "snapshot_sync", token, leaseUntil
+    );
+    return Object.freeze({ claimed: true, leaseUntil });
+  }
+
+  releaseSnapshotRun({ token } = {}) {
+    if (!validText(token) || token.length > 128) fail("INVALID_SNAPSHOT_RUN_TOKEN");
+    const sql = this.ctx.storage.sql;
+    const current = rows(sql.exec(
+      "SELECT token FROM okx_demo_scheduler_lock WHERE lock_name = ?",
+      "snapshot_sync"
+    ))[0];
+    if (!current || current.token !== token) return false;
+    sql.exec("DELETE FROM okx_demo_scheduler_lock WHERE lock_name = ?", "snapshot_sync");
+    return true;
   }
 
   getLatestSnapshotTimes() {
