@@ -35,7 +35,7 @@ export async function syncOkxDemoPnlHistory({mode,accountClient,ledger,clock=()=
 function validateIncrementalPage(rows,instId,after,limit){
  if(!Array.isArray(rows)||rows.length>limit)fail("INCREMENTAL_HISTORY_PAGE_INVALID");
  let prior;const seen=new Set();
- for(const row of rows){if(!row||row.instId!==instId||typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId))fail("INCREMENTAL_HISTORY_ROW_INVALID");
+ for(const row of rows){if(!row||row.instId!==instId||typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId))fail("INCREMENTAL_HISTORY_ROW_INVALID");
   const id=BigInt(row.billId);if(seen.has(row.billId)||(prior!==undefined&&id>=prior))fail("INCREMENTAL_HISTORY_ORDER_INVALID");
   if(after!==undefined&&id>=BigInt(after))fail("INCREMENTAL_HISTORY_CURSOR_NOT_ADVANCING");seen.add(row.billId);prior=id;}
 }
