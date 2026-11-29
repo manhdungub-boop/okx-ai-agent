@@ -51,7 +51,7 @@ export async function syncOkxDemoPositionsHistory({
     for (const row of rows) {
       if (!row || row.instType !== "SWAP" || row.instId !== instId ||
           row.mgnMode !== "isolated" || typeof row.posId !== "string" || !row.posId ||
-          typeof row.uTime !== "string" || !/^\\d{13}$/.test(row.uTime) ||
+          typeof row.uTime !== "string" || !/^\d{13}$/.test(row.uTime) ||
           !Number.isSafeInteger(Number(row.uTime))) fail("POSITION_HISTORY_RECORD_INVALID");
       const time = Number(row.uTime);
       if (previousTime !== undefined && time > previousTime) fail("POSITION_HISTORY_NOT_NEWEST_FIRST");
