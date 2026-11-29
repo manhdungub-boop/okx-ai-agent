@@ -84,7 +84,10 @@ test("reconciles persisted cash snapshots without an injected external provider"
     { snapshotId: "close", occurredAt: at - 1000, cashBalanceUsdt: 50 }
   ];
   const report = await createOkxDemoPerformanceProvider({
-    mode: "demo", ledger, clock: () => at + 1000
+    mode: "demo", ledger, clock: () => at + 1000,
+    getSubtypeCatalog: async () => ({
+      source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true, data: []
+    })
   })();
   assert.equal(report.reconciliation.cashBalance, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
   assert.equal(report.reconciliation.accountBills, "CLASSIFIED_WITH_NO_PNL_IMPORT");
