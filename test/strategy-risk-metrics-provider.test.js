@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createStrategyRiskMetricsProvider} from "../src/strategy-risk-metrics-provider.js";
 
-const metrics={dailyRealizedLossUsdt:0.25,weeklyRealizedLossUsdt:0.75,strategyDrawdownUsdt:1.2,currentEquityUsdt:48.8,equitySnapshotAt:1000,source:"SQLITE_STRATEGY_LEDGER"};
+const metrics={dailyRealizedLossUsdt:0.25,weeklyRealizedLossUsdt:0.75,strategyDrawdownUsdt:1.2,currentEquityUsdt:48.8,equitySnapshotAt:1000,source:"SQLITE_STRATEGY_LEDGER",readOnly:true};
 test("uses explicit trusted calendar boundaries and returns only validated risk metrics",async()=>{
  const window={now:2000,dayStart:100,weekStart:0,initialEquityUsdt:50,maxSnapshotAgeMs:30000};
  let received;
