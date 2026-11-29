@@ -87,7 +87,7 @@ test("changed data for the same order/bar key is rejected as an event collision"
 test("requires a durable ledger and safe event timestamp", () => {
   assert.throws(() => runPaperTradingPipeline({ order: order() }), /PAPER_LEDGER_REQUIRED/);
   const ctx = make();
-  assert.throws(() => run(ctx.ledger, { market: market({ timestampMs: 1.5 }) }), /INVALID_PAPER_EVENT_TIMESTAMP/);
+  assert.throws(() => run(ctx.ledger, { market: market({ timestampMs: nowMs - 499.5 }) }), /INVALID_PAPER_EVENT_TIMESTAMP/);
   assert.equal(ctx.ledger.getAuditEvents().length, 0);
   ctx.cleanup();
 });
