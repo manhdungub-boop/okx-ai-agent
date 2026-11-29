@@ -110,7 +110,8 @@ export function auditOkxDemoImportIntegrity({ mode, ledger } = {}) {
     const checkpoint = ledger.getPositionsHistoryCheckpoint(streamKey);
     const audit = ledger.getPositionsHistoryCheckpointAudit(streamKey);
     const summary = auditTimeline({
-      streamKey, audit, checkpoint, cursorField: "cursorUTime"
+      streamKey, audit, checkpoint, cursorField: "cursorUTime",
+      allowDuplicateTerminalCursor: true
     });
     const instId = streamKey.slice("okx_demo_positions_history:".length);
     const persistedRecords = ledger.getPositionsHistory(instId);
