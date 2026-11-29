@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { evaluateFuturesProposal, DEFAULT_FUTURES_POLICY } from "../src/futures-risk-engine.js";
 
 const now = 1_800_000_000_000;
-const state = { equityUsdt: 50, openPositions: [] };
+const state = {
+  mode: "demo", source: "OKX_DEMO_RECONCILIATION", readOnly: true,
+  equityUsdt: 50, openPositions: [],
+  dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0, strategyDrawdownUsdt: 0
+};
 const long = {
   instrumentId: "BTC-USDT-SWAP", side: "long", orderType: "limit", marginMode: "isolated",
   leverage: 2, contracts: 0.0001, contractValue: 1, entryPrice: 60000, markPrice: 60000,
@@ -16,12 +20,24 @@ const short = { ...long, instrumentId: "ETH-USDT-SWAP", side: "short", entryPric
 test("approves bounded isolated long with liquidation buffer and reserves", () => {
   const result = evaluateFuturesProposal(long, state, DEFAULT_FUTURES_POLICY, now);
   assert.equal(result.approved, true);
-  assert.ok(result.metrics.modeledLossUsdt > 0.25 ? false : true);
+  assert.ok(result.metrics.modeledLossUsdt <= 0.25);
   assert.equal(result.metrics.marginMode, "isolated");
 });
 
 test("approves bounded isolated short", () => {
   assert.equal(evaluateFuturesProposal(short, state, DEFAULT_FUTURES_POLICY, now).approved, true);
+});
+
+test("fails closed when risk-state provenance or strategy loss metrics are missing", () => {
+  assert.equal(evaluateFuturesProposal(long, { ...state, source: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "UNTRUSTED_RISK_STATE");
+  const { dailyRealizedLossUsdt, ...missing } = state;
+  assert.equal(evaluateFuturesProposal(long, missing, DEFAULT_FUTURES_POLICY, now).reasons[0], "STRATEGY_RISK_METRICS_REQUIRED");
+});
+
+test("rejects daily, weekly and drawdown stops", () => {
+  assert.equal(evaluateFuturesProposal(long, { ...state, dailyRealizedLossUsdt: 0.5 }, DEFAULT_FUTURES_POLICY, now).reasons[0], "DAILY_LOSS_STOP");
+  assert.equal(evaluateFuturesProposal(long, { ...state, weeklyRealizedLossUsdt: 1 }, DEFAULT_FUTURES_POLICY, now).reasons[0], "WEEKLY_LOSS_STOP");
+  assert.equal(evaluateFuturesProposal(long, { ...state, strategyDrawdownUsdt: 2.5 }, DEFAULT_FUTURES_POLICY, now).reasons[0], "DRAWDOWN_STOP");
 });
 
 test("rejects cross margin", () => {
@@ -59,5 +75,5 @@ test("rejects duplicate instrument and position count overflow", () => {
 
 test("rejects invalid numeric overflow and insufficient margin", () => {
   assert.equal(evaluateFuturesProposal({ ...long, contracts: Number.MAX_VALUE }, state, DEFAULT_FUTURES_POLICY, now).reasons[0], "INVALID_RISK_METRICS");
-  assert.equal(evaluateFuturesProposal(long, { equityUsdt: 1, openPositions: [] }, DEFAULT_FUTURES_POLICY, now).reasons[0], "INSUFFICIENT_SIMULATED_MARGIN");
+  assert.equal(evaluateFuturesProposal(long, { ...state, equityUsdt: 1 }, DEFAULT_FUTURES_POLICY, now).reasons[0], "INSUFFICIENT_SIMULATED_MARGIN");
 });
