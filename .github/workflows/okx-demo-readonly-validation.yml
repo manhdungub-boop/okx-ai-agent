@@ -2,6 +2,11 @@ name: OKX Demo Read-only Validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: ["preview/**"]
+    paths:
+      - "scripts/okx-demo-readonly-smoke.js"
+      - ".github/workflows/okx-demo-readonly-validation.yml"
 
 permissions:
   contents: read
