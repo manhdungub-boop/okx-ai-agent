@@ -83,3 +83,60 @@ test("history exhaustion before the baseline target is fail-closed and cannot au
   assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:BTC-USDT-SWAP").lastSuccessfulHighWaterBillId,"100");
  }finally{f.close();}
 });
+
+test("funding baseline high-water is independent of subtype-filtered PnL events",()=>{
+ const f=fixture();try{
+  f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:BTC-USDT-SWAP",events:[],
+   cursorBillId:"90",complete:true,committedAt:1,baselineHighWaterBillId:"120"});
+  assert.equal(f.ledger.getIncrementalBaselineHighWaterBillId("okx_demo_funding:BTC-USDT-SWAP"),"120");
+  const state=f.ledger.beginIncrementalRefresh("okx_demo_funding:BTC-USDT-SWAP",2);
+  assert.equal(state.targetHighWaterBillId,"120");
+ }finally{f.close();}
+});
+test("incremental cursor and target survive SQLite close and reopen",async()=>{
+ const f=fixture();try{
+  for(const instId of ["BTC-USDT-SWAP","ETH-USDT-SWAP"]){
+   seedPnl(f.ledger,"fills",instId,fill(instId,"100"));
+   seedPnl(f.ledger,"funding",instId,funding(instId,"100"));
+  }
+  f.ledger.beginIncrementalRefresh("okx_demo_fills:BTC-USDT-SWAP",10);
+  const rows=[fill("BTC-USDT-SWAP","102"),fill("BTC-USDT-SWAP","101")];
+  f.ledger.commitIncrementalPnlRefreshPage({streamKey:"okx_demo_fills:BTC-USDT-SWAP",records:rows,
+   events:rows.map(normalizeOkxDemoFill),cursorBillId:"101",status:"RUNNING",committedAt:11});
+  f.ledger.close();
+  f.ledger=new SqliteStrategyLedger({filename:f.filename});
+  const resumed=f.ledger.getIncrementalRefreshState("okx_demo_fills:BTC-USDT-SWAP");
+  assert.equal(resumed.targetHighWaterBillId,"100");
+  assert.equal(resumed.inProgressAfterBillId,"101");
+  const client={
+   getFillsHistory:async({instId,after})=>tagged(after?[fill(instId,"100")]:[fill(instId,"100")]),
+   getFundingBillsHistory:async({instId})=>tagged([funding(instId,"100")])
+  };
+  const result=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:client,ledger:f.ledger,limit:10,maxPagesPerStream:2,clock:()=>20});
+  assert.equal(result.streams.find(x=>x.streamKey==="okx_demo_fills:BTC-USDT-SWAP").status,"COMPLETE");
+  assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:BTC-USDT-SWAP").lastSuccessfulHighWaterBillId,"102");
+ }finally{f.close();}
+});
+test("a conflicting event aborts the whole page transaction without cursor or audit advance",()=>{
+ const f=fixture();try{
+  const instId="BTC-USDT-SWAP";seedPnl(f.ledger,"fills",instId,fill(instId,"100"));
+  f.ledger.beginIncrementalRefresh("okx_demo_fills:"+instId,10);
+  f.ledger.appendRealizedPnl({eventId:"okx_demo_fills:BTC-USDT-SWAP:101",occurredAt:1,pnlUsdt:99,source:"other",sourceRef:"conflict"});
+  const rows=[fill(instId,"102"),fill(instId,"101")];
+  assert.throws(()=>f.ledger.commitIncrementalPnlRefreshPage({
+   streamKey:"okx_demo_fills:"+instId,records:rows,events:rows.map(normalizeOkxDemoFill),
+   cursorBillId:"101",status:"RUNNING",committedAt:11
+  }),/LEDGER_EVENT_ID_COLLISION/);
+  const state=f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instId);
+  assert.equal(state.status,"RUNNING");assert.equal(state.inProgressAfterBillId,null);
+  assert.equal(state.pagesCommitted,0);assert.equal(f.ledger.getIncrementalRefreshAudit("okx_demo_fills:"+instId).length,0);
+  assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).some(x=>x.sourceRef==="BTC-USDT-SWAP:102"),false);
+ }finally{f.close();}
+});
+test("legacy completed baseline without explicit high-water metadata fails closed",()=>{
+ const f=fixture();try{
+  f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:BTC-USDT-SWAP",events:[],
+   cursorBillId:"90",complete:true,committedAt:1});
+  assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_funding:BTC-USDT-SWAP",2),/HIGH_WATER_MISSING/);
+ }finally{f.close();}
+});
