@@ -30,7 +30,7 @@ test("compares fills plus funding to exchange aggregate and exposes unexplained 
   assert.equal(btc.exchangeRealizedPnlUsdt,1.33);
   assert.equal(btc.importedFillUsdt,1.4);
   assert.equal(btc.importedFundingUsdt,-0.05);
-  assert.equal(btc.differenceUsdt,0.02);
+  assert.ok(Math.abs(btc.differenceUsdt-0.02)<1e-9);
   assert.equal(btc.exchangeComponents.liquidationPenaltyUsdt,-0.02);
   assert.equal(btc.exchangeComponentConsistency,true);
 });
@@ -61,7 +61,7 @@ test("aggregates only allowlisted Demo fill/funding ledger events within the exp
   ];
   const result=run({ledgerEvents:events});
   assert.equal(result.instruments[0].importedEventCount,2);
-  assert.equal(result.instruments[0].importedFillAndFundingUsdt,1.35);
+  assert.ok(Math.abs(result.instruments[0].importedFillAndFundingUsdt-1.35)<1e-9);
 });
 
 test("isolates instrument totals and accepts an empty position-history result",()=>{
