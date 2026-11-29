@@ -127,6 +127,7 @@ test("accepts funding evidence while preserving every traversed type-8 bill",()=
     {instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"201",type:"8",subType:"173",ccy:"USDT",mgnMode:"isolated",ts:"1799999998000",balChg:"-0.1",pnl:"-0.1"}
   ];
   f.manifest.stream_key="funding:BTC-USDT-SWAP";
+  f.trustedSources[0].streams.push("funding:BTC-USDT-SWAP");
   f.manifest.coverage={from_bill_id_exclusive:"200",to_bill_id_inclusive:"202"};
   replaceRecords(f,rows);
   const result=validateHistoryRecoveryEvidence(f);
@@ -142,6 +143,7 @@ test("accepts independent USDT account-bills evidence",()=>{
     {billId:"301",ccy:"USDT",ts:"1799999998000",type:"1",subType:"3",balChg:"2.5"}
   ];
   f.manifest.stream_key="account-bills:USDT";
+  f.trustedSources[0].streams.push("account-bills:USDT");
   f.manifest.scope={instrument:null,currency:"USDT"};
   f.manifest.coverage={from_bill_id_exclusive:"300",to_bill_id_inclusive:"302"};
   replaceRecords(f,rows);
