@@ -61,11 +61,21 @@ test("passes for realistic partially imported streams and preserves state", () =
     for (const streamKey of positionStreams) {
       const instId = streamKey.endsWith("BTC-USDT-SWAP") ? "BTC-USDT-SWAP" : "ETH-USDT-SWAP";
       const records = instId === "BTC-USDT-SWAP" ? [row("position-1", instId)] : [];
-      ledger.commitPositionsHistoryImportPage({
-        streamKey, records,
-        cursorUTime: records.length ? "1799999999000" : null,
-        complete: true, committedAt: 1800000000000
-      });
+      if (records.length) {
+        ledger.commitPositionsHistoryImportPage({
+          streamKey, records, cursorUTime: "1799999999000",
+          complete: false, committedAt: 1800000000000
+        });
+        ledger.commitPositionsHistoryImportPage({
+          streamKey, records: [], cursorUTime: "1799999999000",
+          complete: true, committedAt: 1800000001000
+        });
+      } else {
+        ledger.commitPositionsHistoryImportPage({
+          streamKey, records: [], cursorUTime: null,
+          complete: true, committedAt: 1800000000000
+        });
+      }
     }
 
     const beforeEvents = ledger.getEvents({ eventType: "realized_pnl" });
