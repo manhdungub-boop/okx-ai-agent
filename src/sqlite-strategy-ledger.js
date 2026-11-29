@@ -611,7 +611,7 @@ export class SqliteStrategyLedger {
     if (!checkpoint?.complete) throw new Error("INCREMENTAL_BASELINE_INCOMPLETE");
     const prefix = match[3] + "-USDT-SWAP:";
     const rows = this.#db.prepare("SELECT source_ref FROM strategy_ledger_events WHERE source = ?").all(match[1]);
-    const ids = rows.filter(row => row.source_ref.startsWith(prefix)).map(row => row.source_ref.slice(prefix.length)).filter(id => /^\\d{1,24}$/.test(id));
+    const ids = rows.filter(row => row.source_ref.startsWith(prefix)).map(row => row.source_ref.slice(prefix.length)).filter(id => /^\d{1,24}$/.test(id));
     if (!ids.length) return null;
     return ids.sort((a,b) => BigInt(a) > BigInt(b) ? -1 : BigInt(a) < BigInt(b) ? 1 : 0)[0];
   }
@@ -633,7 +633,7 @@ export class SqliteStrategyLedger {
         if (!checkpoint?.complete) throw new Error("INCREMENTAL_BASELINE_INCOMPLETE");
         baseline = this.getIncrementalBaselineHighWaterBillId(streamKey);
       }
-      if (typeof baseline !== "string" || !/^\\d{1,24}$/.test(baseline)) {
+      if (typeof baseline !== "string" || !/^\d{1,24}$/.test(baseline)) {
         throw new Error("INCREMENTAL_BASELINE_HIGH_WATER_MISSING");
       }
       this.#db.prepare(`
@@ -685,7 +685,7 @@ export class SqliteStrategyLedger {
     let priorId;
     const seen=new Set();
     for(const id of ids){
-      if(typeof id!=="string" || !/^\\d{1,24}$/.test(id) || seen.has(id)) throw new Error("INCREMENTAL_PAGE_INVALID_BILL_ID");
+      if(typeof id!=="string" || !/^\d{1,24}$/.test(id) || seen.has(id)) throw new Error("INCREMENTAL_PAGE_INVALID_BILL_ID");
       const n=BigInt(id);
       if(priorId!==undefined && n>=priorId) throw new Error("INCREMENTAL_PAGE_ORDER_INVALID");
       if(state.inProgressAfterBillId!==null && state.inProgressAfterBillId!==undefined && n>=BigInt(state.inProgressAfterBillId))
@@ -696,8 +696,8 @@ export class SqliteStrategyLedger {
     if(ids.length && cursorBillId!==oldest) throw new Error("INCREMENTAL_CURSOR_MUST_MATCH_OLDEST_ROW");
     if(streamKey==="okx_demo_account_bills:USDT"){
       for(const row of records){
-        if(!row || row.ccy!=="USDT" || typeof row.ts!=="string" || !/^\\d{13}$/.test(row.ts) ||
-           typeof row.type!=="string" || !/^\\d+$/.test(row.type) || typeof row.subType!=="string" || !/^\\d+$/.test(row.subType) ||
+        if(!row || row.ccy!=="USDT" || typeof row.ts!=="string" || !/^\d{13}$/.test(row.ts) ||
+           typeof row.type!=="string" || !/^\d+$/.test(row.type) || typeof row.subType!=="string" || !/^\d+$/.test(row.subType) ||
            typeof row.balChg!=="string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg)))
           throw new Error("INVALID_INCREMENTAL_ACCOUNT_BILL");
       }
@@ -731,8 +731,8 @@ export class SqliteStrategyLedger {
       if(streamKey==="okx_demo_account_bills:USDT"){
         const insert=this.#db.prepare("INSERT INTO okx_demo_account_bills (bill_id,occurred_at,bill_type,bill_sub_type,balance_change_usdt,raw_json) VALUES (?,?,?,?,?,?)");
         for(const row of records){
-          if(!row || row.ccy!=="USDT" || typeof row.ts!=="string" || !/^\\d{13}$/.test(row.ts) ||
-             typeof row.type!=="string" || !/^\\d+$/.test(row.type) || typeof row.subType!=="string" || !/^\\d+$/.test(row.subType) ||
+          if(!row || row.ccy!=="USDT" || typeof row.ts!=="string" || !/^\d{13}$/.test(row.ts) ||
+             typeof row.type!=="string" || !/^\d+$/.test(row.type) || typeof row.subType!=="string" || !/^\d+$/.test(row.subType) ||
              typeof row.balChg!=="string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg))) throw new Error("INVALID_INCREMENTAL_ACCOUNT_BILL");
           const rawJson=JSON.stringify(row);
           if(row.billId===state.targetHighWaterBillId){
