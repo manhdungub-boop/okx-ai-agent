@@ -109,7 +109,7 @@ test("equity snapshots are append-only, idempotent, ordered and survive reopen",
   assert.equal(db.recordEquitySnapshot(first).appended,true);
   assert.equal(db.recordEquitySnapshot(first).duplicate,true);
   assert.throws(()=>db.recordEquitySnapshot({...first,initialEquityUsdt:2000}),/PAPER_EQUITY_SNAPSHOT_ID_COLLISION/);
-  assert.throws(()=>db.recordEquitySnapshot({...first,snapshotId:"stale",marksAsOf:1000}),/INVALID_PAPER_EQUITY_SNAPSHOT/);
+  assert.throws(()=>db.recordEquitySnapshot({...first,snapshotId:"stale",marksAsOf:1200}),/INVALID_PAPER_EQUITY_SNAPSHOT/);
   assert.throws(()=>db.recordEquitySnapshot({...first,snapshotId:"old",occurredAt:1050}),/PAPER_EQUITY_SNAPSHOT_OUT_OF_ORDER/);
   db.close();db=temp.open();
   assert.equal(db.getEquitySnapshots().length,1);
