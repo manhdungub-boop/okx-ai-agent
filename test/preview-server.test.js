@@ -167,6 +167,7 @@ test("preview approval gate can inject the isolated futures evaluator at ticket 
 });
 
 
+// Read-only Demo dashboard fixture; this route never grants execution authority.
 const demoDashboard = {
   reportType: "OKX_DEMO_PERFORMANCE_DASHBOARD",
   mode: "demo", readOnly: true, mutatesLedger: false,
