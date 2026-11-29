@@ -132,6 +132,36 @@ export class OkxDemoSnapshotLedger {
     }));
   }
 
+  getEvents({ eventType } = {}) {
+    if (eventType !== undefined && eventType !== "equity_snapshot") fail("INVALID_LEDGER_EVENT_TYPE");
+    return this.getEquitySnapshots().map(row => ({
+      eventId: row.eventId, eventType: "equity_snapshot", occurredAt: row.occurredAt,
+      pnlUsdt: null, equityUsdt: row.equityUsdt, source: row.source,
+      sourceRef: row.sourceRef, details: row.details
+    }));
+  }
+
+  getCashBalanceSnapshots({ from, to, limit = 1000 } = {}) {
+    if (from !== undefined && (!Number.isSafeInteger(from) || from < 0) ||
+        to !== undefined && (!Number.isSafeInteger(to) || to < 0) ||
+        from !== undefined && to !== undefined && from > to ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 10000) {
+      fail("INVALID_CASH_BALANCE_SNAPSHOT_RANGE");
+    }
+    const clauses = [], params = [];
+    if (from !== undefined) { clauses.push("occurred_at >= ?"); params.push(from); }
+    if (to !== undefined) { clauses.push("occurred_at <= ?"); params.push(to); }
+    params.push(limit);
+    const query = "SELECT * FROM okx_demo_cash_balance_snapshots" +
+      (clauses.length ? " WHERE " + clauses.join(" AND ") : "") +
+      " ORDER BY occurred_at, snapshot_id LIMIT ?";
+    return rows(this.ctx.storage.sql.exec(query, ...params)).map(row => ({
+      snapshotId: row.snapshot_id, occurredAt: row.occurred_at,
+      cashBalanceUsdt: row.cash_balance_usdt, source: row.source,
+      sourceRef: row.source_ref, details: JSON.parse(row.details_json)
+    }));
+  }
+
   getLatestSnapshotTimes() {
     const equity = rows(this.ctx.storage.sql.exec(
       "SELECT occurred_at FROM okx_demo_equity_snapshots ORDER BY occurred_at DESC, event_id DESC LIMIT 1"
