@@ -55,6 +55,7 @@ export function createPreviewServer({
   ledger,
   authenticateRequest,
   getRiskState,
+  getDemoPerformance = null,
   policy = DEFAULT_POLICY,
   evaluateRisk = (proposal, state, activePolicy, now) => evaluateProposal(proposal, state, activePolicy, now),
   clock = () => Date.now(),
@@ -79,15 +80,35 @@ export function createPreviewServer({
       if (req.method !== "POST") return json(res, 405, { error: "METHOD_NOT_ALLOWED" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.search) return json(res, 400, { error: "QUERY_NOT_SUPPORTED" });
+      const isDemoPerformance = url.pathname === "/v1/demo/performance";
       const isCreate = url.pathname === "/v1/tickets";
       const approveMatch = url.pathname.match(/^\/v1\/tickets\/([0-9a-f-]{36})\/approve$/i);
-      if (!isCreate && !approveMatch) return json(res, 404, { error: "NOT_FOUND" });
+      if (isDemoPerformance && req.method !== "GET") return json(res, 405, { error: "METHOD_NOT_ALLOWED" });
+      if (!isDemoPerformance && req.method !== "POST") return json(res, 405, { error: "METHOD_NOT_ALLOWED" });
+      if (!isCreate && !approveMatch && !isDemoPerformance) return json(res, 404, { error: "NOT_FOUND" });
 
       let principal;
       try { principal = await authenticateRequest(req); } catch {
         return json(res, 503, { error: "AUTHENTICATION_UNAVAILABLE" });
       }
       if (!validPrincipal(principal)) return json(res, 401, { error: "AUTHENTICATION_REQUIRED" });
+
+      if (isDemoPerformance) {
+        if (typeof getDemoPerformance !== "function") {
+          return json(res, 503, { error: "DEMO_PERFORMANCE_UNAVAILABLE" });
+        }
+        let report;
+        try { report = await getDemoPerformance(); } catch {
+          return json(res, 503, { error: "DEMO_PERFORMANCE_UNAVAILABLE" });
+        }
+        if (!report || report.reportType !== "OKX_DEMO_PERFORMANCE_DASHBOARD" ||
+            report.mode !== "demo" || report.readOnly !== true ||
+            report.mutatesLedger !== false || report.riskEngineEligible !== false ||
+            report.orderExecution !== false) {
+          return json(res, 503, { error: "DEMO_PERFORMANCE_UNTRUSTED" });
+        }
+        return json(res, 200, report);
+      }
 
       const body = await readJson(req);
       if (isCreate) {
