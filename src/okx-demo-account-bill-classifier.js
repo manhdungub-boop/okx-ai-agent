@@ -78,7 +78,7 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
  });
  const counts={};
  for(const item of items)counts[item.classification]=(counts[item.classification]??0)+1;
- const reviewCount=items.filter(x=>x.pnlTreatment==="REVIEW_REQUIRED"||
+ const reviewCount=items.filter(x=>x.pnlTreatment==="REVIEW_REQUIRED"||x.pnlTreatment==="UNKNOWN_REQUIRES_REVIEW"||
    x.pnlTreatment==="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION").length;
  return Object.freeze({
   mode:"demo",readOnly:true,riskEngineEligible:false,realizedPnlEmitted:false,
