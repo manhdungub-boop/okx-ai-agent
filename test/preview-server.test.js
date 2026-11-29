@@ -14,6 +14,7 @@ const proposal = {
   marketDataTimestamp: now
 };
 const riskState = {
+  mode: "demo", source: "OKX_DEMO_RECONCILIATION", readOnly: true,
   equityUsdt: 50, dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0,
   strategyDrawdownUsdt: 0, openPositions: []
 };
