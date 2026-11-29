@@ -35,7 +35,7 @@ test("reconciles USDT cashBal against every USDT bill type without calling trans
   assert.equal(result.riskEngineEligible,false);
   assert.equal(result.openingCashBalUsdt,50);
   assert.equal(result.closingCashBalUsdt,59.88);
-  assert.equal(result.snapshotDeltaUsdt,9.88);
+  assert.ok(Math.abs(result.snapshotDeltaUsdt-9.88)<1e-9);
   assert.equal(result.billCount,3);
   assert.ok(Math.abs(result.billsDeltaUsdt-9.88)<1e-9);
   assert.ok(Math.abs(result.differenceUsdt)<1e-9);
