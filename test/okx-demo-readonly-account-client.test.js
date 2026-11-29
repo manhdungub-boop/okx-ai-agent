@@ -67,6 +67,7 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   const history = await client.getPositionsHistory({instId:"BTC-USDT-SWAP",after:"1700000000000",limit:50});
   const fills = await client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
   const funding = await client.getFundingBillsHistory({instId:"BTC-USDT-SWAP",after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
+  const accountBills = await client.getAccountBillsHistory({after:"123456789012345678",begin:"1799999990000",end:"1799999999999",limit:50});
   assert.equal(balance.readOnly, true);
   assert.equal(positions.mode, "demo");
   assert.equal(combined.data[0].ts, "1799999999000");
@@ -75,7 +76,8 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.equal(history.data[0].realizedPnl, "-0.125");
   assert.equal(fills.data[0].feeCcy, "USDT");
   assert.equal(funding.data[0].balChg, "-0.0125");
-  assert.equal(calls.length, 8);
+  assert.equal(accountBills.data[0].ccy, "USDT");
+  assert.equal(calls.length, 9);
 
   for (const { url, options } of calls) {
     const path = new URL(url).pathname + new URL(url).search;
@@ -107,10 +109,16 @@ test("signs GET requests and forces the Demo header for read-only account endpoi
   assert.match(fillsCall.url, /after=123456789012345678/);
   assert.match(fillsCall.url, /begin=1799999990000/);
   assert.match(fillsCall.url, /end=1799999999999/);
-  const fundingCall = calls.find(c => new URL(c.url).pathname.endsWith("/bills-archive"));
+  const fundingCall = calls.find(c => new URL(c.url).pathname.endsWith("/bills-archive") && new URL(c.url).searchParams.has("type"));
   for (const parameter of ["instType=SWAP","instId=BTC-USDT-SWAP","ccy=USDT","mgnMode=isolated","ctType=linear","type=8","after=123456789012345678","limit=50"]) {
     assert.ok(fundingCall.url.includes(parameter), parameter);
   }
+  const allBillsCall = calls.find(c => new URL(c.url).pathname.endsWith("/bills-archive") && !new URL(c.url).searchParams.has("type"));
+  assert.ok(allBillsCall.url.includes("ccy=USDT"));
+  assert.ok(allBillsCall.url.includes("after=123456789012345678"));
+  assert.equal(new URL(allBillsCall.url).searchParams.has("instType"), false);
+  assert.equal(new URL(allBillsCall.url).searchParams.has("type"), false);
+  assert.equal(new URL(allBillsCall.url).searchParams.has("subType"), false);
 });
 
 test("rejects malformed atomic account-position snapshot", async () => {
@@ -187,4 +195,35 @@ test("does not expose any order, cancel, or withdrawal method", () => {
     "getFillsHistory", "getFundingBillsHistory", "getLeverageInfo",
     "getPositions", "getPositionsHistory"
   ]);
+});
+
+
+test("all-USDT account bills preserve transfer and non-SWAP account-level rows", async () => {
+  const rows = [
+    {ccy:"USDT",billId:"900",ts:"1799999999000",type:"1",subType:"11",balChg:"10",from:"6",to:"18"},
+    {ccy:"USDT",billId:"899",ts:"1799999998000",type:"2",subType:"1",balChg:"-0.1",instType:"SPOT"},
+    {ccy:"USDT",billId:"898",ts:"1799999997000",type:"8",subType:"173",balChg:"-0.02",instType:"SWAP"}
+  ];
+  const client = makeClient(async (url) => {
+    assert.equal(new URL(url).searchParams.get("ccy"),"USDT");
+    assert.equal(new URL(url).searchParams.has("instType"),false);
+    assert.equal(new URL(url).searchParams.has("type"),false);
+    return response(rows);
+  });
+  const result = await client.getAccountBillsHistory({limit:100});
+  assert.equal(result.data.length,3);
+  assert.equal(result.data[0].type,"1");
+  assert.equal(result.data[0].subType,"11");
+  assert.equal(result.data[0].from,"6");
+  assert.equal(result.data[1].instType,"SPOT");
+});
+
+test("all-USDT account bills validate cursors and reject malformed balance rows", async () => {
+  const valid={ccy:"USDT",billId:"900",ts:"1799999999000",type:"1",subType:"11",balChg:"10"};
+  const client=makeClient(async()=>response([valid]));
+  await assert.rejects(()=>client.getAccountBillsHistory({after:"bad"}),/INVALID_HISTORY_CURSOR/);
+  await assert.rejects(()=>client.getAccountBillsHistory({begin:"123"}),/INVALID_HISTORY_TIME/);
+  await assert.rejects(()=>client.getAccountBillsHistory({limit:101}),/INVALID_HISTORY_LIMIT/);
+  await assert.rejects(()=>makeClient(async()=>response([{...valid,ccy:"BTC"}])).getAccountBillsHistory(),/OKX_DEMO_ACCOUNT_BILL_INVALID/);
+  await assert.rejects(()=>makeClient(async()=>response([{...valid,balChg:"NaN"}])).getAccountBillsHistory(),/OKX_DEMO_ACCOUNT_BILL_INVALID/);
 });
