@@ -222,3 +222,13 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - The page budget is bounded. If exhausted, the result returns `complete:false` and a resumable `nextAfter`; it never labels a partial result complete.
 - The paginator validates Demo/read-only envelopes, allowlisted isolated SWAP instrument, position ID, timestamp ordering, duplicate position IDs, and response size bounds. It is read-only and does not persist a checkpoint.
 - The resulting records can be passed to `reconcileOkxDemoPnl()` only after the caller has completed pagination for the requested time window. A bounded partial result must set `positionsHistoryComplete:false`.
+
+
+## All-USDT account bills and cash-balance reconciliation
+- `getAccountBillsHistory({after, begin, end, limit})` reads `GET /api/v5/account/bills-archive` with only `ccy=USDT` as a classification filter. It intentionally does not filter by `instType`, bill `type`, or `subType`, because transfers and account-level balance adjustments may not carry a SWAP instrument.
+- The response is tagged as Demo/read-only and validates every USDT row's bill ID, timestamp, type, subtype, and signed `balChg`. The method is read-only and does not expose a transfer/write API.
+- `collectOkxDemoAccountBillsPages()` walks the newest-first bill IDs with the documented `after` cursor (records earlier than the supplied ID). It is bounded and returns `complete:false` plus `nextAfter` when its page budget is exhausted.
+- `reconcileOkxDemoCashBalance()` compares the change in the USDT currency row's `cashBal` between two authenticated account-balance snapshots with the sum of all USDT bill `balChg` records in the open-exclusive / close-inclusive timestamp window.
+- It groups changes by raw `type:subType`, explicitly flags transfer type `1` subtypes `11` and `12`, and never treats transfers as trading PnL. It excludes `eq`, `totalEq`, unrealized PnL, USD valuation, and margin equity from this cash-only reconciliation.
+- Possible outcomes are `HISTORY_INCOMPLETE`, `CASH_BALANCE_RECONCILIATION_GAP`, or `MATCHED_NOT_PROOF_OF_COMPLETENESS`. Even a match is only a diagnostic: endpoint retention, delayed updates, other currencies/accounts, and exchange adjustments may still matter.
+- This is deliberately not wired to the realized-PnL ledger, Risk Engine, Approval Gate, or order execution. A cash-balance match is not evidence that realized trading PnL is complete.
