@@ -87,3 +87,92 @@ test("rejects invalid event payloads and untrusted numeric values",()=>{
   assert.throws(()=>ledger.appendRealizedPnl({eventId:"x",occurredAt:1,pnlUsdt:1,source:"s",sourceRef:"r",details:[]}),/INVALID_LEDGER_DETAILS/);
   ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
+
+
+const importEvent = (billId, pnlUsdt=-0.01, source="okx_demo_fills", instrumentId="BTC-USDT-SWAP") => ({
+  eventId: source + ":" + instrumentId + ":" + billId,
+  occurredAt: 1799999999000,
+  pnlUsdt,
+  source,
+  sourceRef: instrumentId + ":" + billId,
+  details: { instrumentId, billId }
+});
+
+test("commits import ledger rows and cursor checkpoint atomically and survives reopen",()=>{
+  const temp=makeDb();let ledger=temp.open();
+  const first=ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+    events:[importEvent("100"),importEvent("99")],
+    cursorBillId:"99",complete:false,committedAt:1800000000000
+  });
+  assert.equal(first.appended,2);
+  assert.equal(first.pagesCommitted,1);
+  assert.equal(ledger.getImportCheckpoint("okx_demo_fills:BTC-USDT-SWAP").cursorBillId,"99");
+  ledger.close();ledger=temp.open();
+  const second=ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+    events:[importEvent("98")],
+    cursorBillId:"98",complete:true,committedAt:1800000001000
+  });
+  assert.equal(second.complete,true);
+  assert.equal(second.rowsCommitted,3);
+  assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,3);
+  assert.deepEqual(ledger.getImportCheckpointAudit("okx_demo_fills:BTC-USDT-SWAP").map(x=>x.cursorBillId),["99","98"]);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("rolls back every page event when any ledger append fails before checkpoint update",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  ledger.appendRealizedPnl({eventId:"collision",occurredAt:10,pnlUsdt:-1,source:"other",sourceRef:"existing"});
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+    events:[importEvent("200"),{...importEvent("199"),eventId:"collision"}],
+    cursorBillId:"199",complete:false,committedAt:20
+  }),/LEDGER_EVENT_ID_COLLISION/);
+  assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,1);
+  assert.equal(ledger.getImportCheckpoint("okx_demo_fills:BTC-USDT-SWAP"),null);
+  assert.equal(ledger.getImportCheckpointAudit("okx_demo_fills:BTC-USDT-SWAP").length,0);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("rejects wrong stream, non-advancing cursor and writes after completion",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+    events:[importEvent("300",-.01,"okx_demo_funding")],
+    cursorBillId:"300",complete:false,committedAt:1
+  }),/IMPORT_EVENT_STREAM_MISMATCH/);
+  ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",events:[importEvent("300")],
+    cursorBillId:"300",complete:false,committedAt:2
+  });
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",events:[importEvent("301")],
+    cursorBillId:"301",complete:false,committedAt:3
+  }),/IMPORT_CURSOR_NOT_ADVANCING/);
+  ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",events:[importEvent("299")],
+    cursorBillId:"299",complete:true,committedAt:4
+  });
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",events:[],
+    cursorBillId:null,complete:true,committedAt:5
+  }),/IMPORT_STREAM_ALREADY_COMPLETE/);
+  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
+
+test("checkpoint audit is append-only and non-final pages require a cursor",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",events:[],
+    cursorBillId:null,complete:false,committedAt:1
+  }),/INVALID_IMPORT_CHECKPOINT/);
+  ledger.commitRealizedPnlImportPage({
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",events:[],
+    cursorBillId:null,complete:true,committedAt:2
+  });
+  const db=new DatabaseSync(temp.filename);
+  assert.throws(()=>db.prepare("UPDATE strategy_import_checkpoint_audit SET complete=0 WHERE stream_key=?").run("okx_demo_fills:BTC-USDT-SWAP"));
+  assert.throws(()=>db.prepare("DELETE FROM strategy_import_checkpoint_audit WHERE stream_key=?").run("okx_demo_fills:BTC-USDT-SWAP"));
+  db.close();ledger.close();rmSync(temp.directory,{recursive:true,force:true});
+});
