@@ -15,7 +15,11 @@ function positionSignature(rows){
   if(!ALLOWED.has(row.instId)||row.instType!=="SWAP")fail("UNSUPPORTED_OPEN_POSITION");
   const pos=Number(row.pos);if(!Number.isFinite(pos))fail("POSITION_SNAPSHOT_INVALID");
   if(!["net","long","short"].includes(row.posSide)||!["isolated","cross"].includes(row.mgnMode))fail("POSITION_SNAPSHOT_INVALID");
-  return {instId:row.instId,posSide:row.posSide,mgnMode:row.mgnMode,ccy:row.ccy??"",pos};
+  // Compare risk-sensitive fields when reconciling the atomic account snapshot
+  // with the detailed positions endpoint. Missing on only one side also differs.
+  const riskFields=["lever","margin","liqPx","markPx"];
+  const risk=Object.fromEntries(riskFields.map(key=>[key,row[key]??null]));
+  return {instId:row.instId,posSide:row.posSide,mgnMode:row.mgnMode,ccy:row.ccy??"",pos,risk};
  });
  active.sort((a,b)=>(a.instId+a.posSide).localeCompare(b.instId+b.posSide));
  if(new Set(active.map(x=>x.instId+"|"+x.posSide)).size!==active.length)fail("DUPLICATE_POSITION_RECORD");
@@ -23,7 +27,7 @@ function positionSignature(rows){
 }
 /**
  * Uses OKX's same-time account/position snapshot for equity and cross-checks
- * its position identities/sizes against the detailed positions endpoint.
+ * position identities, sizes and risk-sensitive fields against detailed positions.
  * The detailed endpoint supplies margin, entry, mark and liquidation fields.
  */
 export function createOkxDemoRiskStateProvider({mode,accountClient,publicClient,getStrategyRiskMetrics,clock=()=>Date.now(),maxMarketDataAgeMs=30000,maxAccountSnapshotAgeMs=5000,maxLeverage=2}={}){
