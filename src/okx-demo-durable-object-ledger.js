@@ -31,41 +31,17 @@ export class OkxDemoSnapshotLedger {
     }
     this.ctx = ctx;
     this.env = env;
-    ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS okx_demo_equity_snapshots (
-        event_id TEXT PRIMARY KEY CHECK(length(event_id) BETWEEN 1 AND 128),
-        occurred_at INTEGER NOT NULL CHECK(occurred_at > 0),
-        equity_usdt REAL NOT NULL CHECK(equity_usdt > 0),
-        source TEXT NOT NULL CHECK(source = 'okx_demo_account_position_risk'),
-        source_ref TEXT NOT NULL CHECK(length(source_ref) > 0),
-        details_json TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_okx_demo_equity_time
-        ON okx_demo_equity_snapshots(occurred_at, event_id);
-      CREATE TRIGGER IF NOT EXISTS okx_demo_equity_no_update
-        BEFORE UPDATE ON okx_demo_equity_snapshots
-        BEGIN SELECT RAISE(ABORT, 'Demo equity snapshots are append-only'); END;
-      CREATE TRIGGER IF NOT EXISTS okx_demo_equity_no_delete
-        BEFORE DELETE ON okx_demo_equity_snapshots
-        BEGIN SELECT RAISE(ABORT, 'Demo equity snapshots are append-only'); END;
-
-      CREATE TABLE IF NOT EXISTS okx_demo_cash_balance_snapshots (
-        snapshot_id TEXT PRIMARY KEY CHECK(length(snapshot_id) BETWEEN 1 AND 128),
-        occurred_at INTEGER NOT NULL CHECK(occurred_at > 0),
-        cash_balance_usdt REAL NOT NULL CHECK(cash_balance_usdt >= 0),
-        source TEXT NOT NULL CHECK(source = 'OKX_DEMO_PRIVATE_REST'),
-        source_ref TEXT NOT NULL CHECK(length(source_ref) > 0),
-        details_json TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_okx_demo_cash_time
-        ON okx_demo_cash_balance_snapshots(occurred_at, snapshot_id);
-      CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_update
-        BEFORE UPDATE ON okx_demo_cash_balance_snapshots
-        BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END;
-      CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_delete
-        BEFORE DELETE ON okx_demo_cash_balance_snapshots
-        BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END;
-    `);
+    const schema = [
+      "CREATE TABLE IF NOT EXISTS okx_demo_equity_snapshots (event_id TEXT PRIMARY KEY CHECK(length(event_id) BETWEEN 1 AND 128), occurred_at INTEGER NOT NULL CHECK(occurred_at > 0), equity_usdt REAL NOT NULL CHECK(equity_usdt > 0), source TEXT NOT NULL CHECK(source = 'okx_demo_account_position_risk'), source_ref TEXT NOT NULL CHECK(length(source_ref) > 0), details_json TEXT NOT NULL)",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_equity_time ON okx_demo_equity_snapshots(occurred_at, event_id)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_equity_no_update BEFORE UPDATE ON okx_demo_equity_snapshots BEGIN SELECT RAISE(ABORT, 'Demo equity snapshots are append-only'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_equity_no_delete BEFORE DELETE ON okx_demo_equity_snapshots BEGIN SELECT RAISE(ABORT, 'Demo equity snapshots are append-only'); END",
+      "CREATE TABLE IF NOT EXISTS okx_demo_cash_balance_snapshots (snapshot_id TEXT PRIMARY KEY CHECK(length(snapshot_id) BETWEEN 1 AND 128), occurred_at INTEGER NOT NULL CHECK(occurred_at > 0), cash_balance_usdt REAL NOT NULL CHECK(cash_balance_usdt >= 0), source TEXT NOT NULL CHECK(source = 'OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL CHECK(length(source_ref) > 0), details_json TEXT NOT NULL)",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_cash_time ON okx_demo_cash_balance_snapshots(occurred_at, snapshot_id)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_update BEFORE UPDATE ON okx_demo_cash_balance_snapshots BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_cash_no_delete BEFORE DELETE ON okx_demo_cash_balance_snapshots BEGIN SELECT RAISE(ABORT, 'Demo cash snapshots are append-only'); END"
+    ];
+    for (const statement of schema) ctx.storage.sql.exec(statement);
   }
 
   appendEquitySnapshot({ eventId, occurredAt, equityUsdt, source, sourceRef, details } = {}) {
