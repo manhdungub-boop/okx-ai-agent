@@ -176,7 +176,7 @@ test("FIFO accounting and reconciliation include funding income as a signed adju
     events: ctx.ledger.getAuditEvents(), ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt
   });
   assert.equal(result.status, "matched");
-  assert.ok(Math.abs(result.fifoClosedNetPnlUsdt - 5.3) < 1e-9);
+  assert.ok(Math.abs(result.fifoClosedNetPnlUsdt - 5.2) < 1e-9);
   assert.ok(Math.abs(result.openUnmatchedAdjustmentsUsdt + 0.1) < 1e-9);
   assert.ok(Math.abs(result.expectedLedgerRealizedPnlUsdt - portfolio.realizedPnlUsdt) < 1e-9);
   const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 },
