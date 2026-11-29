@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyOkxDemoAccountBills } from "../src/okx-demo-account-bill-classifier.js";
+import { classifyOkxDemoAccountBills, classifyPersistedOkxDemoAccountBills } from "../src/okx-demo-account-bill-classifier.js";
 
 const tagged=data=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data});
 const row=(billId,type,subType,balChg="1")=>({
@@ -78,4 +78,23 @@ test("does not classify a familiar numeric code if live catalog descriptions dis
  });
  assert.equal(result.items[0].classification,"REVIEW_REQUIRED");
  assert.equal(result.items[0].pnlTreatment,"UNKNOWN_REQUIRES_REVIEW");
+});
+
+
+test("classifies the durable raw ledger and preserves incomplete-history status",()=>{
+ const records=[row("100",1,11,"3")];
+ const ledger={
+  getAccountBills:()=>records.map(raw=>({raw})),
+  getAccountBillsCheckpoint:()=>({
+   cursorBillId:"100",complete:false,pagesCommitted:1,rowsCommitted:1,updatedAt:10
+  })
+ };
+ const result=classifyPersistedOkxDemoAccountBills({
+  mode:"demo",ledger,subtypeCatalog:catalog
+ });
+ assert.equal(result.total,1);
+ assert.equal(result.items[0].classification,"TRANSFER_NON_PNL");
+ assert.equal(result.historyComplete,false);
+ assert.equal(result.status,"HISTORY_INCOMPLETE");
+ assert.equal(result.riskEngineEligible,false);
 });
