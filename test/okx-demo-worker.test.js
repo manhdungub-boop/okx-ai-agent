@@ -101,6 +101,29 @@ test("cron skips duplicate invocations when another scheduler owns the lease", a
   assert.equal(ledger.calls[1][0], "claim");
 });
 
+test("cron releases its lease when Demo credentials are missing", async () => {
+  const ledger = makeLedger();
+  const env = makeEnv(ledger, { OKX_DEMO_SECRET_KEY: "" });
+  await assert.rejects(
+    () => runOkxDemoSnapshotCron(env, () => now),
+    /OKX_DEMO_CREDENTIALS_REQUIRED/
+  );
+  assert.equal(ledger.calls[0], "latest");
+  assert.equal(ledger.calls[1][0], "claim");
+  assert.equal(ledger.calls[2][0], "release");
+  assert.equal(ledger.calls[2][1].token.length > 0, true);
+});
+
+test("cron does not claim a lease when snapshot storage read fails", async () => {
+  const ledger = makeLedger();
+  ledger.getLatestSnapshotTimes = async () => { throw new Error("STORAGE_UNAVAILABLE"); };
+  await assert.rejects(
+    () => runOkxDemoSnapshotCron(makeEnv(ledger), () => now),
+    /STORAGE_UNAVAILABLE/
+  );
+  assert.deepEqual(ledger.calls, []);
+});
+
 test("Worker exposes no public HTTP API", async () => {
   const response = await worker.fetch(new Request("https://preview.invalid/"));
   assert.equal(response.status, 404);
