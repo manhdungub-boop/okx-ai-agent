@@ -1,4 +1,9 @@
 import { createOkxDemoReadOnlyAccountClient } from "../src/okx-demo-readonly-account-client.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SqliteStrategyLedger } from "../src/sqlite-strategy-ledger.js";
+import { createOkxDemoSnapshotScheduler } from "../src/okx-demo-snapshot-scheduler.js";
 
 const credentials = {
   mode: "demo",
@@ -9,6 +14,9 @@ const credentials = {
 
 const ALLOWED_INSTRUMENTS = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"];
 const MAX_ACCOUNT_SNAPSHOT_AGE_MS = 60_000;
+
+let ledger;
+let tempDirectory;
 
 function safeFail() {
   console.error("OKX_DEMO_READONLY_CHECK_FAILED");
@@ -70,6 +78,22 @@ try {
     throw new Error("LEVERAGE_INFO_INVALID");
   }
 
+  tempDirectory = mkdtempSync(join(tmpdir(), "okx-demo-readonly-smoke-"));
+  ledger = new SqliteStrategyLedger({ filename: join(tempDirectory, "strategy.sqlite") });
+  const scheduler = createOkxDemoSnapshotScheduler({
+    mode: "demo", accountClient: client, ledger,
+    clock: () => Date.now(), intervalMs: 60_000, maxAgeMs: MAX_ACCOUNT_SNAPSHOT_AGE_MS
+  });
+  const snapshotSync = await scheduler.runDue();
+  const equitySnapshotCount = ledger.getEvents({ eventType: "equity_snapshot" }).length;
+  const cashSnapshotCount = ledger.getCashBalanceSnapshots().length;
+  if (snapshotSync.status !== "CAPTURE_ATTEMPTED" ||
+      snapshotSync.sync?.equity?.status !== "CAPTURED" ||
+      snapshotSync.sync?.cashBalance?.status !== "CAPTURED" ||
+      equitySnapshotCount !== 1 || cashSnapshotCount !== 1) {
+    throw new Error("DEMO_SNAPSHOT_SYNC_FAILED");
+  }
+
   console.log(JSON.stringify({
     status: "connected_read_only",
     mode: "demo",
@@ -82,14 +106,22 @@ try {
     accountRiskSnapshotAgeMs: snapshotAgeMs,
     leverageInstrumentCount: new Set(leverageRows.map(row => row.instId)).size,
     leverageConfigRowCount: leverageRows.length,
+    snapshotSyncStatus: snapshotSync.status,
+    persistedEquitySnapshotCount: equitySnapshotCount,
+    persistedCashBalanceSnapshotCount: cashSnapshotCount,
     checkedEndpoints: [
       "account/balance",
       "account/positions",
       "account/config",
       "account/account-position-risk",
       "account/leverage-info",
+      "account/balance (snapshot sync)",
+      "account/account-position-risk (snapshot sync)",
     ],
   }));
 } catch {
   safeFail();
+} finally {
+  ledger?.close();
+  if (tempDirectory) rmSync(tempDirectory, { recursive: true, force: true });
 }
