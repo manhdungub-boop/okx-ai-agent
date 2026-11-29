@@ -51,6 +51,6 @@ test("requires a durable equity ledger and valid clock configuration",async()=>{
   }),/EQUITY_SNAPSHOT_DEPENDENCIES_REQUIRED/);
   await assert.rejects(()=>syncOkxDemoEquitySnapshot({
     mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},
-    ledger:{appendEquitySnapshot(){}},clock:()=>now,maxAgeMs:-1
-  }),/INVALID_EQUITY_SNAPSHOT_CONFIGURATION/);
+    ledger:{appendEquitySnapshot(){}},clock:()=>Number.NaN
+  }),/INVALID_EQUITY_SNAPSHOT_CLOCK/);
 });
