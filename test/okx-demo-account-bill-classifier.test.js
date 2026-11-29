@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { classifyOkxDemoAccountBills } from "../src/okx-demo-account-bill-classifier.js";
+
+const tagged=data=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data});
+const row=(billId,type,subType,balChg="1")=>({
+ ccy:"USDT",billId:String(billId),ts:"1799999999000",
+ type:String(type),subType:String(subType),balChg:String(balChg)
+});
+const catalog=tagged([
+ {type:"1",typeDesc:"Transfer",subTypeDetails:[
+  {subType:"11",subTypeDesc:"Transfer in"},{subType:"12",subTypeDesc:"Transfer out"}]},
+ {type:"2",typeDesc:"Trade",subTypeDetails:[
+  {subType:"1",subTypeDesc:"Buy"},{subType:"5",subTypeDesc:"Close long"}]},
+ {type:"5",typeDesc:"Liquidation",subTypeDetails:[
+  {subType:"104",subTypeDesc:"Liquidation long"}]},
+ {type:"6",typeDesc:"Margin transfer",subTypeDetails:[
+  {subType:"160",subTypeDesc:"Manual margin increase"},
+  {subType:"161",subTypeDesc:"Manual margin decrease"},
+  {subType:"162",subTypeDesc:"Auto margin increase"}]},
+ {type:"8",typeDesc:"Funding fee",subTypeDetails:[
+  {subType:"173",subTypeDesc:"Funding fee expense"},
+  {subType:"174",subTypeDesc:"Funding fee income"}]},
+ {type:"9",typeDesc:"ADL",subTypeDetails:[
+  {subType:"125",subTypeDesc:"ADL close long"}]}
+]);
+const run=data=>classifyOkxDemoAccountBills({
+ mode:"demo",accountBills:tagged(data),subtypeCatalog:catalog
+});
+
+test("classifies transfers and margin movements as non-PnL cash movements",()=>{
+ const result=run([row("100",1,11,10),row("99",1,12,-5),row("98",6,160,2)]);
+ assert.equal(result.status,"CLASSIFIED_WITH_NO_PNL_IMPORT");
+ assert.equal(result.realizedPnlEmitted,false);
+ assert.equal(result.riskEngineEligible,false);
+ assert.deepEqual(result.items.map(x=>x.classification),[
+  "TRANSFER_NON_PNL","TRANSFER_NON_PNL","MARGIN_MOVEMENT_NON_PNL"
+ ]);
+ assert.ok(result.items.every(x=>x.pnlTreatment==="EXCLUDE_FROM_TRADING_PNL"));
+});
+
+test("marks funding and trade bills for source de-duplication rather than importing PnL",()=>{
+ const result=run([row("100",8,173,-0.1),row("99",2,5,1)]);
+ assert.equal(result.status,"REVIEW_REQUIRED");
+ assert.deepEqual(result.items.map(x=>x.classification),[
+  "FUNDING_FEE_REQUIRES_DEDUPLICATION","TRADE_BILL_REQUIRES_FILL_RECONCILIATION"
+ ]);
+ assert.ok(result.items.every(x=>x.pnlTreatment==="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION"));
+});
+
+test("keeps liquidation, ADL and unrecognized subtype pairs review-required",()=>{
+ const result=run([row("100",5,104,-2),row("99",9,125,-1),row("98",1,999,1)]);
+ assert.equal(result.status,"REVIEW_REQUIRED");
+ assert.equal(result.reviewCount,3);
+ assert.equal(result.items[0].classification,"LIQUIDATION_OR_ADL_REVIEW");
+ assert.equal(result.items[1].classification,"LIQUIDATION_OR_ADL_REVIEW");
+ assert.equal(result.items[2].classification,"REVIEW_REQUIRED");
+});
+
+test("fails closed for untrusted inputs, missing catalog entries and duplicate bill IDs",()=>{
+ assert.throws(()=>classifyOkxDemoAccountBills({
+  mode:"live",accountBills:tagged([]),subtypeCatalog:catalog
+ }),/DEMO_MODE_REQUIRED/);
+ assert.throws(()=>classifyOkxDemoAccountBills({
+  mode:"demo",accountBills:{data:[]},subtypeCatalog:catalog
+ }),/UNTRUSTED_ACCOUNT_BILLS/);
+ assert.throws(()=>classifyOkxDemoAccountBills({
+  mode:"demo",accountBills:tagged([]),subtypeCatalog:{data:[]}
+ }),/UNTRUSTED_BILL_SUBTYPE_CATALOG/);
+ assert.throws(()=>run([row("100",1,11),row("100",1,11)]),/ACCOUNT_BILLS_DUPLICATE_BILL/);
+});
+
+test("does not classify a familiar numeric code if live catalog descriptions disagree",()=>{
+ const altered=tagged([{type:"1",typeDesc:"Other",subTypeDetails:[
+  {subType:"11",subTypeDesc:"Something else"}]}]);
+ const result=classifyOkxDemoAccountBills({
+  mode:"demo",accountBills:tagged([row("100",1,11)]),subtypeCatalog:altered
+ });
+ assert.equal(result.items[0].classification,"REVIEW_REQUIRED");
+ assert.equal(result.items[0].pnlTreatment,"UNKNOWN_REQUIRES_REVIEW");
+});
