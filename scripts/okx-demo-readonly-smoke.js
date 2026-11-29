@@ -7,25 +7,34 @@ const credentials = {
   passphrase: process.env.OKX_DEMO_PASSPHRASE,
 };
 
+const ALLOWED_INSTRUMENTS = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"];
+const MAX_ACCOUNT_SNAPSHOT_AGE_MS = 60_000;
+
 function safeFail() {
   console.error("OKX_DEMO_READONLY_CHECK_FAILED");
   process.exitCode = 1;
 }
 
+function assertReadOnlyDemoResult(result) {
+  if (result?.source !== "OKX_DEMO_PRIVATE_REST" ||
+      result?.mode !== "demo" || result?.readOnly !== true ||
+      !Array.isArray(result?.data)) {
+    throw new Error("UNTRUSTED_RESPONSE");
+  }
+}
+
 try {
   const client = createOkxDemoReadOnlyAccountClient(credentials);
-  const [balance, positions, config] = await Promise.all([
+  const [balance, positions, config, accountPositionRisk, leverageResults] = await Promise.all([
     client.getBalance(),
     client.getPositions(),
     client.getAccountConfig(),
+    client.getAccountPositionRisk(),
+    Promise.all(ALLOWED_INSTRUMENTS.map(instId => client.getLeverageInfo(instId))),
   ]);
 
-  for (const result of [balance, positions, config]) {
-    if (result?.source !== "OKX_DEMO_PRIVATE_REST" ||
-        result?.mode !== "demo" || result?.readOnly !== true ||
-        !Array.isArray(result?.data)) {
-      throw new Error("UNTRUSTED_RESPONSE");
-    }
+  for (const result of [balance, positions, config, accountPositionRisk, ...leverageResults]) {
+    assertReadOnlyDemoResult(result);
   }
 
   const account = config.data[0];
@@ -38,6 +47,29 @@ try {
     throw new Error("BALANCE_INVALID");
   }
 
+  const riskSnapshot = accountPositionRisk.data[0];
+  const snapshotTimestamp = Number(riskSnapshot?.ts);
+  const snapshotAgeMs = Date.now() - snapshotTimestamp;
+  if (!Array.isArray(riskSnapshot?.balData) ||
+      !Array.isArray(riskSnapshot?.posData) ||
+      !Number.isFinite(snapshotTimestamp) ||
+      snapshotAgeMs < 0 ||
+      snapshotAgeMs > MAX_ACCOUNT_SNAPSHOT_AGE_MS) {
+    throw new Error("ACCOUNT_POSITION_RISK_SNAPSHOT_INVALID_OR_STALE");
+  }
+
+  const leverageRows = leverageResults.flatMap(result => result.data);
+  if (leverageRows.length === 0 ||
+      leverageRows.some(row =>
+        !ALLOWED_INSTRUMENTS.includes(row?.instId) ||
+        row?.mgnMode !== "isolated" ||
+        !["long", "short", "net"].includes(row?.posSide) ||
+        !Number.isFinite(Number(row?.lever)) ||
+        Number(row.lever) < 1
+      )) {
+    throw new Error("LEVERAGE_INFO_INVALID");
+  }
+
   console.log(JSON.stringify({
     status: "connected_read_only",
     mode: "demo",
@@ -45,7 +77,18 @@ try {
     futuresPositionMode: account.posMode,
     balanceCurrencyCount: balanceDetails.length,
     openPositionCount: positions.data.filter(row => Number(row?.pos) !== 0).length,
-    checkedEndpoints: ["account/balance", "account/positions", "account/config"],
+    accountRiskBalanceRowCount: riskSnapshot.balData.length,
+    accountRiskPositionRowCount: riskSnapshot.posData.length,
+    accountRiskSnapshotAgeMs: snapshotAgeMs,
+    leverageInstrumentCount: new Set(leverageRows.map(row => row.instId)).size,
+    leverageConfigRowCount: leverageRows.length,
+    checkedEndpoints: [
+      "account/balance",
+      "account/positions",
+      "account/config",
+      "account/account-position-risk",
+      "account/leverage-info",
+    ],
   }));
 } catch {
   safeFail();
