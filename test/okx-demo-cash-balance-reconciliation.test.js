@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcileOkxDemoCashBalance } from "../src/okx-demo-cash-balance-reconciliation.js";
+import { reconcileOkxDemoCashBalance, reconcileOkxDemoCashBalanceFromLedger } from "../src/okx-demo-cash-balance-reconciliation.js";
 
 const openingTime=1799999990000, closingTime=1799999999000;
 const snapshot=(cashBal,uTime)=>({
@@ -77,4 +77,36 @@ test("rejects Live, untrusted snapshots, ambiguous balances and malformed bills"
 test("rejects missing completeness state and invalid tolerance",()=>{
   assert.throws(()=>run({accountBillsComplete:undefined}),/ACCOUNT_BILLS_COMPLETENESS_REQUIRED/);
   assert.throws(()=>run({toleranceUsdt:-1}),/INVALID_RECONCILIATION_TOLERANCE/);
+});
+
+
+test("reconciles directly from durable ledger and derives completeness from checkpoint",()=>{
+ const records=[
+  bill("900",openingTime+1000,1,11,10),
+  bill("899",openingTime+2000,2,1,-0.1),
+  bill("898",openingTime+3000,8,173,-0.02)
+ ];
+ const ledger={
+  getAccountBills:()=>records.map(raw=>({raw})),
+  getAccountBillsCheckpoint:()=>({
+   cursorBillId:"898",complete:false,pagesCommitted:2,rowsCommitted:3,updatedAt:99
+  })
+ };
+ const result=reconcileOkxDemoCashBalanceFromLedger({
+  mode:"demo",openingSnapshot:snapshot(50,openingTime),
+  closingSnapshot:snapshot(59.88,closingTime),ledger
+ });
+ assert.equal(result.status,"HISTORY_INCOMPLETE");
+ assert.equal(result.matchedWithinTolerance,true);
+ assert.equal(result.importCheckpoint.complete,false);
+ assert.equal(result.riskEngineEligible,false);
+});
+
+test("does not accept caller-provided completeness instead of a durable checkpoint",()=>{
+ assert.throws(()=>reconcileOkxDemoCashBalanceFromLedger({
+  mode:"demo",openingSnapshot:snapshot(50,openingTime),
+  closingSnapshot:snapshot(60,closingTime),
+  ledger:{getAccountBills:()=>[],getAccountBillsCheckpoint:()=>null},
+  accountBillsComplete:true
+ }),/ACCOUNT_BILLS_IMPORT_CHECKPOINT_REQUIRED/);
 });
