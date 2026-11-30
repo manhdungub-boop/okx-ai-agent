@@ -5,8 +5,7 @@ function fail(code) { throw new Error(code); }
 /**
  * Creates the Cloudflare RPC surface around the storage-only ledger.
  * The injected base keeps this adapter testable in Node without emulating
- * Cloudflare's module loader. Only the methods required by the scheduler
- * are exposed remotely, and every RPC method is asynchronous.
+ * Cloudflare's module loader. Only scheduler-required methods are exposed.
  */
 export function createOkxDemoSnapshotLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger) {
   if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function") {
@@ -21,6 +20,14 @@ export function createOkxDemoSnapshotLedgerRpcClass(DurableObjectBase, LedgerCla
 
     async getLatestSnapshotTimes() {
       return this.ledger.getLatestSnapshotTimes();
+    }
+
+    async getEvents(input) {
+      return this.ledger.getEvents(input);
+    }
+
+    async getCashBalanceSnapshots(input) {
+      return this.ledger.getCashBalanceSnapshots(input);
     }
 
     async claimSnapshotRun(input) {
