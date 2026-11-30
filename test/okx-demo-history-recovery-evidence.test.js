@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { canonicalizeRecoveryManifest, validateHistoryRecoveryEvidence } from "../src/okx-demo-history-recovery-evidence.js";
+import { canonicalizeRecoveryManifest, validateHistoryRecoveryEvidence, prepareHistoryRecoveryApproval } from "../src/okx-demo-history-recovery-evidence.js";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
 const sourceId = "archive-vault-prod";
@@ -185,4 +185,113 @@ test("rejects impossible RFC3339 calendar timestamps even when Date.parse normal
   g.manifest.exported_at="2026-11-29T25:00:00Z";
   resign(g);
   expectFailure(g,"RECOVERY_EXPORT_TIMESTAMP_INVALID");
+});
+
+
+const gapState = overrides => ({
+  streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+  lastSuccessfulHighWaterBillId:"100",
+  targetHighWaterBillId:"100",
+  inProgressAfterBillId:"102",
+  status:"HISTORY_GAP",
+  ...overrides
+});
+
+test("binds signed evidence to the exact persisted Demo HISTORY_GAP state",()=>{
+  const f=fixture();
+  const input={...f,expectedAccountScope:accountScope,refreshState:gapState()};
+  const result=prepareHistoryRecoveryApproval(input);
+  assert.equal(result.approvalRequired,true);
+  assert.equal(result.authorizedForRecovery,false);
+  assert.equal(result.validation.valid,true);
+  assert.deepEqual(result.approvalPayload,{
+    purpose:"okx-demo-history-gap-recovery",
+    environment:"demo",
+    accountScope,
+    streamKey:"okx_demo_fills:BTC-USDT-SWAP",
+    lastSuccessfulHighWaterBillId:"100",
+    targetHighWaterBillId:"100",
+    inProgressAfterBillId:"102",
+    fromBillIdExclusive:"100",
+    toBillIdInclusive:"102",
+    evidenceSha256:f.manifest.evidence_sha256,
+    billIdsSha256:f.manifest.bill_ids_sha256,
+    rowCount:2,
+    sourceId,
+    attestationId:"attest-001"
+  });
+  assert.deepEqual(
+    prepareHistoryRecoveryApproval(input).approvalPayload,
+    result.approvalPayload
+  );
+});
+
+test("rejects recovery evidence for a different configured account scope",()=>{
+  const f=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:"other-demo-account",refreshState:gapState()
+  }),/RECOVERY_ACCOUNT_SCOPE_MISMATCH/);
+});
+
+test("rejects a persisted state belonging to a different stream",()=>{
+  const f=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:accountScope,
+    refreshState:gapState({streamKey:"okx_demo_fills:ETH-USDT-SWAP"})
+  }),/RECOVERY_STREAM_STATE_MISMATCH/);
+});
+
+test("rejects RUNNING and COMPLETE streams instead of preparing approval",()=>{
+  for(const status of ["RUNNING","COMPLETE"]){
+    const f=fixture();
+    assert.throws(()=>prepareHistoryRecoveryApproval({
+      ...f,expectedAccountScope:accountScope,refreshState:gapState({status})
+    }),/RECOVERY_GAP_STATE_REQUIRED/);
+  }
+});
+
+test("requires the evidence lower bound and target to match the last successful watermark",()=>{
+  const f=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:accountScope,
+    refreshState:gapState({lastSuccessfulHighWaterBillId:"99"})
+  }),/RECOVERY_LOWER_BOUND_MISMATCH/);
+  const g=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...g,expectedAccountScope:accountScope,
+    refreshState:gapState({targetHighWaterBillId:"99"})
+  }),/RECOVERY_TARGET_HIGH_WATER_MISMATCH/);
+});
+
+test("requires the evidence upper bound to match the persisted gap cursor",()=>{
+  const f=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:accountScope,
+    refreshState:gapState({inProgressAfterBillId:"103"})
+  }),/RECOVERY_GAP_CURSOR_MISMATCH/);
+});
+
+test("maps account-bills evidence to the separate persisted USDT stream",()=>{
+  const f=fixture();
+  const rows=[
+    {billId:"302",ccy:"USDT",ts:"1799999999000",type:"1",subType:"2",balChg:"-2.5"},
+    {billId:"301",ccy:"USDT",ts:"1799999998000",type:"1",subType:"3",balChg:"2.5"}
+  ];
+  f.manifest.stream_key="account-bills:USDT";
+  f.trustedSources[0].streams.push("account-bills:USDT");
+  f.manifest.scope={instrument:null,currency:"USDT"};
+  f.manifest.coverage={from_bill_id_exclusive:"300",to_bill_id_inclusive:"302"};
+  replaceRecords(f,rows);
+  const result=prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:accountScope,
+    refreshState:{
+      streamKey:"okx_demo_account_bills:USDT",
+      lastSuccessfulHighWaterBillId:"300",
+      targetHighWaterBillId:"300",
+      inProgressAfterBillId:"302",
+      status:"HISTORY_GAP"
+    }
+  });
+  assert.equal(result.approvalPayload.streamKey,"okx_demo_account_bills:USDT");
+  assert.equal(result.authorizedForRecovery,false);
 });
