@@ -102,7 +102,7 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
       }, 0);
       for (const row of [...liquidationRows, ...adlRows]) {
         if (row?.instId !== instrumentId || typeof row.uTime !== "string" ||
-            !/^\\d{13}$/.test(row.uTime)) fail("LIQUIDATION_POSITION_HISTORY_INVALID");
+            !/^\d{13}$/.test(row.uTime)) fail("LIQUIDATION_POSITION_HISTORY_INVALID");
       }
       positionHistoryEvidence[instrumentId] = Object.freeze({
         liquidationPositionCount: liquidationRows.length,
