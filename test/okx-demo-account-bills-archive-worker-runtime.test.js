@@ -43,9 +43,20 @@ test("fails closed without Demo mode or dedicated namespace binding", () => {
   const { env } = environment();
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_MODE: "live" }), /DEMO_MODE_REQUIRED/);
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ACCOUNT_BILLS_ARCHIVE: undefined }), /ARCHIVE_DURABLE_OBJECT_BINDING_REQUIRED/);
-  assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS: "archive.okx.com" }), /ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED/);
+  const invalidAllowlist = environment();
+  invalidAllowlist.env.OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS = "archive.okx.com";
+  assert.throws(() => createOkxDemoAccountBillsArchiveRuntime(invalidAllowlist.env), /ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED/);
+  assert.deepEqual(invalidAllowlist.calls, []);
 });
 
+test("rejects missing Preview credentials before Durable Object access", () => {
+  for (const name of ["OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE"]) {
+    const { env, calls } = environment();
+    delete env[name];
+    assert.throws(() => createOkxDemoAccountBillsArchiveRuntime(env), /OKX_DEMO_CREDENTIALS_REQUIRED/);
+    assert.deepEqual(calls, []);
+  }
+});
 
 test("checkAndStage downloads, WebCrypto-validates, and atomically stages READY archive outside trading ledger", async () => {
   const { env, calls } = environment();

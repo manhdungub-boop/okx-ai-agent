@@ -20,20 +20,31 @@ function quarterBounds(year, quarter) {
 function parseCsv(text) {
   if (typeof text !== "string" || !text.length) fail("ARCHIVE_CSV_EMPTY");
   const rows = [];
-  let row = [], field = "", quoted = false;
+  let row = [], field = "", quoted = false, closedQuote = false;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quoted) {
       if (ch === '"' && text[i + 1] === '"') { field += '"'; i += 1; }
-      else if (ch === '"') quoted = false;
+      else if (ch === '"') { quoted = false; closedQuote = true; }
       else field += ch;
-    } else if (ch === '"' && field.length === 0) quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
+    } else if (closedQuote) {
+      if (ch === ",") { row.push(field); field = ""; closedQuote = false; }
+      else if (ch === "\n") {
+        row.push(field); rows.push(row); row = []; field = ""; closedQuote = false;
+      } else if (ch === "\r" && text[i + 1] === "\n") {
+        row.push(field); rows.push(row); row = []; field = ""; closedQuote = false; i += 1;
+      } else fail("ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID");
+    } else if (ch === '"') {
+      if (field.length !== 0) fail("ARCHIVE_CSV_QUOTE_POSITION_INVALID");
+      quoted = true;
+    } else if (ch === ",") { row.push(field); field = ""; }
     else if (ch === "\n") { row.push(field.replace(/\r$/, "")); rows.push(row); row = []; field = ""; }
-    else field += ch;
+    else if (ch === "\r" && text[i + 1] === "\n") {
+      row.push(field); rows.push(row); row = []; field = ""; i += 1;
+    } else field += ch;
   }
   if (quoted) fail("ARCHIVE_CSV_UNCLOSED_QUOTE");
-  if (field.length || row.length) { row.push(field.replace(/\r$/, "")); rows.push(row); }
+  if (field.length || row.length || closedQuote) { row.push(field.replace(/\r$/, "")); rows.push(row); }
   while (rows.length && rows.at(-1).every(value => value === "")) rows.pop();
   if (rows.length < 1) fail("ARCHIVE_CSV_EMPTY");
   const headers = rows.shift().map(value => value.trim());
