@@ -9,8 +9,8 @@ function quarterBounds(year, quarter) {
       !["Q1", "Q2", "Q3", "Q4"].includes(quarter)) fail("INVALID_ARCHIVE_QUARTER");
   const month = (Number(quarter.slice(1)) - 1) * 3;
   const quarterStart = Date.UTC(year, month, 1);
+  const start = Math.max(quarterStart, Date.UTC(2021, 1, 1));
   const end = Date.UTC(year, month + 3, 1);
-  if (start < Date.UTC(2021, 1, 1)) fail("ARCHIVE_BEFORE_SUPPORTED_START");
   const now = new Date();
   const currentQuarterStart = Date.UTC(now.getUTCFullYear(), Math.floor(now.getUTCMonth() / 3) * 3, 1);
   if (start >= currentQuarterStart) fail("CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE");
