@@ -1052,7 +1052,15 @@ export class SqliteStrategyLedger {
              typeof row.subType!=="string"||!/^\d+$/.test(row.subType)||
              typeof row.balChg!=="string"||!Number.isFinite(Number(row.balChg)))
             throw new Error("RECOVERY_ACCOUNT_BILL_INVALID");
-          insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),JSON.stringify(row));
+          const rawJson=JSON.stringify(row);
+          const existing=this.#db.prepare("SELECT raw_json FROM okx_demo_account_bills WHERE bill_id=?").get(row.billId);
+          if(existing) {
+            const canonical=value=>JSON.stringify(Object.keys(value).sort().map(key=>[key,value[key]]));
+            if(canonical(JSON.parse(existing.raw_json))!==canonical(row))
+              throw new Error("RECOVERY_ACCOUNT_BILL_PAYLOAD_MISMATCH");
+            continue;
+          }
+          insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
         }
       } else {
         const match=state.streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
