@@ -96,7 +96,9 @@ export function createOkxDemoHistoryRecoveryService({
       });
     },
 
-    async approve({ticketId,approvalIdempotencyKey,manifest,evidenceBytes,request,confirmationPhrase}={}) {
+    async approve({ticketId,approvalIdempotencyKey,manifest:manifestInput,evidenceBytes:evidenceInput,request,confirmationPhrase}={}) {
+      const manifest=manifestInput&&typeof manifestInput==="object"?structuredClone(manifestInput):manifestInput;
+      const evidenceBytes=Buffer.isBuffer(evidenceInput)||evidenceInput instanceof Uint8Array?Buffer.from(evidenceInput):evidenceInput;
       const value=prepareEvidence({manifest,evidenceBytes});
       const principal=await verifiedPrincipal(request);
       const approvedAt=clock();
@@ -107,7 +109,12 @@ export function createOkxDemoHistoryRecoveryService({
       });
     },
 
-    async recover({ticketId,approvalIdempotencyKey,manifest,evidenceBytes,request}={}) {
+    async recover({ticketId,approvalIdempotencyKey,manifest:manifestInput,evidenceBytes:evidenceInput,request}={}) {
+      // Snapshot caller-owned evidence before the first await so the approval
+      // fingerprint, signature validation, parsed rows and attestation all
+      // refer to exactly the same immutable input bytes and manifest.
+      const manifest=manifestInput&&typeof manifestInput==="object"?structuredClone(manifestInput):manifestInput;
+      const evidenceBytes=Buffer.isBuffer(evidenceInput)||evidenceInput instanceof Uint8Array?Buffer.from(evidenceInput):evidenceInput;
       const value=prepareEvidence({manifest,evidenceBytes});
       const principal=await verifiedPrincipal(request);
       const validation=validateHistoryRecoveryEvidence({
