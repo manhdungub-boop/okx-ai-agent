@@ -102,7 +102,9 @@ test("defaults Demo Preview ticket checks to the isolated futures risk engine", 
     getRiskState: async () => ({
       mode: "demo", source: "OKX_DEMO_RECONCILIATION", readOnly: true,
       equityUsdt: 50, openPositions: [],
-      dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0, strategyDrawdownUsdt: 0
+      dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0, strategyDrawdownUsdt: 0,
+      positionsHistoryRefresh: {"mode":"demo","readOnly":true,"status":"REFRESHED","complete":true,"historyGap":false,"streams":[{"instId":"BTC-USDT-SWAP","status":"REFRESHED","complete":true,"historyGap":false,"highWaterUTime":"1800000000000"},{"instId":"ETH-USDT-SWAP","status":"REFRESHED","complete":true,"historyGap":false,"highWaterUTime":"1800000000000"}]},
+      pnlReconciliation: {"mode":"demo","readOnly":true,"status":"RECONCILED_COMPLETE","riskEngineEligible":true,"positionsHistoryComplete":true,"pnlImportComplete":true,"instruments":[{"instrumentId":"BTC-USDT-SWAP","matchedWithinTolerance":true,"exchangeComponentConsistency":true},{"instrumentId":"ETH-USDT-SWAP","matchedWithinTolerance":true,"exchangeComponentConsistency":true}]}
     }),
     clock: () => at
   });
