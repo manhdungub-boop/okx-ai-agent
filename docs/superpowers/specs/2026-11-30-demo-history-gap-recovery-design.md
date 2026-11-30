@@ -50,3 +50,17 @@ A valid preflight is not authorization. No method in this increment may clear HI
 - Wrong account, stream, environment, state, lower/upper bound, or invalid signature/digest is rejected.
 - Repeated calls with identical inputs yield identical payloads.
 - No ledger mutation or recovery authorization is performed.
+
+## SQLite transaction boundary (mandatory)
+
+The existing `SqliteApprovalLedger` and `SqliteStrategyLedger` each own a separate `DatabaseSync` connection. Even if configured with the same filename, separate connections do not provide one transaction spanning approval consumption and recovery writes. Therefore the current generic `ApprovalGate.approve()` followed by an importer call is not an acceptable recovery protocol.
+
+Before any recovery write path is implemented:
+
+- Recovery ticket state and append-only recovery approval audit must be available through the same `DatabaseSync` connection that owns the strategy ledger, or through a single dedicated recovery ledger connection that owns all affected tables.
+- A recovery-specific commit operation must begin one `BEGIN IMMEDIATE` transaction, re-read the exact `HISTORY_GAP` state/revision, verify the ticket is unused/unexpired and its fingerprint matches the approved evidence+import payload, then consume the ticket, insert typed source rows/events, append immutable recovery attestation, preserve gap audit, and advance only the intended stream watermark before one COMMIT.
+- No approval ticket may be consumed in a separate transaction before the recovery commit. No callback may silently open a second SQLite connection or nested transaction.
+- Any failed check or injected crash before COMMIT must roll back ticket consumption, rows/events, attestation, state and cursor together. A retry with the same idempotency key must either return the already committed recovery result or fail without partial effects.
+- The authenticated reviewer principal must be produced by the server-side OIDC boundary; the transaction method must not accept a client-supplied principal or trust a caller-supplied `approvedBy` outside that boundary.
+
+This is an explicit blocker, not a completed capability. Keep recovery disabled until the shared-connection transaction and its crash/replay/concurrency tests exist and receive independent review.
