@@ -52,8 +52,12 @@ test("rejects quotes in unquoted fields and characters after a closing quote", (
     'billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,"-0.1"x,USDT'
   ];
   for (const value of malformed) {
+    const fileBytes = new TextEncoder().encode(value);
     assert.throws(() => validateOkxDemoAccountBillsArchive({
-      ...base, fileBytes: new TextEncoder().encode(value)
+      ...base, fileBytes
+    }), /ARCHIVE_CSV_QUOTE_POSITION_INVALID|ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID/);
+    assert.rejects(() => validateWorkerArchive({
+      ...base, fileBytes, cryptoProvider: webcrypto
     }), /ARCHIVE_CSV_QUOTE_POSITION_INVALID|ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID/);
   }
 });
