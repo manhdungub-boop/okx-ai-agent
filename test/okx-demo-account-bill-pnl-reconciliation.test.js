@@ -191,3 +191,36 @@ test("does not claim fee or PnL component reconciliation when fill evidence is a
   assert.ok(result.unresolved.some(x=>x.reason==="NORMALIZED_PNL_EVENT_MISSING"));
   assert.equal(result.riskEngineEligible,false);
 });
+
+
+test("tracks nonzero interest field coverage separately without claiming independent accrued-interest reconciliation",()=>{
+  const interestBill={...bill(505,1,11,"BTC-USDT-SWAP",-0.03),interest:"-0.03",fee:"0",pnl:"0"};
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",
+    ledger:makeLedger({rows:[bill(101,2,5,"BTC-USDT-SWAP",-0.12),bill(202,8,173,"ETH-USDT-SWAP",0.03),interestBill]}),
+    billClassification:{...classification,items:[
+      ...classification.items,
+      {billId:"505",classification:"TRANSFER_NON_PNL",pnlTreatment:"EXCLUDE_FROM_TRADING_PNL",interestAmountUsdt:-0.03}
+    ]}
+  });
+  assert.equal(result.interestComponentMatchCount,1);
+  assert.equal(result.interestComponentMatches[0].interestUsdt,-0.03);
+  assert.equal(result.interestComponentMatches[0].status,"RAW_BILL_FIELD_COVERAGE_ONLY_NOT_INDEPENDENT_SOURCE_RECONCILIATION");
+  assert.equal(result.interestReconciliationStatus,"RAW_BILL_FIELD_COVERAGE_ONLY_NOT_INDEPENDENT_SOURCE_RECONCILIATION");
+  assert.equal(result.riskEngineEligible,false);
+});
+
+test("fails closed when raw bill interest is missing from or differs from classifier evidence",()=>{
+  const interestBill={...bill(505,1,11,"BTC-USDT-SWAP",-0.03),interest:"-0.03"};
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",
+    ledger:makeLedger({rows:[bill(101,2,5,"BTC-USDT-SWAP",-0.12),bill(202,8,173,"ETH-USDT-SWAP",0.03),interestBill]}),
+    billClassification:{...classification,items:[
+      ...classification.items,
+      {billId:"505",classification:"TRANSFER_NON_PNL",pnlTreatment:"EXCLUDE_FROM_TRADING_PNL",interestAmountUsdt:-0.02}
+    ]}
+  });
+  assert.ok(result.unresolved.some(x=>x.billId==="505"&&x.reason==="ACCOUNT_BILL_INTEREST_FIELD_CLASSIFICATION_MISMATCH"));
+  assert.equal(result.interestComponentMatchCount,0);
+  assert.equal(result.riskEngineEligible,false);
+});
