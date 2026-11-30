@@ -91,7 +91,8 @@ export function prepareOkxDemoSwapLimitOrder({
       attachAlgoClientOrderId === clientOrderId) fail("CLIENT_ORDER_ID_INVALID");
 
   for (const [value, code] of [
-    [contracts, "CONTRACT_SIZE_INVALID"], [entryPrice, "ENTRY_PRICE_INVALID"],\n    [markPrice, "MARK_PRICE_INVALID"],
+    [contracts, "CONTRACT_SIZE_INVALID"], [entryPrice, "ENTRY_PRICE_INVALID"],
+    [markPrice, "MARK_PRICE_INVALID"],
     [stopLossPrice, "STOP_LOSS_INVALID"], [takeProfitPrice, "TAKE_PROFIT_INVALID"],
     [instrument.ctVal, "CONTRACT_VALUE_INVALID"], [instrument.lotSz, "LOT_SIZE_INVALID"],
     [instrument.minSz, "MIN_SIZE_INVALID"], [instrument.tickSz, "TICK_SIZE_INVALID"]
@@ -115,7 +116,8 @@ export function prepareOkxDemoSwapLimitOrder({
     fail("SHORT_PROTECTIVE_PRICE_ORDER_INVALID");
   }
 
-  const exposurePrice = compareDecimal(markPrice, entryPrice, "MARK_PRICE_INVALID") > 0 ? markPrice : entryPrice;\n  const maxNotional = typeof maxNotionalUsdt === "number" && Number.isFinite(maxNotionalUsdt)
+  const exposurePrice = compareDecimal(markPrice, entryPrice, "MARK_PRICE_INVALID") > 0 ? markPrice : entryPrice;
+  const maxNotional = typeof maxNotionalUsdt === "number" && Number.isFinite(maxNotionalUsdt)
     ? String(maxNotionalUsdt) : maxNotionalUsdt;
   if (typeof maxNotional !== "string" ||
       !productWithinLimit([contracts, instrument.ctVal, exposurePrice], maxNotional, "NOTIONAL_LIMIT_INVALID")) {
@@ -150,7 +152,8 @@ export function prepareOkxDemoSwapLimitOrder({
       mode: "demo",
       orderType: "limit",
       marginMode: "isolated",
-      notionalUsdt: notional,\n      notionalPriceSource: exposurePrice === markPrice ? "MARK_OR_GREATER" : "LIMIT_PRICE_OR_GREATER",
+      notionalUsdt: notional,
+      notionalPriceSource: exposurePrice === markPrice ? "MARK_OR_GREATER" : "LIMIT_PRICE_OR_GREATER",
       maxNotionalUsdt,
       protectionActivation: "AFTER_PARENT_ORDER_FILLED",
       submissionAuthorized: false
