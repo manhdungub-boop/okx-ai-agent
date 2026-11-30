@@ -60,7 +60,7 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
   const classifiedBillIds = new Set();
   const duplicateClassificationIds = new Set();
   for (const bill of billClassification.items) {
-    if (!bill || typeof bill.billId !== "string" || !/^\\d{1,24}$/.test(bill.billId)) {
+    if (!bill || typeof bill.billId !== "string" || !/^\d{1,24}$/.test(bill.billId)) {
       unresolved.push({ billId: bill?.billId ?? null, reason: "CLASSIFICATION_BILL_ID_INVALID" });
       continue;
     }
@@ -80,7 +80,7 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
     });
   }
   for (const bill of billClassification.items) {
-    if (!bill || typeof bill.billId !== "string" || !/^\\d{1,24}$/.test(bill.billId) ||
+    if (!bill || typeof bill.billId !== "string" || !/^\d{1,24}$/.test(bill.billId) ||
         duplicateClassificationIds.has(bill.billId) || !rawByBillId.has(bill.billId)) continue;
     const source = SOURCE_BY_CLASSIFICATION[bill.classification];
     if (!source) {
