@@ -52,6 +52,8 @@ test("Cloudflare Worker import graph contains no Node.js builtin dependencies", 
   assert.ok(graph.has(ENTRY));
   assert.ok(graph.has(resolve(ROOT, "src/okx-demo-worker.js")));
   assert.ok(graph.has(resolve(ROOT, "src/okx-demo-snapshot-sync.js")));
+  assert.ok(graph.has(resolve(ROOT, "src/okx-demo-account-bills-archive-worker-runtime.js")));
+  assert.ok(graph.has(resolve(ROOT, "src/okx-demo-account-bills-archive-worker-client.js")));
 });
 
 test("Cloudflare entrypoint binds the RPC adapter, not the Node test harness", () => {
