@@ -99,7 +99,7 @@ export class SqliteStrategyLedger {
     });
     const refs = new Set();
     for (const event of normalized) {
-      const key = event.source + "\\u0000" + event.sourceRef;
+      const key = event.source + "\u0000" + event.sourceRef;
       if (refs.has(key)) throw new Error("IMPORT_PAGE_DUPLICATE_SOURCE_REF");
       refs.add(key);
     }
@@ -218,13 +218,12 @@ export class SqliteStrategyLedger {
 
   getPositionsHistoryBaselineHighWater(instId) {
     if (!["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(instId)) throw new Error("INSTRUMENT_NOT_ALLOWED");
-    const row = this.#db.prepare("SELECT MAX(updated_at) AS high FROM okx_demo_positions_history WHERE inst_id=?").get(instId);
-    return row?.high === null || row?.high === undefined ? null : String(row.high);
+    return this.getPositionsHistoryHighWater(instId);
   }
 
   beginPositionsHistoryRefresh({ streamKey, targetHighWaterUTime, startedAt } = {}) {
     if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
-        typeof targetHighWaterUTime !== "string" || !/^\\d{13}$/.test(targetHighWaterUTime) || !validTime(startedAt)) {
+        typeof targetHighWaterUTime !== "string" || !/^\d{13}$/.test(targetHighWaterUTime) || !validTime(startedAt)) {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_START");
     }
     return this.#transaction(() => {
@@ -270,9 +269,9 @@ export class SqliteStrategyLedger {
     const match = typeof streamKey === "string" &&
       streamKey.match(/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/);
     if (!match || !Array.isArray(records) || !validTime(committedAt) ||
-        typeof targetHighWaterUTime !== "string" || !/^\\d{13}$/.test(targetHighWaterUTime) ||
+        typeof targetHighWaterUTime !== "string" || !/^\d{13}$/.test(targetHighWaterUTime) ||
         typeof reachedTarget !== "boolean" ||
-        typeof nextAfterUTime !== "string" || !/^\\d{13}$/.test(nextAfterUTime)) {
+        typeof nextAfterUTime !== "string" || !/^\d{13}$/.test(nextAfterUTime)) {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
     }
     if ((reachedTarget && Number(nextAfterUTime) > Number(targetHighWaterUTime)) ||
@@ -283,7 +282,7 @@ export class SqliteStrategyLedger {
     const normalized = records.map(row => {
       if (!row || row.instType !== "SWAP" || row.instId !== instId || row.mgnMode !== "isolated" ||
           !validText(row.posId) || row.posId.length > 128 || typeof row.uTime !== "string" ||
-          !/^\\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime)) ||
+          !/^\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime)) ||
           Number(row.uTime) < Number(targetHighWaterUTime)) {
         throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
       }
@@ -297,7 +296,7 @@ export class SqliteStrategyLedger {
     const pageKeys = new Set();
     for (const row of normalized) {
       if (priorTime !== undefined && row.updatedAt > priorTime) throw new Error("POSITIONS_HISTORY_PAGE_ORDER_INVALID");
-      const key = row.posId + "\\u0000" + row.uTime;
+      const key = row.posId + "\u0000" + row.uTime;
       if (pageKeys.has(key)) throw new Error("POSITIONS_HISTORY_PAGE_DUPLICATE_VERSION");
       pageKeys.add(key);
       priorTime = row.updatedAt;
@@ -363,7 +362,7 @@ export class SqliteStrategyLedger {
 
   markPositionsHistoryRefreshGap({ streamKey, targetHighWaterUTime, committedAt } = {}) {
     if (typeof streamKey !== "string" || !/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
-        typeof targetHighWaterUTime !== "string" || !/^\\d{13}$/.test(targetHighWaterUTime) || !validTime(committedAt)) {
+        typeof targetHighWaterUTime !== "string" || !/^\d{13}$/.test(targetHighWaterUTime) || !validTime(committedAt)) {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_GAP");
     }
     return this.#transaction(() => {
