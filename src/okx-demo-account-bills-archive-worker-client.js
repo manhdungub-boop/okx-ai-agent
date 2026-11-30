@@ -14,7 +14,7 @@ function toBase64(bytes) {
 function validateTarget({ year, quarter, type } = {}, now) {
   if (!Number.isSafeInteger(year) || year < 2021 || year > 9999 ||
       !["Q1","Q2","Q3","Q4"].includes(quarter) ||
-      (type !== undefined && (typeof type !== "string" || !/^\\d+(?:,\\d+)*$/.test(type)))) {
+      (type !== undefined && (typeof type !== "string" || !/^\d+(?:,\d+)*$/.test(type)))) {
     fail("INVALID_ARCHIVE_QUARTER");
   }
   const month = (Number(quarter.slice(1)) - 1) * 3;
@@ -83,9 +83,9 @@ export function createOkxDemoAccountBillsArchiveWorkerClient({
         });
         if (!response || response.status !== 200 || response.ok !== true) fail("OKX_DEMO_HTTP_ERROR");
         const contentType = response.headers?.get?.("content-type") ?? "";
-        if (!/^application\\/(?:[a-z0-9.+-]+\\+)?json(?:\\s*;|$)/i.test(contentType)) fail("OKX_DEMO_CONTENT_TYPE_INVALID");
+        if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("OKX_DEMO_CONTENT_TYPE_INVALID");
         const length = response.headers?.get?.("content-length");
-        if (length != null && (!/^\\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) fail("OKX_DEMO_RESPONSE_TOO_LARGE");
+        if (length != null && (!/^\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) fail("OKX_DEMO_RESPONSE_TOO_LARGE");
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_DEMO_RESPONSE_TOO_LARGE");
         let payload;
@@ -104,7 +104,7 @@ export function createOkxDemoAccountBillsArchiveWorkerClient({
     const result = await request("POST", "/api/v5/account/bills-history-archive", body);
     if (result.data.length !== 1 || !result.data[0] ||
         !["true", "false"].includes(result.data[0].result) ||
-        typeof result.data[0].ts !== "string" || !/^\\d{13}$/.test(result.data[0].ts)) {
+        typeof result.data[0].ts !== "string" || !/^\d{13}$/.test(result.data[0].ts)) {
       fail("OKX_DEMO_ARCHIVE_REQUEST_INVALID");
     }
     return result;
