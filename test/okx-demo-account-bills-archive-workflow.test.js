@@ -8,7 +8,7 @@ function setup({requestResult="false",status="ongoing"}={}) {
   const stateStore={get:async()=>state,save:async value=>{state=value;}};
   const accountClient={
     requestAccountBillsHistoryArchive:async()=>{requests++;return {mode:"demo",readOnly:true,data:[{result:requestResult,ts:String(NOW)}]};},
-    getAccountBillsHistoryArchive:async()=>{checks++;return {mode:"demo",readOnly:true,data:[{state,...(status==="finished"?{fileHref:"https://download.example/archive.csv"}:{})}]};}
+    getAccountBillsHistoryArchive:async()=>{checks++;return {mode:"demo",readOnly:true,data:[{state:status,...(status==="finished"?{fileHref:"https://download.example/archive.csv"}:{})}]};}
   };
   return {stateStore,accountClient,counts:()=>({requests,checks}),getState:()=>state};
 }
