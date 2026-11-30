@@ -43,8 +43,16 @@ test("ledger startup migrates populated legacy refresh watermark without changin
   assert.equal(inspect.prepare("SELECT COUNT(*) AS n FROM okx_demo_positions_history_refresh_audit").get().n, 1);
   assert.equal(inspect.prepare("SELECT COUNT(*) AS n FROM okx_demo_positions_history_versions").get().n, 1);
 
-  // Cash-balance snapshot API/schema remains present after the migration.
+  // Cash-balance snapshot API/schema remains present and writable after migration.
   assert.deepEqual(ledger.getCashBalanceSnapshots(), []);
+  ledger.appendCashBalanceSnapshot({
+    snapshotId: "migration-cash-snapshot",
+    occurredAt: 1800000002000,
+    cashBalanceUsdt: 50,
+    source: "OKX_DEMO_PRIVATE_REST",
+    sourceRef: "demo-upgrade-test"
+  });
+  assert.equal(ledger.getCashBalanceSnapshots()[0].cashBalanceUsdt, 50);
   inspect.close();
   ledger.close();
 
