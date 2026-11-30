@@ -60,6 +60,9 @@ test("service prepares evidence-bound ticket, requires verified reviewer, then c
   await assert.rejects(()=>f.service.approve({ticketId:ticket.ticketId,
    approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,
    request:"attacker",confirmationPhrase:"RECOVER DEMO HISTORY GAP"}),/RECOVERY_REVIEWER_AUTHENTICATION_REQUIRED/);
+  await assert.rejects(()=>f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:"attacker-selected-key-0001",manifest,evidenceBytes,
+   request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"}),/RECOVERY_APPROVAL_KEY_MISMATCH/);
   await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
    manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
   const result=await f.service.recover({ticketId:ticket.ticketId,
@@ -97,6 +100,24 @@ test("recover uses a private evidence snapshot across reviewer authentication",a
    evidenceBytes:mutableBytes,request:"mutate-on-auth"});
   assert.equal(result.status,"COMPLETE");
   assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument).lastSuccessfulHighWaterBillId,"102");
+ }finally{f.close();}
+});
+
+test("service imports valid signed UTF-8 BOM evidence consistently",async()=>{
+ const f=fixture();try{
+  const bomEvidence=Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),evidenceBytes]);
+  const unsigned={...manifest,evidence_sha256:hash(bomEvidence)};
+  delete unsigned.signature;
+  const bomManifest={...unsigned,signature:{algorithm:"Ed25519",key_id:"archive-key-1",
+   value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),privateKey).toString("base64")}};
+  const ticket=f.service.prepare({manifest:bomManifest,evidenceBytes:bomEvidence});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest:bomManifest,evidenceBytes:bomEvidence,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const result=await f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest:bomManifest,
+   evidenceBytes:bomEvidence,request:"valid-reviewer"});
+  assert.equal(result.status,"COMPLETE");
  }finally{f.close();}
 });
 
