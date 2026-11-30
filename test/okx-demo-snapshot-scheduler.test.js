@@ -181,3 +181,31 @@ test("scheduler awaits asynchronous Durable Object ledger reads", async () => {
   assert.equal((await scheduler.runDue()).status, "NOT_DUE");
   baseLedger.close(); clean(temp);
 });
+
+
+test("local scheduler guard resets even when Durable Object lease release fails", async () => {
+  const temp = setup(); const baseLedger = temp.open(); const calls = [];
+  let failRelease = true;
+  const ledger = {
+    getEvents: async input => baseLedger.getEvents(input),
+    getCashBalanceSnapshots: async input => baseLedger.getCashBalanceSnapshots(input),
+    appendEquitySnapshot: input => baseLedger.appendEquitySnapshot(input),
+    appendCashBalanceSnapshot: input => baseLedger.appendCashBalanceSnapshot(input),
+    claimSnapshotRun: async () => ({ claimed: true }),
+    releaseSnapshotRun: async () => {
+      if (failRelease) {
+        failRelease = false;
+        throw new Error("LEASE_RELEASE_UNAVAILABLE");
+      }
+      return true;
+    }
+  };
+  const scheduler = createOkxDemoSnapshotScheduler({
+    mode: "demo", accountClient: client(calls), ledger,
+    clock: () => start + 1000
+  });
+  await assert.rejects(() => scheduler.runDue(), /LEASE_RELEASE_UNAVAILABLE/);
+  assert.equal((await scheduler.runDue()).status, "NOT_DUE");
+  assert.equal(calls.length, 2);
+  baseLedger.close(); clean(temp);
+});
