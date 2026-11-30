@@ -13,10 +13,13 @@ const proposal = {
   limitPrice: 100, stopLossPrice: 90, takeProfitPrice: 120,
   marketDataTimestamp: now
 };
+const historyProof = {mode:"demo",readOnly:true,status:"REFRESHED",complete:true,historyGap:false,streams:["BTC-USDT-SWAP","ETH-USDT-SWAP"].map(instId=>({instId,status:"REFRESHED",complete:true,historyGap:false,highWaterUTime:"1800000000000"}))};
+const pnlProof = {mode:"demo",readOnly:true,status:"RECONCILED_COMPLETE",riskEngineEligible:true,positionsHistoryComplete:true,pnlImportComplete:true,instruments:["BTC-USDT-SWAP","ETH-USDT-SWAP"].map(instrumentId=>({instrumentId,matchedWithinTolerance:true,exchangeComponentConsistency:true}))};
 const riskState = {
   mode: "demo", source: "OKX_DEMO_RECONCILIATION", readOnly: true,
   equityUsdt: 50, dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0,
-  strategyDrawdownUsdt: 0, openPositions: []
+  strategyDrawdownUsdt: 0, openPositions: [],
+  positionsHistoryRefresh: historyProof, pnlReconciliation: pnlProof
 };
 
 async function fixture({ authenticated = true, state = riskState, evaluateRisk, policy, demoPerformance } = {}) {

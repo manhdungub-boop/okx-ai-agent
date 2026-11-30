@@ -50,6 +50,32 @@ export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLI
     return deny("STRATEGY_RISK_METRICS_REQUIRED");
   }
 
+  // A PnL match alone is not proof of complete exchange history. Until both
+  // independently audited proofs exist, Futures proposals remain ineligible.
+  const history = s.positionsHistoryRefresh;
+  if (!history || history.mode !== "demo" || history.readOnly !== true ||
+      history.status !== "REFRESHED" || history.complete !== true ||
+      history.historyGap !== false ||
+      !Array.isArray(history.streams) ||
+      !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].every(instId =>
+        history.streams.some(stream => stream?.instId === instId &&
+          stream.status === "REFRESHED" && stream.complete === true &&
+          stream.historyGap === false &&
+          typeof stream.highWaterUTime === "string" && /^\d{13}$/.test(stream.highWaterUTime)))) {
+    return deny("POSITIONS_HISTORY_COMPLETENESS_REQUIRED");
+  }
+  const pnl = s.pnlReconciliation;
+  if (!pnl || pnl.mode !== "demo" || pnl.readOnly !== true ||
+      pnl.status !== "RECONCILED_COMPLETE" || pnl.riskEngineEligible !== true ||
+      pnl.positionsHistoryComplete !== true || pnl.pnlImportComplete !== true ||
+      !Array.isArray(pnl.instruments) ||
+      !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].every(instId =>
+        pnl.instruments.some(item => item?.instrumentId === instId &&
+          item.matchedWithinTolerance === true &&
+          item.exchangeComponentConsistency === true))) {
+    return deny("PNL_RECONCILIATION_COMPLETENESS_REQUIRED");
+  }
+
   if (!policy.allowedInstruments.includes(p.instrumentId)) return deny("INSTRUMENT_NOT_ALLOWED");
   if (!policy.allowedSides.includes(p.side)) return deny("SIDE_NOT_ALLOWED");
   if (!policy.allowedOrderTypes.includes(p.orderType)) return deny("ORDER_TYPE_NOT_ALLOWED");

@@ -6,7 +6,9 @@ const now = 1_800_000_000_000;
 const state = {
   mode: "demo", source: "OKX_DEMO_RECONCILIATION", readOnly: true,
   equityUsdt: 50, openPositions: [],
-  dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0, strategyDrawdownUsdt: 0
+  dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0, strategyDrawdownUsdt: 0,
+  positionsHistoryRefresh: {"mode":"demo","readOnly":true,"status":"REFRESHED","complete":true,"historyGap":false,"streams":[{"instId":"BTC-USDT-SWAP","status":"REFRESHED","complete":true,"historyGap":false,"highWaterUTime":"1800000000000"},{"instId":"ETH-USDT-SWAP","status":"REFRESHED","complete":true,"historyGap":false,"highWaterUTime":"1800000000000"}]},
+  pnlReconciliation: {"mode":"demo","readOnly":true,"status":"RECONCILED_COMPLETE","riskEngineEligible":true,"positionsHistoryComplete":true,"pnlImportComplete":true,"instruments":[{"instrumentId":"BTC-USDT-SWAP","matchedWithinTolerance":true,"exchangeComponentConsistency":true},{"instrumentId":"ETH-USDT-SWAP","matchedWithinTolerance":true,"exchangeComponentConsistency":true}]}
 };
 const long = {
   instrumentId: "BTC-USDT-SWAP", side: "long", orderType: "limit", marginMode: "isolated",
@@ -32,6 +34,17 @@ test("fails closed when risk-state provenance or strategy loss metrics are missi
   assert.equal(evaluateFuturesProposal(long, { ...state, source: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "UNTRUSTED_RISK_STATE");
   const { dailyRealizedLossUsdt, ...missing } = state;
   assert.equal(evaluateFuturesProposal(long, missing, DEFAULT_FUTURES_POLICY, now).reasons[0], "STRATEGY_RISK_METRICS_REQUIRED");
+});
+
+test("fails closed when either exchange-history completeness proof is absent or incomplete", () => {
+  assert.equal(evaluateFuturesProposal(long, { ...state, positionsHistoryRefresh: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "POSITIONS_HISTORY_COMPLETENESS_REQUIRED");
+  assert.equal(evaluateFuturesProposal(long, { ...state, pnlReconciliation: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "PNL_RECONCILIATION_COMPLETENESS_REQUIRED");
+  assert.equal(evaluateFuturesProposal(long, { ...state, positionsHistoryRefresh: {
+    ...state.positionsHistoryRefresh, historyGap: true
+  } }, DEFAULT_FUTURES_POLICY, now).reasons[0], "POSITIONS_HISTORY_COMPLETENESS_REQUIRED");
+  assert.equal(evaluateFuturesProposal(long, { ...state, pnlReconciliation: {
+    ...state.pnlReconciliation, status: "MATCHED_NOT_PROOF_OF_COMPLETENESS"
+  } }, DEFAULT_FUTURES_POLICY, now).reasons[0], "PNL_RECONCILIATION_COMPLETENESS_REQUIRED");
 });
 
 test("rejects daily, weekly and drawdown stops", () => {
