@@ -3,11 +3,14 @@ const API_BASE="https://openapi.okx.com", DEMO_HEADER="1", ALLOWED=["BTC-USDT-SW
 function fail(code){throw new Error(code);}
 function timestamp(clock){const d=new Date(clock());if(!Number.isFinite(d.getTime()))fail("INVALID_CLOCK");return d.toISOString();}
 function sign(secret,t,path){return createHmac("sha256",secret).update(t+"GET"+path).digest("base64");}
-async function requestJson(ctx,path){
+async function requestJson(ctx,path,{method="GET",body}={}){
  const t=timestamp(ctx.clock), controller=new AbortController(); let timer;
+ const bodyText=body===undefined?"":JSON.stringify(body);
  try{
   const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error("OKX_DEMO_REQUEST_TIMEOUT"));},ctx.timeoutMs);});
-  const response=await Promise.race([ctx.fetchImpl(API_BASE+path,{method:"GET",headers:{accept:"application/json","OK-ACCESS-KEY":ctx.apiKey,"OK-ACCESS-SIGN":sign(ctx.secretKey,t,path),"OK-ACCESS-TIMESTAMP":t,"OK-ACCESS-PASSPHRASE":ctx.passphrase,"x-simulated-trading":DEMO_HEADER},redirect:"error",signal:controller.signal}),timeout]);
+  const headers={accept:"application/json","OK-ACCESS-KEY":ctx.apiKey,"OK-ACCESS-SIGN":createHmac("sha256",ctx.secretKey).update(t+method+path+bodyText).digest("base64"),"OK-ACCESS-TIMESTAMP":t,"OK-ACCESS-PASSPHRASE":ctx.passphrase,"x-simulated-trading":DEMO_HEADER};
+  if(body!==undefined)headers["content-type"]="application/json";
+  const response=await Promise.race([ctx.fetchImpl(API_BASE+path,{method,headers,...(body===undefined?{}:{body:bodyText}),redirect:"error",signal:controller.signal}),timeout]);
   if(!response||response.status!==200||response.ok!==true)fail("OKX_DEMO_HTTP_ERROR");
   const len=response.headers?.get?.("content-length");if(len!=null){const n=Number(len);if(!Number.isSafeInteger(n)||n<0||n>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");}
   if(!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(response.headers?.get?.("content-type")??""))fail("OKX_DEMO_CONTENT_TYPE_INVALID");
@@ -136,6 +139,28 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   }
   return tagged(data);
  }
+ async function requestAccountBillsHistoryArchive({year,quarter,type}={}){
+  if(!Number.isSafeInteger(year)||year<2021||year>9999||!["Q1","Q2","Q3","Q4"].includes(quarter))fail("INVALID_ARCHIVE_QUARTER");
+  const month=(Number(quarter.slice(1))-1)*3;
+  const start=Math.max(Date.UTC(year,month,1),Date.UTC(2021,1,1));
+  const currentQuarterStart=Date.UTC(new Date(ctx.clock()).getUTCFullYear(),Math.floor(new Date(ctx.clock()).getUTCMonth()/3)*3,1);
+  if(start>=currentQuarterStart)fail("CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE");
+  if(type!==undefined&&(typeof type!=="string"||!/^\\d+(?:,\\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
+  const body={year:String(year),quarter,...(type===undefined?{}:{type})};
+  const data=await requestJson(ctx,"/api/v5/account/bills-history-archive",{method:"POST",body});
+  if(data.length!==1||!data[0]||!["true","false"].includes(data[0].result)||typeof data[0].ts!=="string"||!/^\\d{13}$/.test(data[0].ts))fail("OKX_DEMO_ARCHIVE_REQUEST_INVALID");
+  return tagged(data);
+ }
+ async function getAccountBillsHistoryArchive({year,quarter,type}={}){
+  if(!Number.isSafeInteger(year)||year<2021||year>9999||!["Q1","Q2","Q3","Q4"].includes(quarter))fail("INVALID_ARCHIVE_QUARTER");
+  if(type!==undefined&&(typeof type!=="string"||!/^\\d+(?:,\\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
+  const params=new URLSearchParams({year:String(year),quarter});
+  if(type!==undefined)params.set("type",type);
+  const data=await requestJson(ctx,"/api/v5/account/bills-history-archive?"+params);
+  if(data.length!==1||!data[0]||!["finished","ongoing","failed"].includes(data[0].state))fail("OKX_DEMO_ARCHIVE_STATUS_INVALID");
+  if(data[0].state==="finished"&&(typeof data[0].fileHref!=="string"||!data[0].fileHref))fail("OKX_DEMO_ARCHIVE_LINK_MISSING");
+  return tagged(data);
+ }
  async function getLeverageInfo(instId){if(!ALLOWED.includes(instId))fail("INSTRUMENT_NOT_ALLOWED");const q=new URLSearchParams({instId,mgnMode:"isolated"});const data=await requestJson(ctx,"/api/v5/account/leverage-info?"+q);if(!data.length||data.some(r=>!r||r.instId!==instId||r.mgnMode!=="isolated"||!["long","short","net"].includes(r.posSide)))fail("OKX_DEMO_LEVERAGE_INFO_INVALID");return tagged(data);}
- return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getFundingBillsHistory,getAccountBillsHistory,getAccountBillSubtypes,getAccountPositionRisk,getAccountConfig,getLeverageInfo});
+ return Object.freeze({getBalance,getPositions,getPositionsHistory,getFillsHistory,getFundingBillsHistory,getAccountBillsHistory,getAccountBillSubtypes,getAccountPositionRisk,getAccountConfig,getLeverageInfo,requestAccountBillsHistoryArchive,getAccountBillsHistoryArchive});
 }
