@@ -40,6 +40,19 @@ function compareDecimal(a, b, code) {
   return av < bv ? -1 : av > bv ? 1 : 0;
 }
 
+function productWithinLimit(values, limit, code) {
+  const parts = values.map(value => decimalParts(value, code));
+  const product = parts.reduce((total, part) =>
+    total * (part.whole * (10n ** BigInt(part.scale)) +
+      BigInt(part.fraction.padEnd(part.scale, "0") || "0")), 1n);
+  const productScale = parts.reduce((total, part) => total + part.scale, 0);
+  const cap = decimalParts(limit, code);
+  const capValue = cap.whole * (10n ** BigInt(cap.scale)) +
+    BigInt(cap.fraction.padEnd(cap.scale, "0") || "0");
+  return product * (10n ** BigInt(cap.scale)) <=
+    capValue * (10n ** BigInt(productScale));
+}
+
 function freezeDeep(value) {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const item of Object.values(value)) freezeDeep(item);
@@ -68,6 +81,7 @@ export function prepareOkxDemoSwapLimitOrder({
 
   if (!ALLOWED.has(instrumentId) || instrument.instrumentId !== instrumentId ||
       instrument.instType !== "SWAP" || instrument.ctType !== "linear" ||
+      instrument.ctValCcy !== instrumentId.split("-")[0] ||
       instrument.settleCcy !== "USDT") fail("INSTRUMENT_NOT_ALLOWED_OR_UNTRUSTED");
   if (!["long", "short"].includes(direction)) fail("DIRECTION_INVALID");
   if (marginMode !== "isolated") fail("MARGIN_MODE_NOT_ALLOWED");
@@ -101,10 +115,14 @@ export function prepareOkxDemoSwapLimitOrder({
     fail("SHORT_PROTECTIVE_PRICE_ORDER_INVALID");
   }
 
+  const maxNotional = typeof maxNotionalUsdt === "number" && Number.isFinite(maxNotionalUsdt)
+    ? String(maxNotionalUsdt) : maxNotionalUsdt;
+  if (typeof maxNotional !== "string" ||
+      !productWithinLimit([contracts, instrument.ctVal, entryPrice], maxNotional, "NOTIONAL_LIMIT_INVALID")) {
+    fail("NOTIONAL_LIMIT_EXCEEDED");
+  }
   const notional = Number(contracts) * Number(instrument.ctVal) * Number(entryPrice);
-  if (!Number.isFinite(notional) || notional <= 0 ||
-      !Number.isFinite(maxNotionalUsdt) || maxNotionalUsdt <= 0 ||
-      notional > maxNotionalUsdt) fail("NOTIONAL_LIMIT_EXCEEDED");
+  if (!Number.isFinite(notional) || notional <= 0) fail("NOTIONAL_LIMIT_EXCEEDED");
 
   const body = {
     instId: instrumentId,
