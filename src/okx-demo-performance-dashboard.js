@@ -158,6 +158,8 @@ export function buildOkxDemoPerformanceDashboard({
       accountBillPnlSources: accountBillPnlReconciliation?.status ?? "NOT_PROVIDED",
       accountBillPnlMatchedCount: accountBillPnlReconciliation?.matchedCount ?? 0,
       accountBillPnlUnresolvedCount: accountBillPnlReconciliation?.unresolvedCount ?? null,
+      accountBillPnlMatchedByClassification: accountBillPnlReconciliation?.matchedByClassification ?? {},
+      liquidationAdlPositionHistoryEvidence: accountBillPnlReconciliation?.positionHistoryEvidence ?? {},
       pnlCompletenessUnresolved: pnlCompletenessEvidence?.unresolved ?? ["PNL_COMPLETENESS_EVIDENCE_NOT_PROVIDED"]
     }),
     paperTrading: paper,
