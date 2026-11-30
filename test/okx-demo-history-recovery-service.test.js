@@ -34,7 +34,7 @@ const manifest={
 const {signature,...unsigned}=manifest;
 manifest.signature={algorithm:"Ed25519",key_id:"archive-key-1",
  value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),privateKey).toString("base64")};
-function fixture(){
+function fixture({onAuthenticate=()=>{}}={}){
  const directory=mkdtempSync(join(tmpdir(),"okx-recovery-service-"));
  const filename=join(directory,"ledger.sqlite");
  const ledger=new SqliteStrategyLedger({filename});
@@ -47,7 +47,7 @@ function fixture(){
   events:gapRows.map(normalizeOkxDemoFill),cursorBillId:"101",status:"HISTORY_GAP",committedAt:11});
  let authCalls=0;
  const service=createOkxDemoHistoryRecoveryService({ledger,
-  authenticatePrincipal:async request=>{authCalls++;return request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null;},
+  authenticatePrincipal:async request=>{authCalls++;onAuthenticate(request);return request==="valid-reviewer"||request==="mutate-on-auth"?{subject:"reviewer-sub",roles:["reviewer"]}:null;},
   trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
  return {directory,ledger,service,get authCalls(){return authCalls;},close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
 }
@@ -67,6 +67,27 @@ test("service prepares evidence-bound ticket, requires verified reviewer, then c
   assert.equal(result.status,"COMPLETE");
   assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument).lastSuccessfulHighWaterBillId,"102");
   assert.equal(f.authCalls,3);
+ }finally{f.close();}
+});
+
+test("recover uses a private evidence snapshot across reviewer authentication",async()=>{
+ let mutableManifest=structuredClone(manifest);
+ let mutableBytes=Buffer.from(evidenceBytes);
+ const f=fixture({onAuthenticate:request=>{
+  if(request==="mutate-on-auth"){
+   mutableManifest.coverage.to_bill_id_inclusive="101";
+   mutableBytes.fill(0);
+  }
+ }});
+ try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const result=await f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest:mutableManifest,
+   evidenceBytes:mutableBytes,request:"mutate-on-auth"});
+  assert.equal(result.status,"COMPLETE");
+  assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument).lastSuccessfulHighWaterBillId,"102");
  }finally{f.close();}
 });
 
