@@ -17,7 +17,7 @@ const proposal = {
   instrumentId: "BTC-USDT-SWAP",
   direction: "long",
   contracts: "1",
-  entryPrice: "50000.0",
+  entryPrice: "50000.0",\n  markPrice: "50000.0",
   stopLossPrice: "49000.0",
   takeProfitPrice: "52000.0",
   clientOrderId: "demoOrder0001",
@@ -100,7 +100,7 @@ test("rejects decimal notional infinitesimally above cap without floating-point 
   assert.throws(() => prepare({
     proposal: {
       contracts: "1",
-      entryPrice: "25.00000000000000001",
+      entryPrice: "25.00000000000000001",\n      markPrice: "25.00000000000000001",
       stopLossPrice: "24.00000000000000000",
       takeProfitPrice: "26.00000000000000000"
     },
@@ -113,4 +113,11 @@ test("rejects decimal notional infinitesimally above cap without floating-point 
 
 test("rejects contract value currency that does not match the base asset", () => {
   assert.throws(() => prepare({ instrument: { ctValCcy: "USDT" } }), /INSTRUMENT_NOT_ALLOWED/);
+});
+
+
+test("uses the higher mark or limit price for conservative linear-SWAP notional", () => {
+  assert.throws(() => prepare({
+    proposal: { entryPrice: "20000.0", markPrice: "260000.0" }
+  }), /NOTIONAL_LIMIT_EXCEEDED/);
 });
