@@ -25,6 +25,8 @@ export async function syncOkxDemoAccountBills({
   if (checkpoint?.complete) {
     return Object.freeze({
       mode: "demo", readOnly: true, orderExecution: false, streamKey: STREAM,
+      historyScope: "OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS",
+      completeMeans: "PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY",
       skipped: true, reason: "ALREADY_COMPLETE", complete: true,
       pagesThisRun: 0, rowsThisRun: 0, cursorBillId: checkpoint.cursorBillId
     });
@@ -78,6 +80,8 @@ export async function syncOkxDemoAccountBills({
   const finalCheckpoint = ledger.getAccountBillsCheckpoint(STREAM);
   return Object.freeze({
     mode: "demo", readOnly: true, orderExecution: false, streamKey: STREAM,
+    historyScope: "OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS",
+    completeMeans: "PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY",
     skipped: false, pagesThisRun, rowsThisRun,
     complete: finalCheckpoint?.complete === true,
     cursorBillId: finalCheckpoint?.cursorBillId ?? null,
