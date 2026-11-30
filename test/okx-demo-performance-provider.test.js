@@ -52,9 +52,10 @@ test("composes a source-separated dashboard from durable Demo ledger without exc
   assert.equal(report.reconciliation.importIntegrity, "PASS");
   assert.equal(report.reconciliation.allImportStreamsComplete, true);
   assert.equal(report.reconciliation.pnl, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
-  assert.equal(report.reconciliation.pnlCompleteness, "IMPORT_COVERAGE_CONFIRMED_ACCOUNTING_SCOPE_UNPROVEN");
+  assert.equal(report.reconciliation.pnlCompleteness, "IMPORT_OR_RECONCILIATION_INCOMPLETE");
   assert.equal(report.riskEngineEligible, false);
   assert.ok(report.reconciliation.pnlCompletenessUnresolved.includes("EXCHANGE_ENDPOINT_RETENTION_BOUNDARY_NOT_INDEPENDENTLY_PROVEN"));
+  assert.ok(report.reconciliation.pnlCompletenessUnresolved.includes("USDT_CASH_BALANCE_RECONCILIATION_NOT_CONFIRMED"));
   assert.ok(report.attention.includes("PNL_ACCOUNTING_SCOPE_UNPROVEN"));
   assert.equal(report.reconciliation.accountBills, "CLASSIFIED_WITH_NO_PNL_IMPORT");
   assert.equal(report.reconciliation.cashBalance, "NOT_PROVIDED");
