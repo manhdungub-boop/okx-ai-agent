@@ -9,7 +9,7 @@ const accountConfig={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,da
 const leverage={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",lever:"2"}]};
 const instrument={instrumentId:"BTC-USDT-SWAP",contractType:"linear",settlementCurrency:"USDT",contractValue:0.01};
 const snapshot={instrumentId:"BTC-USDT-SWAP",markPrice:61000,marketDataTimestamp:now-500};
-const metrics={dailyRealizedLossUsdt:0.1,weeklyRealizedLossUsdt:0.2,strategyDrawdownUsdt:0.3};
+const metrics={dailyRealizedLossUsdt:0.1,weeklyRealizedLossUsdt:0.2,strategyDrawdownUsdt:0.3,positionsHistoryRefresh:{"mode":"demo","readOnly":true,"status":"REFRESHED","complete":true,"historyGap":false,"streams":[{"instId":"BTC-USDT-SWAP","status":"REFRESHED","complete":true,"historyGap":false,"highWaterUTime":"1800000000000"},{"instId":"ETH-USDT-SWAP","status":"REFRESHED","complete":true,"historyGap":false,"highWaterUTime":"1800000000000"}]},pnlReconciliation:{"mode":"demo","readOnly":true,"status":"RECONCILED_COMPLETE","riskEngineEligible":true,"positionsHistoryComplete":true,"pnlImportComplete":true,"instruments":[{"instrumentId":"BTC-USDT-SWAP","matchedWithinTolerance":true,"exchangeComponentConsistency":true},{"instrumentId":"ETH-USDT-SWAP","matchedWithinTolerance":true,"exchangeComponentConsistency":true}]}};
 function clients(overrides={}){
  const calls=[];
  const accountClient={getAccountPositionRisk:async()=>accountPositionRisk,getPositions:async()=>detailedPositions,getAccountConfig:async()=>accountConfig,getLeverageInfo:async id=>{calls.push("lev:"+id);return leverage},...overrides.accountClient};
