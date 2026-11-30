@@ -7,7 +7,7 @@ function rows(cursor) {
 }
 function targetKey({ year, quarter, type = null } = {}) {
   if (!Number.isSafeInteger(year) || year < 2021 || !["Q1","Q2","Q3","Q4"].includes(quarter) ||
-      (type !== null && typeof type !== "string")) fail("INVALID_ARCHIVE_TARGET");
+      (type !== null && (typeof type !== "string" || !/^\\d{1,10}$/.test(type)))) fail("INVALID_ARCHIVE_TARGET");
   return `${year}:${quarter}:${type ?? "all"}`;
 }
 function validateRecord(row) {

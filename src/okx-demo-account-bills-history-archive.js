@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 const MAX_ARCHIVE_BYTES = 25 * 1024 * 1024;
+const MAX_ARCHIVE_ROWS = 50000;
 const REQUIRED_COLUMNS = ["billId", "ts", "type", "subType", "balChg", "ccy"];
 function fail(code) { throw new Error(code); }
 
@@ -50,10 +51,12 @@ function parseCsv(text) {
   const headers = rows.shift().map(value => value.trim());
   if (new Set(headers).size !== headers.length ||
       REQUIRED_COLUMNS.some(column => !headers.includes(column))) fail("ARCHIVE_CSV_SCHEMA_INVALID");
-  return rows.map(values => {
+  const records = rows.map(values => {
     if (values.length !== headers.length) fail("ARCHIVE_CSV_ROW_WIDTH_INVALID");
     return Object.fromEntries(headers.map((header, index) => [header, values[index]]));
   });
+  if (records.length > MAX_ARCHIVE_ROWS) fail("ARCHIVE_ROW_COUNT_LIMIT_EXCEEDED");
+  return records;
 }
 
 /**

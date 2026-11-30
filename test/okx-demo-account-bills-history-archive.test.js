@@ -89,3 +89,17 @@ test("Workers validator requires USDT rows before writing the USDT staging ledge
   assert.equal(result.state, "VALIDATED");
   assert.equal(result.records[0].ccy, "USDT");
 });
+
+
+test("rejects archives above the 50000-row staging capacity", async () => {
+  const oversizedRows = Array.from({ length: 50001 }, (_, index) => ({
+    id: String(900000 - index)
+  }));
+  const fileBytes = csv(oversizedRows);
+  assert.throws(() => validateOkxDemoAccountBillsArchive({
+    ...base, fileBytes
+  }), /ARCHIVE_ROW_COUNT_LIMIT_EXCEEDED/);
+  await assert.rejects(() => validateWorkerArchive({
+    ...base, fileBytes, cryptoProvider: webcrypto
+  }), /ARCHIVE_ROW_COUNT_LIMIT_EXCEEDED/);
+});

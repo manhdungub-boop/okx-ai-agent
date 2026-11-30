@@ -98,3 +98,15 @@ test("USDT archive store rejects rows denominated in another currency", () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM okx_demo_archive_rows").get().n, 0);
   } finally { db.close(); }
 });
+
+
+test("archive target type must be a numeric OKX type code", () => {
+  const { store, db } = setup();
+  try {
+    assert.throws(() => store.get({ year: 2024, quarter: "Q3", type: "not-a-type" }),
+      /INVALID_ARCHIVE_TARGET/);
+    assert.throws(() => store.get({ year: 2024, quarter: "Q3", type: "12345678901" }),
+      /INVALID_ARCHIVE_TARGET/);
+    assert.equal(store.get({ year: 2024, quarter: "Q3", type: "2" }), null);
+  } finally { db.close(); }
+});
