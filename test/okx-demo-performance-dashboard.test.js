@@ -12,6 +12,7 @@ const integrity = {
 const pnl = { mode: "demo", readOnly: true, status: "MATCHED_NOT_PROOF_OF_COMPLETENESS" };
 const cash = { mode: "demo", readOnly: true, status: "MATCHED_NOT_PROOF_OF_COMPLETENESS" };
 const bills = { mode: "demo", readOnly: true, status: "CLASSIFIED_WITH_NO_PNL_IMPORT" };
+const accountBillPnl = { mode: "demo", readOnly: true, status: "MATCHED_WITH_SOURCE_REFERENCES_NOT_PROOF_OF_COMPLETENESS", matchedCount: 2, unresolvedCount: 0 };
 const events = [
   {
     eventId: "fill-1", eventType: "realized_pnl", occurredAt: 1799999991000,
@@ -38,7 +39,7 @@ const ledger = { getEvents: () => events };
 const base = overrides => buildOkxDemoPerformanceDashboard({
   mode: "demo", ledger, importIntegrity: integrity,
   pnlReconciliation: pnl, cashReconciliation: cash,
-  billClassification: bills, nowMs: 1800000000000,
+  billClassification: bills, accountBillPnlReconciliation: accountBillPnl, nowMs: 1800000000000,
   maxEquitySnapshotAgeMs: 30000, ...overrides
 });
 
