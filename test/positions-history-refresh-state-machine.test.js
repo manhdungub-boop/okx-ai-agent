@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteStrategyLedger } from "../src/sqlite-strategy-ledger.js";
+import { syncOkxDemoPositionsHistoryUpdates } from "../src/okx-demo-position-history-refresh.js";
 
 const instId = "BTC-USDT-SWAP";
 const streamKey = "okx_demo_positions_history:" + instId;
@@ -116,6 +117,34 @@ test("refresh commit rejects a regressing cursor and leaves the cycle unchanged"
     assert.equal(state.inProgressAfterUTime, "1800000003000");
     assert.equal(state.pagesCommitted, 1);
     assert.equal(f.ledger.getPositionsHistoryRefreshAudit(streamKey).length, 1);
+  } finally {
+    f.close();
+  }
+});
+
+test("Demo refresh importer resumes by persisted cursor and completes only after reaching baseline watermark", async () => {
+  const f = fixture();
+  try {
+    seedBaseline(f.ledger);
+    const calls = [];
+    const pages = [
+      [row("p1", "1800000003000"), row("p2", "1800000002000")],
+      [row("baseline", "1800000000000"), row("older", "1799999999000")]
+    ];
+    const accountClient = {
+      getPositionsHistory: async args => {
+        calls.push(args);
+        return { source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true, data: pages.shift() };
+      }
+    };
+    const result = await syncOkxDemoPositionsHistoryUpdates({
+      mode: "demo", accountClient, ledger: f.ledger, instId, limit: 2,
+      maxPagesPerRun: 5, clock: () => 10
+    });
+    assert.equal(result.complete, true);
+    assert.equal(result.status, "REFRESHED");
+    assert.deepEqual(calls.map(call => call.after), [undefined, "1800000002000"]);
+    assert.equal(f.ledger.getPositionsHistoryRefreshState(streamKey).status, "COMPLETE");
   } finally {
     f.close();
   }
