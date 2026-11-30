@@ -86,3 +86,27 @@ test("requires Demo mode and a trusted classification result",()=>{
   assert.throws(()=>reconcileOkxDemoAccountBillsToPnlLedger({mode:"live"}),/DEMO_MODE_REQUIRED/);
   assert.throws(()=>reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger()}),/ACCOUNT_BILL_CLASSIFICATION_REQUIRED/);
 });
+
+
+test("keeps every non-PnL and unrecognized account bill visible as unresolved",()=>{
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger(),billClassification:{
+      ...classification,
+      items:[
+        ...classification.items,
+        {billId:"505",classification:"TRANSFER_NON_PNL",pnlTreatment:"EXCLUDE_FROM_TRADING_PNL",balanceChangeUsdt:25},
+        {billId:"606",classification:"REVIEW_REQUIRED",pnlTreatment:"UNKNOWN_REQUIRES_REVIEW",balanceChangeUsdt:-0.4},
+        {billId:"707",classification:"FEE_REQUIRES_REVIEW",pnlTreatment:"DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION",balanceChangeUsdt:-0.02}
+      ]
+    }
+  });
+  assert.equal(result.unresolvedCount,3);
+  assert.ok(result.unresolved.some(x=>x.billId==="505"&&
+    x.reason==="NON_PNL_BALANCE_MOVEMENT_REQUIRES_SEPARATE_RECONCILIATION"));
+  assert.ok(result.unresolved.some(x=>x.billId==="606"&&
+    x.reason==="ACCOUNT_BILL_CLASSIFICATION_REQUIRES_REVIEW"));
+  assert.ok(result.unresolved.some(x=>x.billId==="707"&&
+    x.reason==="ACCOUNT_BILL_CLASSIFICATION_REQUIRES_REVIEW"));
+  assert.equal(result.riskEngineEligible,false);
+  assert.equal(result.status,"ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP");
+});
