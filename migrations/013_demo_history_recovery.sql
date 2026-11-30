@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS demo_history_recovery_approval_tickets (
   ticket_id TEXT PRIMARY KEY CHECK (length(ticket_id) BETWEEN 16 AND 128),
   payload_fingerprint TEXT NOT NULL CHECK (length(payload_fingerprint)=64 AND payload_fingerprint NOT GLOB '*[^0-9a-f]*'),
+  issued_approval_idempotency_key TEXT NOT NULL UNIQUE CHECK (length(issued_approval_idempotency_key) BETWEEN 16 AND 128),
   expected_state_json TEXT NOT NULL,
   created_at INTEGER NOT NULL CHECK (created_at >= 0),
   expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
