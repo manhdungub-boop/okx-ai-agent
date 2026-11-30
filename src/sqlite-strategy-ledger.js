@@ -1099,7 +1099,7 @@ export class SqliteStrategyLedger {
       this.#db.prepare("UPDATE demo_history_recovery_approval_tickets SET consumed_at=? WHERE ticket_id=?")
         .run(committedAt,ticketId);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'consumed', ?,?,?,?,'{}')")
-        .run("consumed:"+ticketId,ticketId,committedAt,subject,payloadFingerprint,approvalIdempotencyKey);
+        .run("consumed:"+ticketId,ticketId,committedAt,subject,payloadFingerprint,approvalIdempotencyKey+":consumed");
       this.#db.prepare("INSERT INTO demo_history_recovery_attestations (attestation_id,ticket_id,stream_key,account_scope,payload_fingerprint,evidence_sha256,from_bill_id_exclusive,to_bill_id_inclusive,row_count,reviewer_subject,committed_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(attestationId,ticketId,state.streamKey,accountScope,payloadFingerprint,evidenceSha256,
           fromBillIdExclusive,toBillIdInclusive,records.length,subject,committedAt,approvalIdempotencyKey);
