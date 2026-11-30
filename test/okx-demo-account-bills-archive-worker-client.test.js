@@ -27,7 +27,7 @@ test("archive request uses signed Demo POST with exact body and simulation heade
   assert.equal(captured.init.headers["x-simulated-trading"], "1");
   assert.equal(captured.init.body, JSON.stringify({ year: "2024", quarter: "Q3", type: "2" }));
   assert.match(captured.init.headers["OK-ACCESS-SIGN"], /^[A-Za-z0-9+/]+=*$/);
-  assert.match(captured.url, /openapi\\.okx\\.com\\/api\\/v5\\/account\\/bills-history-archive$/);
+  assert.match(captured.url, /openapi\.okx\.com\/api\/v5\/account\/bills-history-archive$/);
 });
 
 test("archive status uses signed GET and validates finished response", async () => {
