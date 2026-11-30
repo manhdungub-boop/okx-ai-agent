@@ -121,3 +121,50 @@ test("Workers account client timeout remains active while consuming the response
   await assert.rejects(() => stalledBody.getBalance(), /OKX_DEMO_REQUEST_TIMEOUT/);
   assert.equal(observedSignal?.aborted, true);
 });
+
+
+test("Workers account client enforces the byte limit when Content-Length is absent", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  const oversizedBytes = new TextEncoder().encode(" ".repeat(256 * 1024 + 1));
+  const client = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer,
+    fetchImpl: async () => ({
+      status: 200,
+      ok: true,
+      headers: { get(name) {
+        if (name === "content-type") return "application/json";
+        return null;
+      } },
+      arrayBuffer: async () => oversizedBytes.buffer
+    })
+  });
+  await assert.rejects(() => client.getBalance(), /OKX_DEMO_RESPONSE_TOO_LARGE/);
+});
+
+test("Workers account client rejects throttled and server-error HTTP responses", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  for (const status of [429, 500, 502, 503]) {
+    const client = createOkxDemoWorkerAccountClient({
+      mode: "demo", readOnly: true, signer,
+      fetchImpl: async () => new Response("{}", {
+        status, headers: { "content-type": "application/json" }
+      })
+    });
+    await assert.rejects(() => client.getBalance(), /OKX_DEMO_HTTP_ERROR/);
+  }
+});
+
+test("Workers account client rejects structurally invalid Demo balance and risk payloads", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  const invalidBalance = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer,
+    fetchImpl: async () => response([{ details: {} }])
+  });
+  await assert.rejects(() => invalidBalance.getBalance(), /OKX_DEMO_BALANCE_INVALID/);
+
+  const invalidRisk = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer,
+    fetchImpl: async () => response([{ ts: "not-a-timestamp", balData: [], posData: [] }])
+  });
+  await assert.rejects(() => invalidRisk.getAccountPositionRisk(), /OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID/);
+});
