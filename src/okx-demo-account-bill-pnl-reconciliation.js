@@ -59,7 +59,18 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
   const matchedEventKeys = new Set();
   for (const bill of billClassification.items) {
     const source = SOURCE_BY_CLASSIFICATION[bill.classification];
-    if (!source) continue;
+    if (!source) {
+      const nonPnlMovement = bill.pnlTreatment === "EXCLUDE_FROM_TRADING_PNL";
+      unresolved.push({
+        billId: bill.billId ?? null,
+        classification: bill.classification ?? "MISSING_CLASSIFICATION",
+        balanceChangeUsdt: Number.isFinite(bill.balanceChangeUsdt) ? bill.balanceChangeUsdt : null,
+        reason: nonPnlMovement
+          ? "NON_PNL_BALANCE_MOVEMENT_REQUIRES_SEPARATE_RECONCILIATION"
+          : "ACCOUNT_BILL_CLASSIFICATION_REQUIRES_REVIEW"
+      });
+      continue;
+    }
     const row = rawByBillId.get(bill.billId);
     if (!row || !INSTRUMENTS.has(row.instId)) {
       unresolved.push({ billId: bill.billId, reason: "BILL_INSTRUMENT_OR_RAW_RECORD_MISSING" });
