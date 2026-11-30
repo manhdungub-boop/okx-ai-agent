@@ -23,7 +23,7 @@ function streamsComplete(rows, expected) {
  */
 export function buildOkxDemoPnlCompletenessEvidence({
   mode, importIntegrity, pnlReconciliation, cashReconciliation,
-  billClassification
+  billClassification, accountBillPnlReconciliation
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   const integrityPassed = importIntegrity?.mode === "demo" &&
@@ -59,6 +59,13 @@ export function buildOkxDemoPnlCompletenessEvidence({
   if (!arithmeticMatched) unresolved.push("PNL_COMPONENT_RECONCILIATION_NOT_MATCHED");
   if (!cashMatched) unresolved.push("USDT_CASH_BALANCE_RECONCILIATION_NOT_CONFIRMED");
   if (!billsReviewed) unresolved.push("ACCOUNT_BILLS_NOT_FULLY_CLASSIFIED");
+  const accountBillSourcesMatched = accountBillPnlReconciliation?.mode === "demo" &&
+    accountBillPnlReconciliation.readOnly === true &&
+    accountBillPnlReconciliation.riskEngineEligible === false &&
+    accountBillPnlReconciliation.accountBillsComplete === true &&
+    accountBillPnlReconciliation.status === "MATCHED_WITH_SOURCE_REFERENCES_NOT_PROOF_OF_COMPLETENESS" &&
+    accountBillPnlReconciliation.unresolvedCount === 0;
+  if (!accountBillSourcesMatched) unresolved.push("ACCOUNT_BILL_TO_PNL_SOURCE_RECONCILIATION_INCOMPLETE");
   // These are structural limitations of the current data model, even when all
   // current feeds match numerically. Never silently convert a match into proof.
   unresolved.push("EXCHANGE_ENDPOINT_RETENTION_BOUNDARY_NOT_INDEPENDENTLY_PROVEN");
@@ -68,7 +75,7 @@ export function buildOkxDemoPnlCompletenessEvidence({
   return Object.freeze({
     mode: "demo", readOnly: true, mutatesLedger: false,
     status: integrityPassed && pnlStreamsComplete && positionStreamsComplete &&
-      arithmeticMatched && cashMatched && billsReviewed
+      arithmeticMatched && cashMatched && billsReviewed && accountBillSourcesMatched
       ? "IMPORT_COVERAGE_CONFIRMED_ACCOUNTING_SCOPE_UNPROVEN"
       : "IMPORT_OR_RECONCILIATION_INCOMPLETE",
     riskEngineEligible: false,
@@ -76,7 +83,9 @@ export function buildOkxDemoPnlCompletenessEvidence({
       pnlStreamsComplete, positionStreamsComplete, arithmeticMatched,
       cashMatched, billsReviewed,
       pnlStreamCount: Array.isArray(importIntegrity?.pnlStreams) ? importIntegrity.pnlStreams.length : 0,
-      positionStreamCount: Array.isArray(importIntegrity?.positionStreams) ? importIntegrity.positionStreams.length : 0
+      positionStreamCount: Array.isArray(importIntegrity?.positionStreams) ? importIntegrity.positionStreams.length : 0,
+      accountBillSourceMatches: accountBillPnlReconciliation?.matchedCount ?? 0,
+      accountBillSourceUnresolved: accountBillPnlReconciliation?.unresolvedCount ?? null
     }),
     unresolved: Object.freeze(unresolved)
   });
