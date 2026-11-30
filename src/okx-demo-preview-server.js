@@ -1,4 +1,5 @@
 import { createPreviewServer } from "./preview-server.js";
+import { DEFAULT_FUTURES_POLICY, evaluateFuturesProposal } from "./futures-risk-engine.js";
 import { createOkxDemoPerformanceProvider } from "./okx-demo-performance-provider.js";
 import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
 import { createOkxDemoSnapshotScheduler } from "./okx-demo-snapshot-scheduler.js";
@@ -11,7 +12,7 @@ export function createOkxDemoPreviewServer({
   mode = "demo", approvalLedger, strategyLedger, accountClient = null, authenticateRequest, getRiskState,
   getSubtypeCatalog = null, getCashBalanceSnapshots = null,
   clock = () => Date.now(), maxEquitySnapshotAgeMs = 30000,
-  policy, evaluateRisk, ttlMs, snapshotIntervalMs = 60_000
+  policy = DEFAULT_FUTURES_POLICY, evaluateRisk = evaluateFuturesProposal, ttlMs, snapshotIntervalMs = 60_000
 } = {}) {
   const getDemoPerformance = createOkxDemoPerformanceProvider({
     mode, ledger: strategyLedger, getSubtypeCatalog,
