@@ -1,5 +1,5 @@
 const MIN_GENERATION_WAIT_MS = 2 * 60 * 60 * 1000;
-const MAX_ARCHIVE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const MIN_RETRY_INTERVAL_MS = 2 * 60 * 60 * 1000;
 function fail(code) { throw new Error(code); }
 function validateTarget(year, quarter, now) {
   if (!Number.isSafeInteger(year) || year < 2021 || year > 9999 ||
@@ -38,7 +38,7 @@ export async function runOkxDemoAccountBillsArchiveWorkflow({
   if(action==="request") {
     if(current && current.state!=="FAILED") return Object.freeze({mode:"demo",readOnly:true,...current,requested:false});
     if(current?.state==="FAILED"&&!retryFailed)fail("ARCHIVE_RETRY_REQUIRES_EXPLICIT_APPROVAL");
-    if(current && now-current.updatedAt<MAX_ARCHIVE_AGE_MS)fail("ARCHIVE_RETRY_COOLDOWN_ACTIVE");
+    if(current && now-current.updatedAt<MIN_RETRY_INTERVAL_MS)fail("ARCHIVE_RETRY_COOLDOWN_ACTIVE");
     const response=await accountClient.requestAccountBillsHistoryArchive({year,quarter,...(type===undefined?{}:{type})});
     if(response?.mode!=="demo"||response?.readOnly!==true||!Array.isArray(response.data)||response.data.length!==1)fail("ARCHIVE_REQUEST_ENVELOPE_INVALID");
     const existed=response.data[0].result==="true";
