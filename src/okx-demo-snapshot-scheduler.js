@@ -1,6 +1,7 @@
 import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
 
 const MIN_INTERVAL_MS = 60_000;
+const DEFAULT_LEASE_MS = 30_000;
 
 function latestTimestamp(rows, field) {
   if (!Array.isArray(rows)) throw new Error("SNAPSHOT_LEDGER_READ_INVALID");
@@ -15,12 +16,13 @@ function latestTimestamp(rows, field) {
 
 /**
  * Restart-safe, invocation-driven scheduler.
- * It derives due state from durable SQLite snapshots; it creates no timer,
- * background worker, HTTP side effect, exchange write, or order execution.
+ * Durable Object ledgers additionally provide a cross-isolate lease so two
+ * Worker invocations cannot capture the same snapshot interval concurrently.
+ * Local test ledgers may omit lease methods; those retain the in-process guard.
  */
 export function createOkxDemoSnapshotScheduler({
   mode, accountClient, ledger, clock = () => Date.now(),
-  intervalMs = MIN_INTERVAL_MS
+  intervalMs = MIN_INTERVAL_MS, leaseMs = DEFAULT_LEASE_MS
 } = {}) {
   if (mode !== "demo") throw new Error("DEMO_MODE_REQUIRED");
   if (!accountClient || !ledger ||
@@ -30,6 +32,15 @@ export function createOkxDemoSnapshotScheduler({
   }
   if (!Number.isSafeInteger(intervalMs) || intervalMs < MIN_INTERVAL_MS) {
     throw new Error("SNAPSHOT_INTERVAL_TOO_SHORT");
+  }
+  const supportsDurableLease = typeof ledger.claimSnapshotRun === "function" &&
+    typeof ledger.releaseSnapshotRun === "function";
+  if ((typeof ledger.claimSnapshotRun === "function") !==
+      (typeof ledger.releaseSnapshotRun === "function")) {
+    throw new Error("SNAPSHOT_SCHEDULER_LEASE_CONFIGURATION_INVALID");
+  }
+  if (!Number.isSafeInteger(leaseMs) || leaseMs < 5000 || leaseMs > 120000) {
+    throw new Error("INVALID_SNAPSHOT_RUN_LEASE");
   }
   let running = false;
 
@@ -41,6 +52,8 @@ export function createOkxDemoSnapshotScheduler({
       });
     }
     running = true;
+    let leaseToken;
+    let leaseClaimed = false;
     try {
       const now = clock();
       if (!Number.isSafeInteger(now) || now <= 0) throw new Error("INVALID_SCHEDULER_CLOCK");
@@ -69,6 +82,22 @@ export function createOkxDemoSnapshotScheduler({
         });
       }
 
+      if (supportsDurableLease) {
+        const randomUUID = globalThis.crypto?.randomUUID;
+        if (typeof randomUUID !== "function") {
+          throw new Error("SNAPSHOT_LEASE_SECURE_RANDOM_UNAVAILABLE");
+        }
+        leaseToken = randomUUID.call(globalThis.crypto);
+        const claim = await ledger.claimSnapshotRun({ token: leaseToken, now, leaseMs });
+        if (!claim?.claimed) {
+          return Object.freeze({
+            status: "SKIPPED_LEASE_HELD", mode: "demo", readOnly: true,
+            orderExecution: false, leaseUntil: claim?.leaseUntil ?? null
+          });
+        }
+        leaseClaimed = true;
+      }
+
       const sync = await syncOkxDemoReadOnlySnapshots({
         mode, accountClient, ledger, clock
       });
@@ -79,6 +108,7 @@ export function createOkxDemoSnapshotScheduler({
         intervalMs, lastEquityAt, lastCashAt, sync
       });
     } finally {
+      if (leaseClaimed) await ledger.releaseSnapshotRun({ token: leaseToken });
       running = false;
     }
   }
