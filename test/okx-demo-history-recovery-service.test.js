@@ -74,7 +74,7 @@ test("service prepares evidence-bound ticket, requires verified reviewer, then c
   assert.equal(replay.status,"COMPLETE");
   assert.equal(replay.duplicate,true);
   assert.equal(replay.attestationId,result.attestationId);
-  assert.equal(f.authCalls,4,"replay must authenticate reviewer again");
+  assert.equal(f.authCalls,5,"replay must authenticate reviewer again after rejected approval attempt");
   await assert.rejects(()=>f.service.recover({ticketId:ticket.ticketId,
    approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,
    evidenceBytes:Buffer.from(evidenceBytes.toString()+" "),request:"valid-reviewer"}),
