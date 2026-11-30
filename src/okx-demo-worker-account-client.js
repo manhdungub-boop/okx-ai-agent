@@ -12,7 +12,7 @@ async function readJsonResponse(response) {
     fail("OKX_DEMO_HTTP_ERROR");
   }
   const contentType = response.headers?.get?.("content-type") ?? "";
-  if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) {
+  if (!/^application\\/(?:[a-z0-9.+-]+\\+)?json(?:\\s*;|$)/i.test(contentType)) {
     fail("OKX_DEMO_CONTENT_TYPE_INVALID");
   }
   const contentLength = response.headers?.get?.("content-length");
@@ -62,14 +62,18 @@ export function createOkxDemoWorkerAccountClient({
           reject(new Error("OKX_DEMO_REQUEST_TIMEOUT"));
         }, timeoutMs);
       });
-      const request = fetchImpl(API_BASE + path, {
-        method: "GET",
-        headers,
-        redirect: "error",
-        signal: controller.signal
-      });
-      const response = await Promise.race([request, timeout]);
-      return await readJsonResponse(response);
+      // Keep the timeout active through response-body consumption and JSON parsing,
+      // not merely until fetch() returns the response headers.
+      const operation = (async () => {
+        const response = await fetchImpl(API_BASE + path, {
+          method: "GET",
+          headers,
+          redirect: "error",
+          signal: controller.signal
+        });
+        return await readJsonResponse(response);
+      })();
+      return await Promise.race([operation, timeout]);
     } finally {
       clearTimeout(timer);
     }
@@ -93,7 +97,7 @@ export function createOkxDemoWorkerAccountClient({
       const data = await get(ENDPOINTS.accountPositionRisk);
       if (data.length !== 1 || !data[0] || !Array.isArray(data[0].balData) ||
           !Array.isArray(data[0].posData) || typeof data[0].ts !== "string" ||
-          !/^\d+$/.test(data[0].ts)) {
+          !/^\\d+$/.test(data[0].ts)) {
         fail("OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID");
       }
       return tagged(data);
