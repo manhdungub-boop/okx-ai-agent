@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac, webcrypto } from "node:crypto";
+import { createOkxDemoOrderSigner } from "../src/okx-demo-order-signer.js";
+
+const order = {
+  instId: "BTC-USDT-SWAP",
+  tdMode: "isolated",
+  clOrdId: "demoOrder0001",
+  side: "buy",
+  ordType: "limit",
+  px: "50000.0",
+  sz: "1",
+  attachAlgoOrds: [{
+    attachAlgoClOrdId: "demoProtect0001",
+    tpTriggerPx: "52000.0",
+    tpTriggerPxType: "mark",
+    tpOrdPx: "-1",
+    slTriggerPx: "49000.0",
+    slTriggerPxType: "mark",
+    slOrdPx: "-1"
+  }]
+};
+const body = JSON.stringify(order);
+const config = {
+  mode: "demo",
+  writeEnabled: true,
+  apiKey: "demo-api-key",
+  secretKey: "demo-secret-key",
+  passphrase: "demo-passphrase",
+  cryptoProvider: webcrypto,
+  clock: () => Date.parse("2026-12-01T00:00:00.000Z")
+};
+const signer = () => createOkxDemoOrderSigner(config);
+
+test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
+  const result = await signer().signOrder({
+    method: "POST", path: "/api/v5/trade/order", body
+  });
+  const timestamp = "2026-12-01T00:00:00.000Z";
+  const expected = createHmac("sha256", config.secretKey)
+    .update(timestamp + "POST/api/v5/trade/order" + body)
+    .digest("base64");
+  assert.equal(result.headers["OK-ACCESS-SIGN"], expected);
+  assert.equal(result.headers["OK-ACCESS-TIMESTAMP"], timestamp);
+  assert.equal(result.headers["x-simulated-trading"], "1");
+  assert.equal(result.headers["OK-ACCESS-KEY"], config.apiKey);
+  assert.equal(result.body, body);
+  assert.equal(result.mode, "demo");
+  assert.equal(result.writeEnabled, true);
+  assert.equal(Object.isFrozen(result.headers), true);
+});
+
+test("fails closed when not explicitly configured for Demo writes", () => {
+  assert.throws(() => createOkxDemoOrderSigner({ ...config, mode: "live" }), /DEMO_MODE_REQUIRED/);
+  assert.throws(() => createOkxDemoOrderSigner({ ...config, writeEnabled: false }), /DEMO_ORDER_WRITES_DISABLED/);
+  assert.throws(() => createOkxDemoOrderSigner({ ...config, apiKey: "" }), /OKX_DEMO_CREDENTIALS_REQUIRED/);
+});
+
+test("rejects arbitrary paths, methods and non-canonical body bytes", async () => {
+  const instance = signer();
+  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2) }), /BODY_NOT_CANONICAL/);
+});
+
+test("rejects unprotected, market, cross-margin, unknown-instrument and extra-field orders", async () => {
+  const instance = signer();
+  const invalid = [
+    { ...order, attachAlgoOrds: [] },
+    { ...order, ordType: "market" },
+    { ...order, tdMode: "cross" },
+    { ...order, instId: "DOGE-USDT-SWAP" },
+    { ...order, withdrawal: true }
+  ];
+  for (const value of invalid) {
+    await assert.rejects(instance.signOrder({
+      method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
+    }));
+  }
+});
+
+test("rejects malformed attached protection and duplicate client identifiers", async () => {
+  const instance = signer();
+  const badProtection = {
+    ...order,
+    attachAlgoOrds: [{ ...order.attachAlgoOrds[0], slOrdPx: "0" }]
+  };
+  const duplicateId = {
+    ...order,
+    attachAlgoOrds: [{ ...order.attachAlgoOrds[0], attachAlgoClOrdId: order.clOrdId }]
+  };
+  for (const value of [badProtection, duplicateId]) {
+    await assert.rejects(instance.signOrder({
+      method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
+    }));
+  }
+});
