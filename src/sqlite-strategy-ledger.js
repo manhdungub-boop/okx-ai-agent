@@ -1108,6 +1108,32 @@ export class SqliteStrategyLedger {
     });
   }
 
+  getHistoryRecoveryAttestationByIdempotencyKey(idempotencyKey) {
+    if (!validText(idempotencyKey) || idempotencyKey.length>128) throw new Error("INVALID_RECOVERY_IDEMPOTENCY_KEY");
+    const row=this.#db.prepare("SELECT * FROM demo_history_recovery_attestations WHERE idempotency_key=?").get(idempotencyKey);
+    return row ? Object.freeze({
+      attestationId:row.attestation_id,ticketId:row.ticket_id,streamKey:row.stream_key,
+      accountScope:row.account_scope,payloadFingerprint:row.payload_fingerprint,
+      evidenceSha256:row.evidence_sha256,fromBillIdExclusive:row.from_bill_id_exclusive,
+      toBillIdInclusive:row.to_bill_id_inclusive,rowCount:row.row_count,
+      reviewerSubject:row.reviewer_subject,committedAt:row.committed_at,idempotencyKey:row.idempotency_key
+    }) : null;
+  }
+
+  getHistoryRecoveryApprovalTicket(ticketId) {
+    if (!validText(ticketId)) throw new Error("INVALID_RECOVERY_TICKET_ID");
+    const row=this.#db.prepare("SELECT * FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get(ticketId);
+    if (!row) return null;
+    let expectedState;
+    try { expectedState=JSON.parse(row.expected_state_json); } catch { throw new Error("RECOVERY_TICKET_STATE_CORRUPT"); }
+    return Object.freeze({
+      ticketId:row.ticket_id,payloadFingerprint:row.payload_fingerprint,expectedState,
+      createdAt:row.created_at,expiresAt:row.expires_at,approvedAt:row.approved_at,
+      approvedBy:row.approved_by,approvalIdempotencyKey:row.approval_idempotency_key,
+      consumedAt:row.consumed_at
+    });
+  }
+
   getIncrementalRefreshAudit(streamKey) {
     return this.#db.prepare("SELECT * FROM okx_demo_incremental_refresh_audit WHERE stream_key=? ORDER BY audit_id")
       .all(streamKey).map(row=>({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,
