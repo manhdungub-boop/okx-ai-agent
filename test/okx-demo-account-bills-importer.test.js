@@ -112,3 +112,15 @@ test("does not accept caller time filters that could silently truncate a resumed
  assert.equal(f.ledger.getAccountBills().length,2);
  f.cleanup();
 });
+
+
+test("labels a completed account-bills import as complete only within the documented three-month endpoint window",async()=>{
+  const records=[{ccy:"USDT",billId:"900",ts:"1799999999000",type:"1",subType:"11",balChg:"1"}];
+  const ledger=makeLedger();
+  const result=await syncOkxDemoAccountBills({
+    mode:"demo",accountClient:{getAccountBillsHistory:async()=>tagged(records)},
+    ledger,clock:()=>1800000000000
+  });
+  assert.equal(result.historyScope,"OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS");
+  assert.equal(result.completeMeans,"PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY");
+});
