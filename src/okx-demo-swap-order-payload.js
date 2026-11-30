@@ -1,5 +1,5 @@
 const ALLOWED = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
-const DECIMAL = /^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/;
+const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const CLIENT_ID = /^[A-Za-z0-9]{1,32}$/;
 
 function fail(code) { throw new Error(code); }
@@ -52,9 +52,8 @@ function freezeDeep(value) {
  * Creates a validated request body only. It performs no signing, network call,
  * approval consumption, or exchange submission.
  *
- * Attached TP/SL orders are documented by OKX as becoming active only after
- * the parent order is filled. The execution layer must independently reconcile
- * fills and verify protection before claiming a position is protected.
+ * OKX activates attached TP/SL only after the parent order is filled. The
+ * execution layer must independently reconcile fills and verify protection.
  */
 export function prepareOkxDemoSwapLimitOrder({
   mode, positionMode, proposal, instrument, maxNotionalUsdt = 25
@@ -65,7 +64,7 @@ export function prepareOkxDemoSwapLimitOrder({
   if (!instrument || typeof instrument !== "object") fail("INSTRUMENT_METADATA_REQUIRED");
 
   const { instrumentId, direction, contracts, entryPrice, stopLossPrice, takeProfitPrice,
-    clientOrderId, marginMode = "isolated", orderType = "limit" } = proposal;
+    clientOrderId, attachAlgoClientOrderId, marginMode = "isolated", orderType = "limit" } = proposal;
 
   if (!ALLOWED.has(instrumentId) || instrument.instrumentId !== instrumentId ||
       instrument.instType !== "SWAP" || instrument.ctType !== "linear" ||
@@ -73,7 +72,9 @@ export function prepareOkxDemoSwapLimitOrder({
   if (!["long", "short"].includes(direction)) fail("DIRECTION_INVALID");
   if (marginMode !== "isolated") fail("MARGIN_MODE_NOT_ALLOWED");
   if (orderType !== "limit") fail("ORDER_TYPE_NOT_ALLOWED");
-  if (typeof clientOrderId !== "string" || !CLIENT_ID.test(clientOrderId)) fail("CLIENT_ORDER_ID_INVALID");
+  if (typeof clientOrderId !== "string" || !CLIENT_ID.test(clientOrderId) ||
+      typeof attachAlgoClientOrderId !== "string" || !CLIENT_ID.test(attachAlgoClientOrderId) ||
+      attachAlgoClientOrderId === clientOrderId) fail("CLIENT_ORDER_ID_INVALID");
 
   for (const [value, code] of [
     [contracts, "CONTRACT_SIZE_INVALID"], [entryPrice, "ENTRY_PRICE_INVALID"],
@@ -112,7 +113,7 @@ export function prepareOkxDemoSwapLimitOrder({
     px: entryPrice,
     sz: contracts,
     attachAlgoOrds: [{
-      attachAlgoClOrdId: clientOrderId.slice(0, 24) + "SLTP",
+      attachAlgoClOrdId: attachAlgoClientOrderId,
       tpTriggerPx: takeProfitPrice,
       tpTriggerPxType: "mark",
       tpOrdPx: "-1",
