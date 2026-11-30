@@ -194,9 +194,9 @@ test("funding bills are limited to isolated USDT SWAP expenses and income", asyn
 test("does not expose any order, cancel, or withdrawal method", () => {
   const client = makeClient(async () => response([]));
   assert.deepEqual(Object.keys(client).sort(), [
-    "getAccountBillSubtypes", "getAccountBillsHistory", "getAccountConfig", "getAccountPositionRisk", "getBalance",
+    "getAccountBillSubtypes", "getAccountBillsHistory", "getAccountBillsHistoryArchive", "getAccountConfig", "getAccountPositionRisk", "getBalance",
     "getFillsHistory", "getFundingBillsHistory", "getLeverageInfo",
-    "getPositions", "getPositionsHistory"
+    "getPositions", "getPositionsHistory", "requestAccountBillsHistoryArchive"
   ]);
 });
 
