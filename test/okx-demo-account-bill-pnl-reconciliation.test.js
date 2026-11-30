@@ -110,3 +110,42 @@ test("keeps every non-PnL and unrecognized account bill visible as unresolved",(
   assert.equal(result.riskEngineEligible,false);
   assert.equal(result.status,"ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP");
 });
+
+
+test("fails closed when a raw account bill is absent from classification coverage",()=>{
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",
+    ledger:makeLedger({rows:[
+      bill(101,2,5,"BTC-USDT-SWAP",-0.12),
+      bill(202,8,173,"ETH-USDT-SWAP",0.03),
+      bill(303,1,11,"BTC-USDT-SWAP",25)
+    ]}),
+    billClassification:classification
+  });
+  assert.ok(result.unresolved.some(x=>x.billId==="303"&&
+    x.reason==="RAW_ACCOUNT_BILL_MISSING_CLASSIFICATION"));
+  assert.equal(result.riskEngineEligible,false);
+  assert.equal(result.status,"ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP");
+});
+
+test("fails closed for duplicate or orphan classification bill IDs",()=>{
+  const duplicate=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger(),
+    billClassification:{...classification,items:[
+      ...classification.items,
+      {billId:"101",classification:"TRADE_BILL_REQUIRES_FILL_RECONCILIATION"}
+    ]}
+  });
+  assert.ok(duplicate.unresolved.some(x=>x.billId==="101"&&
+    x.reason==="DUPLICATE_CLASSIFICATION_BILL_ID"));
+  const orphan=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger(),
+    billClassification:{...classification,items:[
+      ...classification.items,
+      {billId:"999",classification:"REVIEW_REQUIRED"}
+    ]}
+  });
+  assert.ok(orphan.unresolved.some(x=>x.billId==="999"&&
+    x.reason==="CLASSIFICATION_REFERENCES_MISSING_RAW_BILL"));
+  assert.equal(orphan.riskEngineEligible,false);
+});
