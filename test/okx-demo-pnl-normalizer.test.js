@@ -8,7 +8,7 @@ import {
 } from "../src/okx-demo-pnl-normalizer.js";
 
 const fill = overrides => ({
-  instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123456789012345678",tradeId:"trade-1",
+  instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"123456789012345678",tradeId:"trade-1",ordId:"order-1",
   fillTime:"1799999999000",fillPnl:"-0.25",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long",
   ...overrides
 });
@@ -26,6 +26,8 @@ test("normalizes closing fill as fillPnl plus signed fee",()=>{
   assert.equal(event.source,"okx_demo_fills");
   assert.equal(event.sourceRef,"BTC-USDT-SWAP:123456789012345678");
   assert.equal(event.details.accounting,"fillPnl_plus_fee");
+  assert.equal(event.details.tradeId,"trade-1");
+  assert.equal(event.details.orderId,"order-1");
 });
 
 test("opening fill still records its fee without inventing realized PnL",()=>{

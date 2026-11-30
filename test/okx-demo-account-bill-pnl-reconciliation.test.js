@@ -155,3 +155,39 @@ test("fails closed for duplicate or orphan classification bill IDs",()=>{
     x.reason==="CLASSIFICATION_REFERENCES_MISSING_RAW_BILL"));
   assert.equal(orphan.riskEngineEligible,false);
 });
+
+
+test("independently reconciles account-bill fee, fill PnL, trade ID and order ID against the fill event",()=>{
+  const fillEvent={eventType:"realized_pnl",source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:101",pnlUsdt:-0.13,details:{instrumentId:"BTC-USDT-SWAP",tradeId:"trade-101",orderId:"order-101",feeUsdt:-0.03,fillPnlUsdt:-0.1}};
+  const accountTrade={...bill(101,2,5,"BTC-USDT-SWAP",-0.13),fee:"-0.03",pnl:"-0.1",tradeId:"trade-101",ordId:"order-101"};
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger({rows:[accountTrade,bill(202,8,173,"ETH-USDT-SWAP",0.03)],ledgerEvents:[fillEvent,events[1]]}),billClassification:classification});
+  assert.equal(result.matchedCount,2);
+  assert.equal(result.feeComponentMatchCount,1);
+  assert.equal(result.pnlComponentMatchCount,1);
+  assert.equal(result.feeComponentMatches[0].differenceUsdt,0);
+  assert.equal(result.pnlComponentMatches[0].differenceUsdt,0);
+  assert.equal(result.unresolvedCount,0);
+  assert.equal(result.riskEngineEligible,false);
+});
+
+test("fails closed when net balance matches but fee, fill PnL, trade ID or order ID differs",()=>{
+  const fillEvent={eventType:"realized_pnl",source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:101",pnlUsdt:-0.13,details:{instrumentId:"BTC-USDT-SWAP",tradeId:"trade-101",orderId:"order-101",feeUsdt:-0.03,fillPnlUsdt:-0.1}};
+  const accountTrade={...bill(101,2,5,"BTC-USDT-SWAP",-0.13),fee:"-0.02",pnl:"-0.11",tradeId:"trade-wrong",ordId:"order-wrong"};
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger({rows:[accountTrade,bill(202,8,173,"ETH-USDT-SWAP",0.03)],ledgerEvents:[fillEvent,events[1]]}),billClassification:classification});
+  assert.equal(result.matchedCount,2);
+  assert.equal(result.feeComponentMatchCount,0);
+  assert.equal(result.pnlComponentMatchCount,0);
+  assert.ok(result.unresolved.some(x=>x.reason==="ACCOUNT_BILL_FILL_FEE_MISMATCH"));
+  assert.ok(result.unresolved.some(x=>x.reason==="ACCOUNT_BILL_FILL_PNL_MISMATCH"));
+  assert.ok(result.unresolved.some(x=>x.reason==="ACCOUNT_BILL_TRADE_ID_MISMATCH"));
+  assert.ok(result.unresolved.some(x=>x.reason==="ACCOUNT_BILL_ORDER_ID_MISMATCH"));
+  assert.equal(result.riskEngineEligible,false);
+});
+
+test("does not claim fee or PnL component reconciliation when fill evidence is absent",()=>{
+  const accountTrade={...bill(101,2,5,"BTC-USDT-SWAP",-0.13),fee:"-0.03",pnl:"-0.1",tradeId:"trade-101",ordId:"order-101"};
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger({rows:[accountTrade,bill(202,8,173,"ETH-USDT-SWAP",0.03)],ledgerEvents:events.slice(1)}),billClassification:classification});
+  assert.equal(result.feeComponentMatchCount,0);
+  assert.ok(result.unresolved.some(x=>x.reason==="NORMALIZED_PNL_EVENT_MISSING"));
+  assert.equal(result.riskEngineEligible,false);
+});

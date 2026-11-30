@@ -54,6 +54,8 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
   }
 
   const matches = [];
+  const feeComponentMatches = [];
+  const pnlComponentMatches = [];
   const unresolved = [];
   const matchedByClass = Object.create(null);
   const matchedEventKeys = new Set();
@@ -112,6 +114,32 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
       unresolved.push({ billId: bill.billId, sourceRef, reason: "ACCOUNT_BILL_LEDGER_AMOUNT_MISMATCH" });
       continue;
     }
+    if (source === "okx_demo_fills") {
+      if (row.fee !== undefined && row.fee !== null && row.fee !== "") {
+        const billFee = Number(row.fee);
+        const fillFee = event.details?.feeUsdt;
+        if (!Number.isFinite(billFee) || typeof fillFee !== "number" || !Number.isFinite(fillFee) || Math.abs(billFee - fillFee) > toleranceUsdt) {
+          unresolved.push({ billId: bill.billId, sourceRef, reason: "ACCOUNT_BILL_FILL_FEE_MISMATCH" });
+        } else {
+          feeComponentMatches.push(Object.freeze({ billId: bill.billId, sourceRef, tradeId: row.tradeId ?? null, feeUsdt: billFee, fillFeeUsdt: fillFee, differenceUsdt: billFee - fillFee }));
+        }
+      }
+      if (row.pnl !== undefined && row.pnl !== null && row.pnl !== "") {
+        const billPnl = Number(row.pnl);
+        const fillPnl = event.details?.fillPnlUsdt;
+        if (!Number.isFinite(billPnl) || typeof fillPnl !== "number" || !Number.isFinite(fillPnl) || Math.abs(billPnl - fillPnl) > toleranceUsdt) {
+          unresolved.push({ billId: bill.billId, sourceRef, reason: "ACCOUNT_BILL_FILL_PNL_MISMATCH" });
+        } else {
+          pnlComponentMatches.push(Object.freeze({ billId: bill.billId, sourceRef, tradeId: row.tradeId ?? null, pnlUsdt: billPnl, fillPnlUsdt: fillPnl, differenceUsdt: billPnl - fillPnl }));
+        }
+      }
+      if (typeof row.tradeId === "string" && row.tradeId !== "" && row.tradeId !== event.details?.tradeId) {
+        unresolved.push({ billId: bill.billId, sourceRef, reason: "ACCOUNT_BILL_TRADE_ID_MISMATCH" });
+      }
+      if (typeof row.ordId === "string" && row.ordId !== "" && row.ordId !== event.details?.orderId) {
+        unresolved.push({ billId: bill.billId, sourceRef, reason: "ACCOUNT_BILL_ORDER_ID_MISMATCH" });
+      }
+    }
     matches.push(Object.freeze({
       billId: bill.billId, source, sourceRef, instrumentId: row.instId,
       accountBillBalanceChangeUsdt: amount, ledgerPnlUsdt: event.pnlUsdt,
@@ -165,13 +193,17 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
       : "ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP",
     accountBillsComplete: checkpoint.complete === true,
     matchedCount: matches.length,
+    feeComponentMatchCount: feeComponentMatches.length,
+    pnlComponentMatchCount: pnlComponentMatches.length,
+    feeComponentMatches: Object.freeze(feeComponentMatches),
+    pnlComponentMatches: Object.freeze(pnlComponentMatches),
     matchedByClassification: Object.freeze(matchedByClass),
     positionHistoryEvidence: Object.freeze(positionHistoryEvidence),
     unresolvedCount: unresolved.length,
     matches: Object.freeze(matches),
     unresolved: Object.freeze(unresolved),
     limitations: Object.freeze([
-      "Matches only recognized trade/funding bill categories by instrument and exchange bill ID.",
+      "Matches recognized bill categories by instrument and exchange bill ID; for fills, independently compares fee, fill PnL, trade ID and order ID when supplied by both endpoints.",
       "A source-reference match does not prove exchange retention-window completeness or account-wide balance accounting.",
       "Liquidation and ADL bills are matched to fill source references where possible; position-history type 3/4 liquidation penalties and type 5/6 ADL realized PnL are surfaced as separate aggregate evidence, not treated as a one-to-one bill reconciliation. Transfers, margin movements, interest, fee adjustments and unknown categories still require independent review.",
       "This diagnostic is never realized PnL and never authorizes Risk Engine proposals."

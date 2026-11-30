@@ -47,6 +47,7 @@ export function normalizeOkxDemoFill(row) {
     details: Object.freeze({
       instrumentId: row.instId,
       tradeId: row.tradeId,
+      orderId: typeof row.ordId === "string" ? row.ordId : "",
       fillPnlUsdt,
       feeUsdt,
       feeCurrency: row.feeCcy,
