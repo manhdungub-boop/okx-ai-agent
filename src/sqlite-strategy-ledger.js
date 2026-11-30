@@ -17,15 +17,26 @@ const safeDetails = value => {
 
 export class SqliteStrategyLedger {
   #db;
+  #clock;
+  #recoveryAuthority;
 
-  constructor({ filename } = {}) {
+  constructor({ filename, clock = () => Date.now(), recoveryAuthority = null } = {}) {
     if (!validText(filename)) throw new Error("INVALID_DATABASE_FILENAME");
+    if (typeof clock !== "function") throw new Error("INVALID_LEDGER_CLOCK");
+    this.#clock = clock;
+    this.#recoveryAuthority = recoveryAuthority;
     this.#db = new DatabaseSync(filename);
     this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.#db.exec(migrationSql);
   }
 
   close() { this.#db.close(); }
+
+  #assertRecoveryAuthority(authority) {
+    if (!this.#recoveryAuthority || authority !== this.#recoveryAuthority) {
+      throw new Error("RECOVERY_SERVICE_AUTHORITY_REQUIRED");
+    }
+  }
 
   #transaction(operation) {
     this.#db.exec("BEGIN IMMEDIATE");
@@ -898,6 +909,7 @@ export class SqliteStrategyLedger {
             continue;
           }
           insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
+          recoveredRows += 1;
         }
       } else {
         const normalized=events.map(event=>{
@@ -928,7 +940,8 @@ export class SqliteStrategyLedger {
   }
 
 
-  createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint,expectedState,approvalIdempotencyKey,createdAt,expiresAt}={}) {
+  createHistoryRecoveryApprovalTicket({authority,ticketId,payloadFingerprint,expectedState,approvalIdempotencyKey,createdAt,expiresAt}={}) {
+    this.#assertRecoveryAuthority(authority);
     if (!validText(ticketId) || ticketId.length<16 || ticketId.length>128 ||
         typeof payloadFingerprint!=="string" || !/^[a-f0-9]{64}$/.test(payloadFingerprint) ||
         !validText(approvalIdempotencyKey) || approvalIdempotencyKey.length<16 || approvalIdempotencyKey.length>128 ||
@@ -967,7 +980,8 @@ export class SqliteStrategyLedger {
     });
   }
 
-  approveHistoryRecoveryTicket({ticketId,payloadFingerprint,principal,confirmationPhrase,approvalIdempotencyKey,approvedAt}={}) {
+  approveHistoryRecoveryTicket({authority,ticketId,payloadFingerprint,principal,confirmationPhrase,approvalIdempotencyKey,approvedAt}={}) {
+    this.#assertRecoveryAuthority(authority);
     const subject=principal?.subject;
     if(!validText(ticketId)||typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
        !validText(subject)||!Array.isArray(principal?.roles)||!principal.roles.includes("reviewer")||
@@ -976,10 +990,13 @@ export class SqliteStrategyLedger {
       throw new Error("RECOVERY_REVIEWER_APPROVAL_REQUIRED");
     }
     return this.#transaction(()=>{
+      const transactionNow=this.#clock();
+      if (!Number.isSafeInteger(transactionNow) || transactionNow < 0) throw new Error("INVALID_LEDGER_CLOCK");
       const ticket=this.#db.prepare("SELECT * FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get(ticketId);
       if(!ticket||ticket.payload_fingerprint!==payloadFingerprint) throw new Error("RECOVERY_TICKET_NOT_FOUND");
        if(ticket.issued_approval_idempotency_key!==approvalIdempotencyKey) throw new Error("RECOVERY_APPROVAL_KEY_MISMATCH");
-      if(approvedAt<ticket.created_at||approvedAt>=ticket.expires_at) throw new Error("RECOVERY_TICKET_EXPIRED");
+      if(approvedAt<ticket.created_at||approvedAt>=ticket.expires_at||approvedAt>transactionNow||
+         transactionNow<ticket.created_at||transactionNow>=ticket.expires_at) throw new Error("RECOVERY_TICKET_EXPIRED");
       if(ticket.consumed_at!==null) throw new Error("RECOVERY_TICKET_ALREADY_CONSUMED");
       if(ticket.approved_at!==null) {
         if(ticket.approved_by===subject&&ticket.approval_idempotency_key===approvalIdempotencyKey)
@@ -994,9 +1011,10 @@ export class SqliteStrategyLedger {
     });
   }
 
-  commitApprovedHistoryRecovery({ticketId,payloadFingerprint,approvalIdempotencyKey,principal,
+  commitApprovedHistoryRecovery({authority,ticketId,payloadFingerprint,approvalIdempotencyKey,principal,
     expectedState,records,events=[],accountScope,evidenceSha256,attestationId,fromBillIdExclusive,
     toBillIdInclusive,committedAt}={}) {
+    this.#assertRecoveryAuthority(authority);
     const subject=principal?.subject;
     if(!validText(ticketId)||typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
        !validText(approvalIdempotencyKey)||!validText(subject)||!Array.isArray(principal?.roles)||
@@ -1007,6 +1025,8 @@ export class SqliteStrategyLedger {
       throw new Error("INVALID_HISTORY_RECOVERY_COMMIT");
     }
     return this.#transaction(()=>{
+      const transactionNow=this.#clock();
+      if (!Number.isSafeInteger(transactionNow) || transactionNow < 0) throw new Error("INVALID_LEDGER_CLOCK");
       const prior=this.#db.prepare("SELECT * FROM demo_history_recovery_attestations WHERE idempotency_key=?").get(approvalIdempotencyKey);
       if(prior) {
         if(prior.ticket_id!==ticketId||prior.payload_fingerprint!==payloadFingerprint||prior.reviewer_subject!==subject)
@@ -1016,7 +1036,8 @@ export class SqliteStrategyLedger {
       const ticket=this.#db.prepare("SELECT * FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get(ticketId);
       if(!ticket||ticket.payload_fingerprint!==payloadFingerprint||ticket.approved_by!==subject||
          ticket.approval_idempotency_key!==approvalIdempotencyKey||ticket.approved_at===null||
-         ticket.consumed_at!==null||committedAt<ticket.approved_at||committedAt>=ticket.expires_at)
+         ticket.consumed_at!==null||committedAt<ticket.approved_at||committedAt>=ticket.expires_at||
+         committedAt>transactionNow||transactionNow<ticket.approved_at||transactionNow>=ticket.expires_at)
         throw new Error("RECOVERY_APPROVAL_NOT_VALID");
       const keys=["streamKey","lastSuccessfulHighWaterBillId","targetHighWaterBillId",
         "inProgressAfterBillId","cycleMaxBillId","status","cycleStartedAt","updatedAt","pagesCommitted","rowsCommitted"];
@@ -1046,6 +1067,7 @@ export class SqliteStrategyLedger {
         ids.add(row.billId);previous=BigInt(row.billId);
       }
       const isBills=state.streamKey==="okx_demo_account_bills:USDT";
+      let recoveredRows=0;
       if(isBills) {
         if(events.length) throw new Error("RECOVERY_ACCOUNT_BILLS_CANNOT_CREATE_PNL");
         const insert=this.#db.prepare("INSERT INTO okx_demo_account_bills (bill_id,occurred_at,bill_type,bill_sub_type,balance_change_usdt,raw_json) VALUES (?,?,?,?,?,?)");
@@ -1088,17 +1110,20 @@ export class SqliteStrategyLedger {
           actual.add(billId);
         }
         if(actual.size!==expected.size) throw new Error("RECOVERY_PNL_EVENT_SET_INCOMPLETE");
-        for(const event of events) this.#appendRecord({
-          eventId:event.eventId,eventType:"realized_pnl",occurredAt:event.occurredAt,
-          pnlUsdt:event.pnlUsdt,equityUsdt:null,source:event.source,sourceRef:event.sourceRef,
-          detailsJson:safeDetails(event.details)
-        });
+        for(const event of events) {
+          const appended=this.#appendRecord({
+            eventId:event.eventId,eventType:"realized_pnl",occurredAt:event.occurredAt,
+            pnlUsdt:event.pnlUsdt,equityUsdt:null,source:event.source,sourceRef:event.sourceRef,
+            detailsJson:safeDetails(event.details)
+          });
+          if (appended.appended) recoveredRows += 1;
+        }
       }
-      const rows=current.rows_committed+records.length;
+      const rows=current.rows_committed+recoveredRows;
       this.#db.prepare("UPDATE okx_demo_incremental_refresh_state SET last_successful_high_water_bill_id=?,target_high_water_bill_id=?,in_progress_after_bill_id=NULL,status='COMPLETE',updated_at=?,pages_committed=pages_committed+1,rows_committed=? WHERE stream_key=?")
         .run(toBillIdInclusive,toBillIdInclusive,committedAt,rows,state.streamKey);
       this.#db.prepare("INSERT INTO okx_demo_incremental_refresh_audit (stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed) VALUES (?,?,?,'COMPLETE',?,?,?,?)")
-        .run(state.streamKey,toBillIdInclusive,toBillIdInclusive,committedAt,records.length,current.pages_committed+1,rows);
+        .run(state.streamKey,toBillIdInclusive,toBillIdInclusive,committedAt,recoveredRows,current.pages_committed+1,rows);
       this.#db.prepare("UPDATE demo_history_recovery_approval_tickets SET consumed_at=? WHERE ticket_id=?")
         .run(committedAt,ticketId);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'consumed', ?,?,?,?,'{}')")
@@ -1107,7 +1132,7 @@ export class SqliteStrategyLedger {
         .run(attestationId,ticketId,state.streamKey,accountScope,payloadFingerprint,evidenceSha256,
           fromBillIdExclusive,toBillIdInclusive,records.length,subject,committedAt,approvalIdempotencyKey);
       return Object.freeze({attestationId,duplicate:false,status:"COMPLETE",streamKey:state.streamKey,
-        recoveredRows:records.length,reviewerSubject:subject,committedAt});
+        recoveredRows,evidenceRows:records.length,reviewerSubject:subject,committedAt});
     });
   }
 
