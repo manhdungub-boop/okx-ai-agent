@@ -12,10 +12,10 @@ function targetKey({ year, quarter, type = null } = {}) {
 }
 function validateRecord(row) {
   if (!row || typeof row !== "object" ||
-      typeof row.billId !== "string" || !/^\\d{1,24}$/.test(row.billId) ||
-      typeof row.ts !== "string" || !/^\\d{13}$/.test(row.ts) ||
-      typeof row.type !== "string" || !/^\\d+$/.test(row.type) ||
-      typeof row.subType !== "string" || !/^\\d+$/.test(row.subType) ||
+      typeof row.billId !== "string" || !/^\d{1,24}$/.test(row.billId) ||
+      typeof row.ts !== "string" || !/^\d{13}$/.test(row.ts) ||
+      typeof row.type !== "string" || !/^\d+$/.test(row.type) ||
+      typeof row.subType !== "string" || !/^\d+$/.test(row.subType) ||
       typeof row.balChg !== "string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg))) {
     fail("ARCHIVE_IMPORT_RECORD_INVALID");
   }
