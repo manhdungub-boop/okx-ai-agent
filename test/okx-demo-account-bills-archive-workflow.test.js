@@ -5,7 +5,8 @@ import { runOkxDemoAccountBillsArchiveWorkflow } from "../src/okx-demo-account-b
 const NOW=Date.UTC(2026,10,30,0,0,0);
 function setup({requestResult="false",status="ongoing"}={}) {
   let state=null, requests=0, checks=0;
-  let dailyRequests=0;\n  const stateStore={get:async()=>state,save:async value=>{state=value;},claimDailyRequest:async({maxRequests})=>{if(dailyRequests>=maxRequests)return false;dailyRequests++;return true;}};
+  let dailyRequests=0;
+  const stateStore={get:async()=>state,save:async value=>{state=value;},claimDailyRequest:async({maxRequests})=>{if(dailyRequests>=maxRequests)return false;dailyRequests++;return true;}};
   const accountClient={
     requestAccountBillsHistoryArchive:async()=>{requests++;return {mode:"demo",readOnly:true,data:[{result:requestResult,ts:String(NOW)}]};},
     getAccountBillsHistoryArchive:async()=>{checks++;return {mode:"demo",readOnly:true,data:[{state:status,...(status==="finished"?{fileHref:"https://download.example/archive.csv"}:{})}]};}
