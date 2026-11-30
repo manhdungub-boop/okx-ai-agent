@@ -9,7 +9,7 @@ Status: configuration-only; **not deployed**.
 - Durable Object binding: `OKX_DEMO_LEDGER`, class `OkxDemoSnapshotLedger`.
 - Storage: a new SQLite-backed Durable Object class migration (`v1`).
 - No routes, custom domains, `workers.dev` hostname, or Preview URLs are enabled.
-- No Cron Trigger is configured. The scheduled handler cannot run autonomously until a separate, reviewed schedule change is made.
+- Wrangler explicitly declares an empty Cron list (`triggers.crons: []`) so deployment removes existing Cron Triggers. Cloudflare may take up to 15 minutes to propagate Cron removal; do not assume the scheduled handler is inactive during that propagation window.
 - No secrets, environment credentials, or Live endpoints are configured.
 
 ## Safety properties
