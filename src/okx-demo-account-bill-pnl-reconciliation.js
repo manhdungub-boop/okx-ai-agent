@@ -149,6 +149,28 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
     matchedByClass[bill.classification] = (matchedByClass[bill.classification] ?? 0) + 1;
   }
 
+  const interestComponentMatches = [];
+  for (const [billId, row] of rawByBillId) {
+    const classified = billClassification.items.find(item => item?.billId === billId);
+    if (!classified) continue;
+    const rawInterest = row.interest === undefined || row.interest === null || row.interest === ""
+      ? null : Number(row.interest);
+    const classifiedInterest = classified.interestAmountUsdt ?? null;
+    if ((rawInterest !== null && !Number.isFinite(rawInterest)) ||
+        (rawInterest === null) !== (classifiedInterest === null) ||
+        (rawInterest !== null && (typeof classifiedInterest !== "number" ||
+          !Number.isFinite(classifiedInterest) || Math.abs(rawInterest - classifiedInterest) > toleranceUsdt))) {
+      unresolved.push({ billId, reason: "ACCOUNT_BILL_INTEREST_FIELD_CLASSIFICATION_MISMATCH" });
+      continue;
+    }
+    if (rawInterest !== null && rawInterest !== 0) {
+      interestComponentMatches.push(Object.freeze({
+        billId, interestUsdt: rawInterest,
+        status: "RAW_BILL_FIELD_COVERAGE_ONLY_NOT_INDEPENDENT_SOURCE_RECONCILIATION"
+      }));
+    }
+  }
+
   const positionHistoryEvidence = {};
   if (typeof ledger.getPositionsHistory === "function") {
     for (const instrumentId of INSTRUMENTS) {
@@ -195,6 +217,9 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
     matchedCount: matches.length,
     feeComponentMatchCount: feeComponentMatches.length,
     pnlComponentMatchCount: pnlComponentMatches.length,
+    interestComponentMatchCount: interestComponentMatches.length,
+    interestComponentMatches: Object.freeze(interestComponentMatches),
+    interestReconciliationStatus: "RAW_BILL_FIELD_COVERAGE_ONLY_NOT_INDEPENDENT_SOURCE_RECONCILIATION",
     feeComponentMatches: Object.freeze(feeComponentMatches),
     pnlComponentMatches: Object.freeze(pnlComponentMatches),
     matchedByClassification: Object.freeze(matchedByClass),
@@ -205,7 +230,7 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
     limitations: Object.freeze([
       "Matches recognized bill categories by instrument and exchange bill ID; for fills, independently compares fee, fill PnL, trade ID and order ID when supplied by both endpoints.",
       "A source-reference match does not prove exchange retention-window completeness or account-wide balance accounting.",
-      "Liquidation and ADL bills are matched to fill source references where possible; position-history type 3/4 liquidation penalties and type 5/6 ADL realized PnL are surfaced as separate aggregate evidence, not treated as a one-to-one bill reconciliation. Transfers, margin movements, interest, fee adjustments and unknown categories still require independent review.",
+      "Liquidation and ADL bills are matched to fill source references where possible; position-history type 3/4 liquidation penalties and type 5/6 ADL realized PnL are surfaced as separate aggregate evidence, not treated as a one-to-one bill reconciliation. Interest is checked only for raw account-bill field/classification coverage; no independent Futures/SWAP accrued-interest source is claimed. Transfers, margin movements, fee adjustments and unknown categories still require independent review.",
       "This diagnostic is never realized PnL and never authorizes Risk Engine proposals."
     ])
   });
