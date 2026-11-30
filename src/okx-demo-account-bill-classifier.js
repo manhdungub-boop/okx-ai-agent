@@ -1,6 +1,11 @@
 const SOURCE="OKX_DEMO_PRIVATE_REST";
 function fail(code){throw new Error(code);}
 function isText(v){return typeof v==="string"&&v.trim().length>0;}
+function optionalAmount(value,code){
+ if(value===undefined||value===null||value==="")return null;
+ if(typeof value!=="string"||!value.trim()||!Number.isFinite(Number(value)))fail(code);
+ return Number(value);
+}
 
 /**
  * Conservative classifier for account-level bills.
@@ -76,7 +81,11 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
   return Object.freeze({
    billId:row.billId,occurredAt:Number(row.ts),type:row.type,subType:row.subType,
    typeDescription:typeDescription??null,subTypeDescription:subtypeDescription??null,
-   balanceChangeUsdt:Number(row.balChg),classification,pnlTreatment,reason
+   balanceChangeUsdt:Number(row.balChg),
+   feeUsdt:optionalAmount(row.fee,"ACCOUNT_BILL_FEE_INVALID"),
+   reportedPnlUsdt:optionalAmount(row.pnl,"ACCOUNT_BILL_PNL_INVALID"),
+   interestUsdt:optionalAmount(row.interest,"ACCOUNT_BILL_INTEREST_INVALID"),
+   classification,pnlTreatment,reason
   });
  });
  const counts={};
