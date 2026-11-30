@@ -272,9 +272,12 @@ export class SqliteStrategyLedger {
     if (!match || !Array.isArray(records) || !validTime(committedAt) ||
         typeof targetHighWaterUTime !== "string" || !/^\\d{13}$/.test(targetHighWaterUTime) ||
         typeof reachedTarget !== "boolean" ||
-        (nextAfterUTime !== null && (typeof nextAfterUTime !== "string" || !/^\\d{13}$/.test(nextAfterUTime))) ||
-        (!reachedTarget && nextAfterUTime === null)) {
+        typeof nextAfterUTime !== "string" || !/^\\d{13}$/.test(nextAfterUTime)) {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
+    }
+    if ((reachedTarget && Number(nextAfterUTime) > Number(targetHighWaterUTime)) ||
+        (!reachedTarget && Number(nextAfterUTime) <= Number(targetHighWaterUTime))) {
+      throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_REACHED_STATUS_MISMATCH");
     }
     const instId = match[1] + "-USDT-SWAP";
     const normalized = records.map(row => {
