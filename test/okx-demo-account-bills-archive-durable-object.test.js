@@ -105,8 +105,9 @@ test("archive target type must be a numeric OKX type code", () => {
   try {
     assert.throws(() => store.get({ year: 2024, quarter: "Q3", type: "not-a-type" }),
       /INVALID_ARCHIVE_TARGET/);
-    assert.throws(() => store.get({ year: 2024, quarter: "Q3", type: "12345678901" }),
+    assert.throws(() => store.get({ year: 2024, quarter: "Q3", type: "2,,3" }),
       /INVALID_ARCHIVE_TARGET/);
     assert.equal(store.get({ year: 2024, quarter: "Q3", type: "2" }), null);
+    assert.equal(store.get({ year: 2024, quarter: "Q3", type: "2,3" }), null);
   } finally { db.close(); }
 });
