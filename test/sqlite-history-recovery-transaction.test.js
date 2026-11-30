@@ -17,7 +17,9 @@ const fill=(billId,pnl="0.10")=>({instType:"SWAP",instId:instrument,billId:Strin
 function fixture(){
  const directory=mkdtempSync(join(tmpdir(),"okx-recovery-"));
  const filename=join(directory,"ledger.sqlite");
- const recoveryAuthority=Symbol("recovery-authority");\n let ledgerNow=40;\n const ledger=new SqliteStrategyLedger({filename,clock:()=>ledgerNow,recoveryAuthority});
+ const recoveryAuthority=Symbol("recovery-authority");
+ let ledgerNow=40;
+ const ledger=new SqliteStrategyLedger({filename,clock:()=>ledgerNow,recoveryAuthority});
  ledger.commitRealizedPnlImportPage({streamKey,events:[normalizeOkxDemoFill(fill("100"))],
   cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
  ledger.beginIncrementalRefresh(streamKey,10);
@@ -45,7 +47,10 @@ test("consumes approval, imports typed PnL, attests and advances watermark in on
  const f=fixture();try{
   const result=f.commit();
   assert.equal(result.status,"COMPLETE");
-  assert.equal(result.recoveredRows,1);\n  assert.equal(result.evidenceRows,2);\n  assert.equal(f.ledger.getIncrementalRefreshState(streamKey).rowsCommitted,2);\n  assert.equal(f.ledger.getIncrementalRefreshAudit(streamKey).at(-1).pageRows,1);
+  assert.equal(result.recoveredRows,1);
+  assert.equal(result.evidenceRows,2);
+  assert.equal(f.ledger.getIncrementalRefreshState(streamKey).rowsCommitted,2);
+  assert.equal(f.ledger.getIncrementalRefreshAudit(streamKey).at(-1).pageRows,1);
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).lastSuccessfulHighWaterBillId,"102");
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).status,"COMPLETE");
   assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,3);
@@ -122,13 +127,14 @@ test("rejects stale persisted gap revisions and a different reviewer at commit t
  }finally{f.close();}
 });
 
-test("does not consume an approval after the ticket expiry time",()=>{
+test("does not consume an approval after the ticket expiry time, including time spent waiting for the write lock",()=>{
  const f=fixture();try{
+  f.setLedgerNow(1000);
   assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
    evidenceSha256:"b".repeat(64),attestationId:"expired-attestation",
-   fromBillIdExclusive:"100",toBillIdInclusive:"102",committedAt:1000}),/RECOVERY_APPROVAL_NOT_VALID/);
+   fromBillIdExclusive:"100",toBillIdInclusive:"102",committedAt:40}),/RECOVERY_APPROVAL_NOT_VALID/);
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).status,"HISTORY_GAP");
   const db=new (awaitImportDatabaseSync())(f.directory+"/ledger.sqlite");
   assert.equal(db.prepare("SELECT consumed_at FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get("recovery-ticket-0001").consumed_at,null);
