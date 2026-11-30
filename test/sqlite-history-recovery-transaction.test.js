@@ -21,9 +21,10 @@ function fixture(){
  ledger.commitRealizedPnlImportPage({streamKey,events:[normalizeOkxDemoFill(fill("100"))],
   cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
  ledger.beginIncrementalRefresh(streamKey,10);
- const gapRows=[fill("102"),fill("101")];
+ // Leave bill 101 out of the persisted gap page so recovery must insert it.
+ const gapRows=[fill("102")];
  ledger.commitIncrementalPnlRefreshPage({streamKey,records:gapRows,events:gapRows.map(normalizeOkxDemoFill),
-  cursorBillId:"101",status:"HISTORY_GAP",committedAt:11});
+  cursorBillId:"102",status:"HISTORY_GAP",committedAt:11});
  const expectedState=ledger.getIncrementalRefreshState(streamKey);
  const ticketId="recovery-ticket-0001";
  ledger.createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint:fingerprint,
@@ -76,6 +77,13 @@ test("failed import rolls back ticket consumption, attestation, and watermark to
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).lastSuccessfulHighWaterBillId,"100");
   assert.equal(db.prepare("SELECT consumed_at FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get("recovery-ticket-0001").consumed_at,null);
   assert.equal(db.prepare("SELECT count(*) AS n FROM demo_history_recovery_attestations").get().n,0);
+  assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).some(event=>event.sourceRef===instrument+":101"),false,
+    "newly inserted PnL event must roll back with failed attestation");
+  db.exec("DROP TRIGGER force_recovery_attestation_failure");
+  const retry=f.commit();
+  assert.equal(retry.status,"COMPLETE");
+  assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,3);
+  assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).some(event=>event.sourceRef===instrument+":101"),true);
   db.close();
  }finally{f.close();}
 });
