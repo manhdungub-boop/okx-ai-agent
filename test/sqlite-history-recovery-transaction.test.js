@@ -95,11 +95,12 @@ test("failed import rolls back ticket consumption, attestation, and watermark to
 
 test("rejects unverified reviewer role, wrong confirmation phrase and expired approval",()=>{
  const f=fixture();try{
-  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({ticketId:"recovery-ticket-0001"}),/RECOVERY_SERVICE_AUTHORITY_REQUIRED/);
+  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({authority:f.recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,principal:{subject:"attacker",roles:[]},
    confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvalIdempotencyKey:"attacker-approval",approvedAt:31}),
    /RECOVERY_REVIEWER_APPROVAL_REQUIRED/);
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"missing-ticket",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:f.recoveryAuthority,ticketId:"missing-ticket",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"missing",principal,
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo",
    evidenceSha256:"b".repeat(64),attestationId:"missing-attestation",
@@ -111,13 +112,13 @@ function awaitImportDatabaseSync(){ return DatabaseSyncRef; }
 
 test("rejects stale persisted gap revisions and a different reviewer at commit time",()=>{
  const f=fixture();try{
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:f.recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",
    principal:{subject:"another-reviewer",roles:["reviewer"]},
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
    evidenceSha256:"b".repeat(64),attestationId:"wrong-reviewer-attestation",
    fromBillIdExclusive:"100",toBillIdInclusive:"102",committedAt:40}),/RECOVERY_APPROVAL_NOT_VALID/);
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:f.recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
    expectedState:{...f.expectedState,updatedAt:12},records:f.records,events:f.events,
    accountScope:"demo-account-scope-01",evidenceSha256:"b".repeat(64),
@@ -130,7 +131,10 @@ test("rejects stale persisted gap revisions and a different reviewer at commit t
 test("does not consume an approval after the ticket expiry time, including time spent waiting for the write lock",()=>{
  const f=fixture();try{
   f.setLedgerNow(1000);
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({authority:f.recoveryAuthority,ticketId:"recovery-ticket-0001",
+   payloadFingerprint:fingerprint,principal,confirmationPhrase:"RECOVER DEMO HISTORY GAP",
+   approvalIdempotencyKey:"recovery-approval-0001",approvedAt:40}),/RECOVERY_TICKET_EXPIRED/);
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:f.recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
    evidenceSha256:"b".repeat(64),attestationId:"expired-attestation",
