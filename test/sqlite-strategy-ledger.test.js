@@ -372,3 +372,76 @@ test("rejects conflicting payload for the same position ID and uTime version",()
  assert.equal(ledger.getPositionsHistoryRefreshAudit(streamKey).length,1);
  ledger.close();rmSync(temp.directory,{recursive:true,force:true});
 });
+
+
+test("persists immutable positions refresh target and page cursor across SQLite restart", () => {
+  const temp = makeDb();
+  let ledger = temp.open();
+  const streamKey = "okx_demo_positions_history:BTC-USDT-SWAP";
+  ledger.commitPositionsHistoryImportPage({
+    streamKey, records: [positionHistoryRow("base", 1800000000000)],
+    cursorUTime: "1800000000000", complete: true, committedAt: 1
+  });
+  const started = ledger.beginPositionsHistoryRefresh({
+    streamKey, targetHighWaterUTime: "1800000000000", startedAt: 2
+  });
+  assert.equal(started.status, "RUNNING");
+  ledger.commitPositionsHistoryRefreshPage({
+    streamKey, records: [positionHistoryRow("new-1", 1800000003000)],
+    targetHighWaterUTime: "1800000000000", nextAfterUTime: "1800000003000",
+    reachedTarget: false, committedAt: 3
+  });
+  assert.equal(ledger.getPositionsHistoryRefreshState(streamKey).inProgressAfterUTime, "1800000003000");
+  ledger.close();
+  ledger = temp.open();
+  const resumed = ledger.beginPositionsHistoryRefresh({
+    streamKey, targetHighWaterUTime: "1800000000000", startedAt: 4
+  });
+  assert.equal(resumed.inProgressAfterUTime, "1800000003000");
+  assert.throws(() => ledger.beginPositionsHistoryRefresh({
+    streamKey, targetHighWaterUTime: "1800000001000", startedAt: 5
+  }), /POSITIONS_HISTORY_REFRESH_TARGET_CHANGED/);
+  ledger.commitPositionsHistoryRefreshPage({
+    streamKey, records: [positionHistoryRow("base", 1800000000000)],
+    targetHighWaterUTime: "1800000000000", nextAfterUTime: "1800000000000",
+    reachedTarget: true, committedAt: 6
+  });
+  const state = ledger.getPositionsHistoryRefreshState(streamKey);
+  assert.equal(state.status, "COMPLETE");
+  assert.equal(state.inProgressAfterUTime, null);
+  assert.equal(state.lastSuccessfulHighWaterUTime, "1800000003000");
+  ledger.close();
+  rmSync(temp.directory, { recursive: true, force: true });
+});
+
+
+
+test("positions history gaps preserve the last successful watermark and require operator recovery", () => {
+  const temp = makeDb();
+  const ledger = temp.open();
+  const streamKey = "okx_demo_positions_history:ETH-USDT-SWAP";
+  ledger.commitPositionsHistoryImportPage({
+    streamKey, records: [positionHistoryRow("base-eth", 1800000000000, "ETH-USDT-SWAP")],
+    cursorUTime: "1800000000000", complete: true, committedAt: 1
+  });
+  ledger.beginPositionsHistoryRefresh({
+    streamKey, targetHighWaterUTime: "1800000000000", startedAt: 2
+  });
+  ledger.commitPositionsHistoryRefreshPage({
+    streamKey, records: [positionHistoryRow("new-eth", 1800000002000, "ETH-USDT-SWAP")],
+    targetHighWaterUTime: "1800000000000", nextAfterUTime: "1800000002000",
+    reachedTarget: false, committedAt: 3
+  });
+  ledger.markPositionsHistoryRefreshGap({
+    streamKey, targetHighWaterUTime: "1800000000000", committedAt: 4
+  });
+  const state = ledger.getPositionsHistoryRefreshState(streamKey);
+  assert.equal(state.status, "HISTORY_GAP");
+  assert.equal(state.lastSuccessfulHighWaterUTime, "1800000000000");
+  assert.throws(() => ledger.beginPositionsHistoryRefresh({
+    streamKey, targetHighWaterUTime: "1800000000000", startedAt: 5
+  }), /POSITIONS_HISTORY_REFRESH_GAP_REQUIRES_OPERATOR_RECOVERY/);
+  ledger.close();
+  rmSync(temp.directory, { recursive: true, force: true });
+});
+
