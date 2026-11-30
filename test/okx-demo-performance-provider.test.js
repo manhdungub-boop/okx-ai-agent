@@ -51,7 +51,7 @@ test("composes a source-separated dashboard from durable Demo ledger without exc
   assert.equal(report.orderExecution, false);
   assert.equal(report.reconciliation.importIntegrity, "PASS");
   assert.equal(report.reconciliation.allImportStreamsComplete, true);
-  assert.equal(report.reconciliation.pnl, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(report.reconciliation.pnl, "HISTORY_INCOMPLETE");
   assert.equal(report.reconciliation.accountBills, "CLASSIFIED_WITH_NO_PNL_IMPORT");
   assert.equal(report.reconciliation.cashBalance, "NOT_PROVIDED");
   assert.equal(report.status, "ATTENTION_REQUIRED");
@@ -89,7 +89,7 @@ test("reconciles persisted cash snapshots without an injected external provider"
       source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true, data: []
     })
   })();
-  assert.equal(report.reconciliation.cashBalance, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(report.reconciliation.cashBalance, "ACCOUNT_BILLS_FRESHNESS_UNVERIFIED");
   assert.equal(report.reconciliation.accountBills, "CLASSIFIED_WITH_NO_PNL_IMPORT");
   assert.equal(report.riskEngineEligible, false);
 });

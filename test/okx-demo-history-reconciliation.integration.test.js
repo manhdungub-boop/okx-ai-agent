@@ -66,8 +66,8 @@ test("Demo fills and funding reconcile against persisted position history withou
       mode: "demo", ledger, windowStart: 1799999990000,
       windowEnd: 1800000000000, toleranceUsdt: 0.000001
     });
-    assert.equal(report.status, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
-    assert.equal(report.positionsHistoryComplete, true);
+    assert.equal(report.status, "HISTORY_INCOMPLETE");
+    assert.equal(report.positionsHistoryComplete, false);
     assert.equal(report.pnlImportComplete, true);
     assert.equal(report.riskEngineEligible, false);
     assert.equal(report.instruments[0].exchangeRealizedPnlUsdt, 1.35);
