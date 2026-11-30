@@ -928,7 +928,7 @@ export class SqliteStrategyLedger {
   }
 
 
-  createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint,expectedState,createdAt,expiresAt}={}) {
+  createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint,expectedState,approvalIdempotencyKey,createdAt,expiresAt}={}) {
     if (!validText(ticketId) || ticketId.length<16 || ticketId.length>128 ||
         typeof payloadFingerprint!=="string" || !/^[a-f0-9]{64}$/.test(payloadFingerprint) ||
         !expectedState || expectedState.status!=="HISTORY_GAP" ||
@@ -960,7 +960,7 @@ export class SqliteStrategyLedger {
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_tickets (ticket_id,payload_fingerprint,expected_state_json,created_at,expires_at) VALUES (?,?,?,?,?)")
         .run(ticketId,payloadFingerprint,expectedStateJson,createdAt,expiresAt);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,details_json) VALUES (?,?, 'created', ?,NULL,?,'{}')")
-        .run("created:"+ticketId,ticketId,createdAt,payloadFingerprint);
+        .run("created:"+ticketId,ticketId,createdAt,payloadFingerprint,"issued:"+approvalIdempotencyKey);
       return Object.freeze({ticketId,duplicate:false});
     });
   }
@@ -976,6 +976,7 @@ export class SqliteStrategyLedger {
     return this.#transaction(()=>{
       const ticket=this.#db.prepare("SELECT * FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get(ticketId);
       if(!ticket||ticket.payload_fingerprint!==payloadFingerprint) throw new Error("RECOVERY_TICKET_NOT_FOUND");
+       if(ticket.issued_approval_idempotency_key!==approvalIdempotencyKey) throw new Error("RECOVERY_APPROVAL_KEY_MISMATCH");
       if(approvedAt<ticket.created_at||approvedAt>=ticket.expires_at) throw new Error("RECOVERY_TICKET_EXPIRED");
       if(ticket.consumed_at!==null) throw new Error("RECOVERY_TICKET_ALREADY_CONSUMED");
       if(ticket.approved_at!==null) {
@@ -986,7 +987,7 @@ export class SqliteStrategyLedger {
       this.#db.prepare("UPDATE demo_history_recovery_approval_tickets SET approved_at=?,approved_by=?,approval_idempotency_key=? WHERE ticket_id=?")
         .run(approvedAt,subject,approvalIdempotencyKey,ticketId);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'approved', ?,?,?,?,'{}')")
-        .run("approved:"+ticketId,ticketId,approvedAt,subject,payloadFingerprint,approvalIdempotencyKey);
+        .run("approved:"+ticketId,ticketId,approvedAt,subject,payloadFingerprint,"approved:"+approvalIdempotencyKey);
       return Object.freeze({ticketId,approved:true,duplicate:false});
     });
   }
@@ -1099,7 +1100,7 @@ export class SqliteStrategyLedger {
       this.#db.prepare("UPDATE demo_history_recovery_approval_tickets SET consumed_at=? WHERE ticket_id=?")
         .run(committedAt,ticketId);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'consumed', ?,?,?,?,'{}')")
-        .run("consumed:"+ticketId,ticketId,committedAt,subject,payloadFingerprint,approvalIdempotencyKey+":consumed");
+        .run("consumed:"+ticketId,ticketId,committedAt,subject,payloadFingerprint,"consumed:"+approvalIdempotencyKey);
       this.#db.prepare("INSERT INTO demo_history_recovery_attestations (attestation_id,ticket_id,stream_key,account_scope,payload_fingerprint,evidence_sha256,from_bill_id_exclusive,to_bill_id_inclusive,row_count,reviewer_subject,committed_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(attestationId,ticketId,state.streamKey,accountScope,payloadFingerprint,evidenceSha256,
           fromBillIdExclusive,toBillIdInclusive,records.length,subject,committedAt,approvalIdempotencyKey);
@@ -1128,6 +1129,7 @@ export class SqliteStrategyLedger {
     try { expectedState=JSON.parse(row.expected_state_json); } catch { throw new Error("RECOVERY_TICKET_STATE_CORRUPT"); }
     return Object.freeze({
       ticketId:row.ticket_id,payloadFingerprint:row.payload_fingerprint,expectedState,
+      issuedApprovalIdempotencyKey:row.issued_approval_idempotency_key,
       createdAt:row.created_at,expiresAt:row.expires_at,approvedAt:row.approved_at,
       approvedBy:row.approved_by,approvalIdempotencyKey:row.approval_idempotency_key,
       consumedAt:row.consumed_at
