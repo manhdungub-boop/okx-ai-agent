@@ -909,7 +909,6 @@ export class SqliteStrategyLedger {
             continue;
           }
           insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
-          recoveredRows += 1;
         }
       } else {
         const normalized=events.map(event=>{
@@ -1086,6 +1085,7 @@ export class SqliteStrategyLedger {
             continue;
           }
           insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
+          recoveredRows += 1;
         }
       } else {
         // The persisted cursor marks the oldest bill already committed by the interrupted cycle.
