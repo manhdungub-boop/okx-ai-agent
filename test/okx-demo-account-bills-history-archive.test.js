@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateOkxDemoAccountBillsArchive } from "../src/okx-demo-account-bills-history-archive.js";\nimport { validateOkxDemoAccountBillsArchive as validateWorkerArchive } from "../src/okx-demo-account-bills-history-archive-worker.js";\nimport { webcrypto } from "node:crypto";
+import { validateOkxDemoAccountBillsArchive } from "../src/okx-demo-account-bills-history-archive.js";
+import { validateOkxDemoAccountBillsArchive as validateWorkerArchive } from "../src/okx-demo-account-bills-history-archive-worker.js";
+import { webcrypto } from "node:crypto";
 
 const host = ["archive.okx.com"];
 const csv = rows => new TextEncoder().encode([
