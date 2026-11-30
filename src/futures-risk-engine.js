@@ -61,7 +61,7 @@ export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLI
         history.streams.some(stream => stream?.instId === instId &&
           stream.status === "REFRESHED" && stream.complete === true &&
           stream.historyGap === false &&
-          typeof stream.highWaterUTime === "string" && /^\\d{13}$/.test(stream.highWaterUTime)))) {
+          typeof stream.highWaterUTime === "string" && /^\d{13}$/.test(stream.highWaterUTime)))) {
     return deny("POSITIONS_HISTORY_COMPLETENESS_REQUIRED");
   }
   const pnl = s.pnlReconciliation;
