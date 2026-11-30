@@ -145,7 +145,7 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   const start=Math.max(Date.UTC(year,month,1),Date.UTC(2021,1,1));
   const currentQuarterStart=Date.UTC(new Date(ctx.clock()).getUTCFullYear(),Math.floor(new Date(ctx.clock()).getUTCMonth()/3)*3,1);
   if(start>=currentQuarterStart)fail("CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE");
-  if(type!==undefined&&(typeof type!=="string"||!/^\\d+(?:,\\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
+  if(type!==undefined&&(typeof type!=="string"||!/^\d+(?:,\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
   const body={year:String(year),quarter,...(type===undefined?{}:{type})};
   const data=await requestJson(ctx,"/api/v5/account/bills-history-archive",{method:"POST",body});
   if(data.length!==1||!data[0]||!["true","false"].includes(data[0].result)||typeof data[0].ts!=="string"||!/^\\d{13}$/.test(data[0].ts))fail("OKX_DEMO_ARCHIVE_REQUEST_INVALID");
@@ -153,7 +153,7 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
  }
  async function getAccountBillsHistoryArchive({year,quarter,type}={}){
   if(!Number.isSafeInteger(year)||year<2021||year>9999||!["Q1","Q2","Q3","Q4"].includes(quarter))fail("INVALID_ARCHIVE_QUARTER");
-  if(type!==undefined&&(typeof type!=="string"||!/^\\d+(?:,\\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
+  if(type!==undefined&&(typeof type!=="string"||!/^\d+(?:,\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
   const params=new URLSearchParams({year:String(year),quarter});
   if(type!==undefined)params.set("type",type);
   const data=await requestJson(ctx,"/api/v5/account/bills-history-archive?"+params);
