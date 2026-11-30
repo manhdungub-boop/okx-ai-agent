@@ -110,8 +110,12 @@ export function createOkxDemoSnapshotScheduler({
         intervalMs, lastEquityAt, lastCashAt, sync
       });
     } finally {
-      if (leaseClaimed) await ledger.releaseSnapshotRun({ token: leaseToken });
-      running = false;
+      try {
+        if (leaseClaimed) await ledger.releaseSnapshotRun({ token: leaseToken });
+      } finally {
+        // A failed remote lease release must never wedge this isolate forever.
+        running = false;
+      }
     }
   }
 
