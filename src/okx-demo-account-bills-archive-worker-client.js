@@ -38,7 +38,17 @@ export function createOkxDemoAccountBillsArchiveWorkerClient({
       typeof btoa !== "function") fail("INVALID_ARCHIVE_WORKER_CLIENT_CONFIGURATION");
 
   async function sign(method, path, bodyText = "") {
-    if (!ALLOWED_METHOD_PATH.has(method + " " + path)) fail("OKX_DEMO_ARCHIVE_PATH_NOT_ALLOWED");
+    const basePath = path.split("?")[0];
+    if (!ALLOWED_METHOD_PATH.has(method + " " + basePath) ||
+        (method === "POST" && path !== basePath)) fail("OKX_DEMO_ARCHIVE_PATH_NOT_ALLOWED");
+    if (method === "GET") {
+      const params = new URLSearchParams(path.split("?")[1] ?? "");
+      const keys = [...params.keys()];
+      if (!path.includes("?") || keys.some(key => !["year", "quarter", "type"].includes(key)) ||
+          new Set(keys).size !== keys.length || !params.get("year") || !params.get("quarter")) {
+        fail("OKX_DEMO_ARCHIVE_QUERY_INVALID");
+      }
+    }
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_CLOCK");
     const timestamp = new Date(now).toISOString();
