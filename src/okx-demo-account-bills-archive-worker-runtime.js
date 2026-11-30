@@ -28,11 +28,12 @@ export function createOkxDemoAccountBillsArchiveRuntime(env, {
   for (const name of ["OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE"]) {
     if (typeof env[name] !== "string" || !env[name].trim()) fail("OKX_DEMO_CREDENTIALS_REQUIRED");
   }
+  // Validate non-secret configuration before any Durable Object namespace RPC.
+  const allowedDownloadHosts = getAllowedHosts(env.OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS);
   const namespace = env.OKX_DEMO_ACCOUNT_BILLS_ARCHIVE;
   if (!namespace || typeof namespace.idFromName !== "function" || typeof namespace.get !== "function") {
     fail("ARCHIVE_DURABLE_OBJECT_BINDING_REQUIRED");
   }
-  const allowedDownloadHosts = getAllowedHosts(env.OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS);
   const id = namespace.idFromName(ARCHIVE_OBJECT_NAME);
   const stub = namespace.get(id);
   for (const method of ["get", "save", "claimDailyRequest", "importValidatedArchive", "getArchiveImport"]) {
