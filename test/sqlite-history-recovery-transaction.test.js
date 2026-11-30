@@ -17,7 +17,7 @@ const fill=(billId,pnl="0.10")=>({instType:"SWAP",instId:instrument,billId:Strin
 function fixture(){
  const directory=mkdtempSync(join(tmpdir(),"okx-recovery-"));
  const filename=join(directory,"ledger.sqlite");
- const ledger=new SqliteStrategyLedger({filename});
+ const recoveryAuthority=Symbol("recovery-authority");\n let ledgerNow=40;\n const ledger=new SqliteStrategyLedger({filename,clock:()=>ledgerNow,recoveryAuthority});
  ledger.commitRealizedPnlImportPage({streamKey,events:[normalizeOkxDemoFill(fill("100"))],
   cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
  ledger.beginIncrementalRefresh(streamKey,10);
@@ -27,25 +27,25 @@ function fixture(){
   cursorBillId:"102",status:"HISTORY_GAP",committedAt:11});
  const expectedState=ledger.getIncrementalRefreshState(streamKey);
  const ticketId="recovery-ticket-0001";
- ledger.createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint:fingerprint,
+ ledger.createHistoryRecoveryApprovalTicket({authority:recoveryAuthority,ticketId,payloadFingerprint:fingerprint,
   expectedState,approvalIdempotencyKey:"recovery-approval-0001",createdAt:20,expiresAt:1000});
- ledger.approveHistoryRecoveryTicket({ticketId,payloadFingerprint:fingerprint,principal,
+ ledger.approveHistoryRecoveryTicket({authority:recoveryAuthority,ticketId,payloadFingerprint:fingerprint,principal,
   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvalIdempotencyKey:"recovery-approval-0001",approvedAt:30});
  const records=[fill("102"),fill("101")];
  const events=records.map(normalizeOkxDemoFill);
- const commit=()=>ledger.commitApprovedHistoryRecovery({ticketId,payloadFingerprint:fingerprint,
+ const commit=()=>ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId,payloadFingerprint:fingerprint,
   approvalIdempotencyKey:"recovery-approval-0001",principal,expectedState,records,events,
   accountScope:"demo-account-scope-01",evidenceSha256:"b".repeat(64),
   attestationId:"recovery-attestation-0001",fromBillIdExclusive:"100",
   toBillIdInclusive:"102",committedAt:40});
- return {directory,ledger,expectedState,records,events,commit,close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
+ return {directory,ledger,expectedState,records,events,commit,setLedgerNow(value){ledgerNow=value;},recoveryAuthority,close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
 }
 
 test("consumes approval, imports typed PnL, attests and advances watermark in one transaction",()=>{
  const f=fixture();try{
   const result=f.commit();
   assert.equal(result.status,"COMPLETE");
-  assert.equal(result.recoveredRows,2);
+  assert.equal(result.recoveredRows,1);\n  assert.equal(result.evidenceRows,2);\n  assert.equal(f.ledger.getIncrementalRefreshState(streamKey).rowsCommitted,2);\n  assert.equal(f.ledger.getIncrementalRefreshAudit(streamKey).at(-1).pageRows,1);
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).lastSuccessfulHighWaterBillId,"102");
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).status,"COMPLETE");
   assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,3);
@@ -90,11 +90,11 @@ test("failed import rolls back ticket consumption, attestation, and watermark to
 
 test("rejects unverified reviewer role, wrong confirmation phrase and expired approval",()=>{
  const f=fixture();try{
-  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,principal:{subject:"attacker",roles:[]},
    confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvalIdempotencyKey:"attacker-approval",approvedAt:31}),
    /RECOVERY_REVIEWER_APPROVAL_REQUIRED/);
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"missing-ticket",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"missing-ticket",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"missing",principal,
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo",
    evidenceSha256:"b".repeat(64),attestationId:"missing-attestation",
@@ -106,13 +106,13 @@ function awaitImportDatabaseSync(){ return DatabaseSyncRef; }
 
 test("rejects stale persisted gap revisions and a different reviewer at commit time",()=>{
  const f=fixture();try{
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",
    principal:{subject:"another-reviewer",roles:["reviewer"]},
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
    evidenceSha256:"b".repeat(64),attestationId:"wrong-reviewer-attestation",
    fromBillIdExclusive:"100",toBillIdInclusive:"102",committedAt:40}),/RECOVERY_APPROVAL_NOT_VALID/);
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
    expectedState:{...f.expectedState,updatedAt:12},records:f.records,events:f.events,
    accountScope:"demo-account-scope-01",evidenceSha256:"b".repeat(64),
@@ -124,7 +124,7 @@ test("rejects stale persisted gap revisions and a different reviewer at commit t
 
 test("does not consume an approval after the ticket expiry time",()=>{
  const f=fixture();try{
-  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"recovery-ticket-0001",
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId:"recovery-ticket-0001",
    payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
    expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
    evidenceSha256:"b".repeat(64),attestationId:"expired-attestation",
