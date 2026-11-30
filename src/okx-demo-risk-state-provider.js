@@ -8,7 +8,7 @@ function strategyMetrics(x){
  for(const k of ["dailyRealizedLossUsdt","weeklyRealizedLossUsdt","strategyDrawdownUsdt"]){
   if(typeof x[k]!=="number"||!Number.isFinite(x[k])||x[k]<0)fail("STRATEGY_RISK_METRICS_INVALID");
  }
- return {dailyRealizedLossUsdt:x.dailyRealizedLossUsdt,weeklyRealizedLossUsdt:x.weeklyRealizedLossUsdt,strategyDrawdownUsdt:x.strategyDrawdownUsdt};
+ return {dailyRealizedLossUsdt:x.dailyRealizedLossUsdt,weeklyRealizedLossUsdt:x.weeklyRealizedLossUsdt,strategyDrawdownUsdt:x.strategyDrawdownUsdt,positionsHistoryRefresh:x.positionsHistoryRefresh,pnlReconciliation:x.pnlReconciliation};
 }
 function positionSignature(rows){
  const active=rows.filter(row=>row&&Number(row.pos)!==0).map(row=>{
