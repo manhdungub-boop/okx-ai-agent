@@ -46,6 +46,14 @@ test("fails closed without Demo mode or dedicated namespace binding", () => {
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS: "archive.okx.com" }), /ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED/);
 });
 
+test("rejects missing Preview credentials before Durable Object access", () => {
+  for (const name of ["OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE"]) {
+    const { env, calls } = environment();
+    delete env[name];
+    assert.throws(() => createOkxDemoAccountBillsArchiveRuntime(env), /OKX_DEMO_CREDENTIALS_REQUIRED/);
+    assert.deepEqual(calls, []);
+  }
+});
 
 test("checkAndStage downloads, WebCrypto-validates, and atomically stages READY archive outside trading ledger", async () => {
   const { env, calls } = environment();
