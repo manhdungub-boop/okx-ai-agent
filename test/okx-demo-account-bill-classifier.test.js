@@ -32,6 +32,9 @@ test("classifies transfers and margin movements as non-PnL cash movements",()=>{
  const result=run([row("100",1,11,10),row("99",1,12,-5),row("98",6,160,2)]);
  assert.equal(result.status,"CLASSIFIED_WITH_NO_PNL_IMPORT");
  assert.equal(result.realizedPnlEmitted,false);
+ assert.equal(result.items[0].feeUsdt,null);
+ assert.equal(result.items[0].reportedPnlUsdt,null);
+ assert.equal(result.items[0].interestUsdt,null);
  assert.equal(result.riskEngineEligible,false);
  assert.deepEqual(result.items.map(x=>x.classification),[
   "TRANSFER_NON_PNL","TRANSFER_NON_PNL","MARGIN_MOVEMENT_NON_PNL"
