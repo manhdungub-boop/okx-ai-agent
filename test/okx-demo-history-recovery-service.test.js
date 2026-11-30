@@ -47,7 +47,7 @@ function fixture({onAuthenticate=()=>{}}={}){
  ledger.commitIncrementalPnlRefreshPage({streamKey:"okx_demo_fills:"+instrument,records:gapRows,
   events:gapRows.map(normalizeOkxDemoFill),cursorBillId:"101",status:"HISTORY_GAP",committedAt:11});
  let authCalls=0;
- const service=createOkxDemoHistoryRecoveryService({ledger,recoveryAuthority,recoveryAuthority,
+ const service=createOkxDemoHistoryRecoveryService({ledger,recoveryAuthority,
   authenticatePrincipal:async request=>{authCalls++;onAuthenticate(request);return request==="valid-reviewer"||request==="mutate-on-auth"?{subject:"reviewer-sub",roles:["reviewer"]}:null;},
   trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
  return {directory,ledger,service,recoveryAuthority,get authCalls(){return authCalls;},close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
@@ -135,7 +135,8 @@ test("service rejects missing trusted archive configuration and altered evidence
 test("service recovers raw account bills without converting them into realized PnL",async()=>{
  const directory=mkdtempSync(join(tmpdir(),"okx-account-bill-recovery-"));
  const filename=join(directory,"ledger.sqlite");
- const ledger=new SqliteStrategyLedger({filename});
+ const recoveryAuthority=Symbol("account-bills-recovery-authority");
+ const ledger=new SqliteStrategyLedger({filename,clock:()=>40,recoveryAuthority});
  try{
   const bills=[
    {billId:"102",ccy:"USDT",ts:"1799999999000",type:"1",subType:"2",balChg:"-2.5"},
@@ -160,7 +161,7 @@ test("service recovers raw account bills without converting them into realized P
   const {signature:oldSignature,...unsignedManifest}=archiveManifest;
   archiveManifest.signature={algorithm:"Ed25519",key_id:"archive-key-1",
    value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsignedManifest),"utf8"),privateKey).toString("base64")};
-  const service=createOkxDemoHistoryRecoveryService({ledger,
+  const service=createOkxDemoHistoryRecoveryService({ledger,recoveryAuthority,
    authenticatePrincipal:async request=>request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null,
    trustedKeys,trustedSources:[{sourceId,issuer:"archive-operator",accountScope,streams:["account-bills:USDT"]}],
    expectedAccountScope:accountScope,clock:()=>20});
