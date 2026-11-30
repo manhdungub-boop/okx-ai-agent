@@ -110,12 +110,14 @@ export function buildOkxDemoPerformanceDashboard({
   if (pnlStatus !== "MATCHED_NOT_PROOF_OF_COMPLETENESS") attention.push("PNL_RECONCILIATION_NOT_CONFIRMED");
   if (cashStatus !== "MATCHED_NOT_PROOF_OF_COMPLETENESS") attention.push("CASH_RECONCILIATION_NOT_CONFIRMED");
   if (billsStatus !== "CLASSIFIED_WITH_NO_PNL_IMPORT") attention.push("ACCOUNT_BILLS_REVIEW_REQUIRED");
-  if (pnlCompletenessEvidence?.riskEngineEligible !== false ||
-      !Array.isArray(pnlCompletenessEvidence?.unresolved) ||
-      pnlCompletenessEvidence.unresolved.length === 0) {
-    attention.push("PNL_COMPLETENESS_EVIDENCE_INVALID");
-  } else {
-    attention.push("PNL_ACCOUNTING_SCOPE_UNPROVEN");
+  if (pnlCompletenessEvidence !== null) {
+    if (pnlCompletenessEvidence?.riskEngineEligible !== false ||
+        !Array.isArray(pnlCompletenessEvidence?.unresolved) ||
+        pnlCompletenessEvidence.unresolved.length === 0) {
+      attention.push("PNL_COMPLETENESS_EVIDENCE_INVALID");
+    } else {
+      attention.push("PNL_ACCOUNTING_SCOPE_UNPROVEN");
+    }
   }
 
   return Object.freeze({
