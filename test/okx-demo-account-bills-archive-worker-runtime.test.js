@@ -6,9 +6,10 @@ import { createOkxDemoAccountBillsArchiveRuntime } from "../src/okx-demo-account
 const NOW = Date.UTC(2026, 10, 30);
 function environment() {
   const calls = [];
+  let state = null;
   const stub = {
-    get: async input => { calls.push(["get", input]); return null; },
-    save: async input => { calls.push(["save", input]); return true; },
+    get: async input => { calls.push(["get", input]); return state; },
+    save: async input => { calls.push(["save", input]); state = input; return true; },
     claimDailyRequest: async input => { calls.push(["claim", input]); return true; },
     importValidatedArchive: async input => { calls.push(["import", input]); return { staged: true, duplicate: false, novelRowCount: input.records.length, importedToTradingLedger: false, complete: false, riskEngineEligible: false }; },
     getArchiveImport: async input => { calls.push(["getImport", input]); return null; }
