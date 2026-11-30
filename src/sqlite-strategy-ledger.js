@@ -268,22 +268,14 @@ export class SqliteStrategyLedger {
   } = {}) {
     const match = typeof streamKey === "string" &&
       streamKey.match(/^okx_demo_positions_history:(BTC|ETH)-USDT-SWAP$/);
-    if (!match || !Array.isArray(records) || !validTime(committedAt) ||
-        typeof targetHighWaterUTime !== "string" || !/^\d{13}$/.test(targetHighWaterUTime) ||
-        typeof reachedTarget !== "boolean" ||
-        typeof nextAfterUTime !== "string" || !/^\d{13}$/.test(nextAfterUTime)) {
+    if (!match || !Array.isArray(records) || !validTime(committedAt)) {
       throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
-    }
-    if ((reachedTarget && Number(nextAfterUTime) > Number(targetHighWaterUTime)) ||
-        (!reachedTarget && Number(nextAfterUTime) <= Number(targetHighWaterUTime))) {
-      throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_REACHED_STATUS_MISMATCH");
     }
     const instId = match[1] + "-USDT-SWAP";
     const normalized = records.map(row => {
       if (!row || row.instType !== "SWAP" || row.instId !== instId || row.mgnMode !== "isolated" ||
           !validText(row.posId) || row.posId.length > 128 || typeof row.uTime !== "string" ||
-          !/^\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime)) ||
-          Number(row.uTime) < Number(targetHighWaterUTime)) {
+          !/^\d{13}$/.test(row.uTime) || !Number.isSafeInteger(Number(row.uTime))) {
         throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
       }
       const rawJson = JSON.stringify(row);
@@ -295,35 +287,81 @@ export class SqliteStrategyLedger {
     let priorTime;
     const pageKeys = new Set();
     for (const row of normalized) {
-      if (priorTime !== undefined && row.updatedAt > priorTime) throw new Error("POSITIONS_HISTORY_PAGE_ORDER_INVALID");
+      if (priorTime !== undefined && row.updatedAt > priorTime) {
+        throw new Error("POSITIONS_HISTORY_PAGE_ORDER_INVALID");
+      }
       const key = row.posId + "\u0000" + row.uTime;
       if (pageKeys.has(key)) throw new Error("POSITIONS_HISTORY_PAGE_DUPLICATE_VERSION");
       pageKeys.add(key);
       priorTime = row.updatedAt;
     }
+
+    // Backward-compatible append-only API for existing callers. The bounded
+    // state machine supplies targetHighWaterUTime and uses the stricter path below.
+    if (targetHighWaterUTime === undefined && nextAfterUTime === undefined) {
+      return this.#transaction(() => {
+        const prior = this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_state WHERE stream_key=?").get(streamKey);
+        const cycle = this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?").get(streamKey);
+        if (cycle && cycle.status !== "COMPLETE") throw new Error("POSITIONS_HISTORY_REFRESH_CYCLE_ACTIVE");
+        const insert = this.#db.prepare("INSERT INTO okx_demo_positions_history_versions (inst_id,pos_id,updated_at,raw_json) VALUES (?,?,?,?) ON CONFLICT(inst_id,pos_id,updated_at) DO NOTHING");
+        let appended = 0, duplicates = 0;
+        for (const row of normalized) {
+          const result = insert.run(instId, row.posId, row.updatedAt, row.rawJson);
+          if (result.changes === 1) appended += 1;
+          else {
+            const existing = this.#db.prepare("SELECT raw_json FROM okx_demo_positions_history_versions WHERE inst_id=? AND pos_id=? AND updated_at=?").get(instId, row.posId, row.updatedAt);
+            if (!existing || existing.raw_json !== row.rawJson) throw new Error("POSITIONS_HISTORY_VERSION_COLLISION");
+            duplicates += 1;
+          }
+        }
+        const maxPageTime = normalized.reduce((max, row) => Math.max(max, row.updatedAt), 0);
+        const priorHigh = prior ? Number(prior.high_water_u_time) : 0;
+        const baseHigh = Number(this.getPositionsHistoryHighWater(instId) ?? 0);
+        const highWater = Math.max(priorHigh, baseHigh, maxPageTime);
+        if (!highWater) throw new Error("POSITIONS_HISTORY_HIGH_WATER_REQUIRED");
+        const highWaterText = String(highWater);
+        const pagesCommitted = (prior?.pages_committed ?? 0) + 1;
+        const rowsCommitted = (prior?.rows_committed ?? 0) + appended;
+        this.#db.prepare("INSERT INTO okx_demo_positions_history_refresh_state (stream_key,high_water_u_time,updated_at,pages_committed,rows_committed) VALUES (?,?,?,?,?) ON CONFLICT(stream_key) DO UPDATE SET high_water_u_time=excluded.high_water_u_time,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed")
+          .run(streamKey, highWaterText, committedAt, pagesCommitted, rowsCommitted);
+        this.#db.prepare("INSERT INTO okx_demo_positions_history_refresh_audit (stream_key,high_water_u_time,committed_at,page_rows,pages_committed,rows_committed) VALUES (?,?,?,?,?,?)")
+          .run(streamKey, highWaterText, committedAt, normalized.length, pagesCommitted, rowsCommitted);
+        this.#db.prepare("INSERT INTO okx_demo_positions_history_refresh_cycles (stream_key,high_water_u_time,updated_at,pages_committed,rows_committed,last_successful_high_water_u_time,target_high_water_u_time,in_progress_after_u_time,cycle_max_u_time,status,cycle_started_at) VALUES (?,?,?,?,?,?,NULL,NULL,?,'COMPLETE',?) ON CONFLICT(stream_key) DO UPDATE SET high_water_u_time=excluded.high_water_u_time,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed,last_successful_high_water_u_time=excluded.last_successful_high_water_u_time,target_high_water_u_time=NULL,in_progress_after_u_time=NULL,cycle_max_u_time=excluded.cycle_max_u_time,status='COMPLETE',cycle_started_at=excluded.cycle_started_at")
+          .run(streamKey, highWaterText, committedAt, pagesCommitted, rowsCommitted, highWaterText, highWaterText, committedAt);
+        return Object.freeze({ streamKey, highWaterUTime: highWaterText, pagesCommitted, rowsCommitted, appended, duplicates });
+      });
+    }
+
+    if (typeof targetHighWaterUTime !== "string" || !/^\d{13}$/.test(targetHighWaterUTime) ||
+        typeof reachedTarget !== "boolean" || typeof nextAfterUTime !== "string" ||
+        !/^\d{13}$/.test(nextAfterUTime)) {
+      throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_PAGE");
+    }
+    if ((reachedTarget && Number(nextAfterUTime) > Number(targetHighWaterUTime)) ||
+        (!reachedTarget && Number(nextAfterUTime) <= Number(targetHighWaterUTime))) {
+      throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_REACHED_STATUS_MISMATCH");
+    }
+    for (const row of normalized) {
+      if (Number(row.uTime) < Number(targetHighWaterUTime)) {
+        throw new Error("INVALID_POSITIONS_HISTORY_REFRESH_RECORD");
+      }
+    }
     return this.#transaction(() => {
-      const prior = this.#db.prepare(
-        "SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?"
-      ).get(streamKey);
+      const prior = this.#db.prepare("SELECT * FROM okx_demo_positions_history_refresh_cycles WHERE stream_key=?").get(streamKey);
       if (!prior || prior.status !== "RUNNING") throw new Error("POSITIONS_HISTORY_REFRESH_NOT_RUNNING");
       if (prior.target_high_water_u_time !== targetHighWaterUTime) {
         throw new Error("POSITIONS_HISTORY_REFRESH_TARGET_CHANGED");
       }
-      if (prior.in_progress_after_u_time && nextAfterUTime !== null &&
-          Number(nextAfterUTime) >= Number(prior.in_progress_after_u_time)) {
+      if (prior.in_progress_after_u_time && Number(nextAfterUTime) >= Number(prior.in_progress_after_u_time)) {
         throw new Error("POSITIONS_HISTORY_REFRESH_CURSOR_REGRESSION");
       }
-      const insert = this.#db.prepare(
-        "INSERT INTO okx_demo_positions_history_versions (inst_id,pos_id,updated_at,raw_json) VALUES (?,?,?,?) ON CONFLICT(inst_id,pos_id,updated_at) DO NOTHING"
-      );
+      const insert = this.#db.prepare("INSERT INTO okx_demo_positions_history_versions (inst_id,pos_id,updated_at,raw_json) VALUES (?,?,?,?) ON CONFLICT(inst_id,pos_id,updated_at) DO NOTHING");
       let appended = 0, duplicates = 0;
       for (const row of normalized) {
         const result = insert.run(instId, row.posId, row.updatedAt, row.rawJson);
         if (result.changes === 1) appended += 1;
         else {
-          const existing = this.#db.prepare(
-            "SELECT raw_json FROM okx_demo_positions_history_versions WHERE inst_id=? AND pos_id=? AND updated_at=?"
-          ).get(instId, row.posId, row.updatedAt);
+          const existing = this.#db.prepare("SELECT raw_json FROM okx_demo_positions_history_versions WHERE inst_id=? AND pos_id=? AND updated_at=?").get(instId, row.posId, row.updatedAt);
           if (!existing || existing.raw_json !== row.rawJson) throw new Error("POSITIONS_HISTORY_VERSION_COLLISION");
           duplicates += 1;
         }
@@ -335,21 +373,13 @@ export class SqliteStrategyLedger {
       const baseHigh = Number(this.getPositionsHistoryBaselineHighWater(instId) ?? 0);
       const compatibilityHigh = Math.max(priorHigh, baseHigh, maxPage);
       const completeHigh = Math.max(Number(prior.last_successful_high_water_u_time), maxPage, Number(targetHighWaterUTime));
-      this.#db.prepare(`
-        UPDATE okx_demo_positions_history_refresh_cycles SET
-          high_water_u_time=?, updated_at=?, pages_committed=?, rows_committed=?,
-          cycle_max_u_time=?, in_progress_after_u_time=?, status=?,
-          last_successful_high_water_u_time=?, target_high_water_u_time=?
-        WHERE stream_key=?
-      `).run(String(compatibilityHigh), committedAt, pages, rows, maxPage,
-        reachedTarget ? null : nextAfterUTime, reachedTarget ? "COMPLETE" : "RUNNING",
-        reachedTarget ? String(completeHigh) : prior.last_successful_high_water_u_time,
-        reachedTarget ? null : targetHighWaterUTime, streamKey);
-      this.#db.prepare(`
-        INSERT INTO okx_demo_positions_history_refresh_audit
-          (stream_key, high_water_u_time, committed_at, page_rows, pages_committed, rows_committed)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(streamKey, String(compatibilityHigh), committedAt, normalized.length, pages, rows);
+      this.#db.prepare("UPDATE okx_demo_positions_history_refresh_cycles SET high_water_u_time=?,updated_at=?,pages_committed=?,rows_committed=?,cycle_max_u_time=?,in_progress_after_u_time=?,status=?,last_successful_high_water_u_time=?,target_high_water_u_time=? WHERE stream_key=?")
+        .run(String(compatibilityHigh), committedAt, pages, rows, maxPage,
+          reachedTarget ? null : nextAfterUTime, reachedTarget ? "COMPLETE" : "RUNNING",
+          reachedTarget ? String(completeHigh) : prior.last_successful_high_water_u_time,
+          reachedTarget ? null : targetHighWaterUTime, streamKey);
+      this.#db.prepare("INSERT INTO okx_demo_positions_history_refresh_audit (stream_key,high_water_u_time,committed_at,page_rows,pages_committed,rows_committed) VALUES (?,?,?,?,?,?)")
+        .run(streamKey, String(compatibilityHigh), committedAt, normalized.length, pages, rows);
       return Object.freeze({
         streamKey, highWaterUTime: String(compatibilityHigh), pagesCommitted: pages,
         rowsCommitted: rows, appended, duplicates,
