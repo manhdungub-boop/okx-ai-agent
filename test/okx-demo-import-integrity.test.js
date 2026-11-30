@@ -191,7 +191,7 @@ test("audits persisted account bills and reconciles cash without double-counting
       openingSnapshot: snapshot(50, openingTime),
       closingSnapshot: snapshot(59.88, closingTime)
     });
-    assert.equal(cash.status, "MATCHED_NOT_PROOF_OF_COMPLETENESS");
+    assert.equal(cash.status, "ACCOUNT_BILLS_FRESHNESS_UNVERIFIED");
     assert.ok(Math.abs(cash.differenceUsdt) < 1e-9);
     assert.equal(cash.billCount, 3);
     assert.equal(cash.riskEngineEligible, false);

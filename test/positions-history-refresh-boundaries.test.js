@@ -131,3 +131,33 @@ test("malformed response data cannot advance the durable cursor or append versio
     f.close();
   }
 });
+
+
+test("same-uTime position groups may exceed the requested page size without splitting the timestamp group", async () => {
+  const f = fixture();
+  try {
+    seedBaseline(f.ledger);
+    const calls = [];
+    const pages = [
+      [row("same-1", "1800000001000"), row("same-2", "1800000001000"), row("same-3", "1800000001000")],
+      [row("baseline", "1800000000000"), row("older", "1799999999000")]
+    ];
+    const accountClient = {
+      getPositionsHistory: async args => {
+        calls.push(args);
+        return { source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true, data: pages.shift() };
+      }
+    };
+    const result = await syncOkxDemoPositionsHistoryUpdates({
+      mode: "demo", accountClient, ledger: f.ledger, instId, limit: 2,
+      maxPagesPerRun: 5, clock: () => 30
+    });
+    assert.equal(result.complete, true);
+    assert.equal(result.versionsAppended, 4);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].after, "1800000001000");
+    assert.equal(f.ledger.getPositionsHistoryRefreshState(streamKey).status, "COMPLETE");
+  } finally {
+    f.close();
+  }
+});

@@ -155,3 +155,29 @@ test("a conflicting account-bill baseline target rolls back the entire page",()=
   assert.equal(state.pagesCommitted,0);assert.equal(f.ledger.getIncrementalRefreshAudit("okx_demo_account_bills:USDT").length,0);
  }finally{f.close();}
 });
+
+
+test("account-bills retention gap preserves last successful high-water and cannot auto-restart", async () => {
+ const f=fixture();
+ try {
+  f.ledger.commitAccountBillsImportPage({
+   records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1,
+   baselineHighWaterBillId:"100"
+  });
+  const client={getAccountBillsHistory:async()=>tagged([accountBill("102")])};
+  const result=await syncOkxDemoAccountBillsIncremental({
+   mode:"demo",accountClient:client,ledger:f.ledger,limit:2,maxPagesPerRun:2,clock:()=>10
+  });
+  assert.equal(result.status,"HISTORY_GAP");
+  assert.equal(result.complete,false);
+  const state=f.ledger.getIncrementalRefreshState("okx_demo_account_bills:USDT");
+  assert.equal(state.status,"HISTORY_GAP");
+  assert.equal(state.lastSuccessfulHighWaterBillId,"100");
+  assert.equal(state.targetHighWaterBillId,"100");
+  assert.equal(state.inProgressAfterBillId,"102");
+  assert.equal(f.ledger.getIncrementalRefreshAudit("okx_demo_account_bills:USDT").at(-1).status,"HISTORY_GAP");
+  assert.deepEqual(f.ledger.getAccountBills().map(x=>x.billId).sort(),["100","102"]);
+  assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,0);
+  assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_account_bills:USDT",20),/OPERATOR_RECOVERY/);
+ } finally { f.close(); }
+});

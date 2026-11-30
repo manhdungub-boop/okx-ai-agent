@@ -179,6 +179,8 @@ export function reconcileOkxDemoPnlFromLedger({
  }
  const historyComplete=histories.every(h=>h.complete);
  const pnlImportComplete=checkpoints.every(x=>x.complete);
+ const pnlImportFreshnessVerified=typeof ledger.getIncrementalRefreshState==="function"&&
+  streams.every(streamKey=>ledger.getIncrementalRefreshState(streamKey)?.status==="COMPLETE");
  const result=reconcileOkxDemoPnl({
   mode,
   positionsHistory:{
@@ -189,11 +191,12 @@ export function reconcileOkxDemoPnlFromLedger({
   ledgerEvents:ledger.getEvents({eventType:"realized_pnl"}),
   windowStart,windowEnd,toleranceUsdt
  });
- const status=!historyComplete?"HISTORY_INCOMPLETE":!pnlImportComplete?"PNL_IMPORT_INCOMPLETE":result.status;
+ const status=!historyComplete?"HISTORY_INCOMPLETE":!pnlImportComplete?"PNL_IMPORT_INCOMPLETE":
+  !pnlImportFreshnessVerified?"PNL_IMPORT_FRESHNESS_UNVERIFIED":result.status;
  return Object.freeze({
   ...result,status,
   positionsHistoryComplete:historyComplete,
-  pnlImportComplete,
+  pnlImportComplete,pnlImportFreshnessVerified,
   importCheckpoints:Object.freeze(checkpoints.map(x=>Object.freeze(x))),
   riskEngineEligible:false,
   limitations:Object.freeze([
@@ -220,10 +223,18 @@ export function reconcileOkxDemoPnlFromPersistentLedger({
  const histories=instruments.map(instId=>{
   const streamKey="okx_demo_positions_history:"+instId;
   const checkpoint=ledger.getPositionsHistoryCheckpoint(streamKey);
+  const refreshState=typeof ledger.getPositionsHistoryRefreshState==="function"
+   ?ledger.getPositionsHistoryRefreshState(streamKey):null;
+  const refreshComplete=refreshState?.status==="COMPLETE";
   return Object.freeze({
    mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",readOnly:true,instId,
    records:ledger.getPositionsHistory(instId),
-   complete:checkpoint?.complete===true,
+   complete:checkpoint?.complete===true&&refreshComplete,
+   refreshState:refreshState?Object.freeze({
+    status:refreshState.status,targetHighWaterUTime:refreshState.targetHighWaterUTime,
+    lastSuccessfulHighWaterUTime:refreshState.lastSuccessfulHighWaterUTime,
+    inProgressAfterUTime:refreshState.inProgressAfterUTime,updatedAt:refreshState.updatedAt
+   }):null,
    checkpoint:checkpoint?Object.freeze({
     cursorUTime:checkpoint.cursorUTime,pagesCommitted:checkpoint.pagesCommitted,
     rowsCommitted:checkpoint.rowsCommitted,updatedAt:checkpoint.updatedAt

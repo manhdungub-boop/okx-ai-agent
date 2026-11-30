@@ -195,3 +195,35 @@ test("persistent reconciliation fails closed when position history ledger method
   mode:"demo",ledger:{},windowStart:start,windowEnd:end
  }),/POSITIONS_HISTORY_LEDGER_REQUIRED/);
 });
+
+
+test("does not mark completed baseline PnL imports fresh without incremental refresh-cycle checkpoints",()=>{
+ const position=(instId,posId)=>historyRow({instId,posId,liqPenalty:"0",realizedPnl:instId==="BTC-USDT-SWAP"?"1.35":"0"});
+ const btc={mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",readOnly:true,
+  instId:"BTC-USDT-SWAP",records:[position("BTC-USDT-SWAP","btc-1")],complete:true};
+ const eth={mode:"demo",source:"OKX_DEMO_POSITION_HISTORY_PAGINATION",readOnly:true,
+  instId:"ETH-USDT-SWAP",records:[],complete:true};
+ const ledger={getImportCheckpoint:()=>({complete:true}),getEvents:()=>ledgerEvents};
+ const result=reconcileOkxDemoPnlFromLedger({mode:"demo",btcPositionsHistory:btc,ethPositionsHistory:eth,
+  ledger,windowStart:start,windowEnd:end});
+ assert.equal(result.pnlImportComplete,true);
+ assert.equal(result.pnlImportFreshnessVerified,false);
+ assert.equal(result.status,"PNL_IMPORT_FRESHNESS_UNVERIFIED");
+});
+
+test("persistent reconciliation requires a completed incremental positions-history refresh",()=>{
+ const checkpoints={
+  "okx_demo_positions_history:BTC-USDT-SWAP":{complete:true,cursorUTime:String(end-1000),pagesCommitted:1,rowsCommitted:1},
+  "okx_demo_positions_history:ETH-USDT-SWAP":{complete:true,cursorUTime:String(end-1000),pagesCommitted:1,rowsCommitted:0}
+ };
+ const ledger={
+  getPositionsHistoryCheckpoint:key=>checkpoints[key]??null,
+  getPositionsHistory:()=>[],
+  getPositionsHistoryRefreshState:key=>({status:key.includes("BTC")?"COMPLETE":"RUNNING",targetHighWaterUTime:String(end-1000)}),
+  getImportCheckpoint:()=>({complete:true}),
+  getEvents:()=>[]
+ };
+ const result=reconcileOkxDemoPnlFromPersistentLedger({mode:"demo",ledger,windowStart:start,windowEnd:end});
+ assert.equal(result.positionsHistoryComplete,false);
+ assert.equal(result.status,"HISTORY_INCOMPLETE");
+});
