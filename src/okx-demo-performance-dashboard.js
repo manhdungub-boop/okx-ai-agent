@@ -38,7 +38,8 @@ export function calculateOkxDemoEquityDrawdown(snapshots) {
  */
 export function buildOkxDemoPerformanceDashboard({
   mode, ledger, importIntegrity, pnlReconciliation = null,
-  pnlCompletenessEvidence = null, cashReconciliation = null, billClassification = null,
+  pnlCompletenessEvidence = null, accountBillPnlReconciliation = null,
+  cashReconciliation = null, billClassification = null,
   nowMs, maxEquitySnapshotAgeMs = 30000, paperReport = null
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
@@ -110,6 +111,10 @@ export function buildOkxDemoPerformanceDashboard({
   if (pnlStatus !== "MATCHED_NOT_PROOF_OF_COMPLETENESS") attention.push("PNL_RECONCILIATION_NOT_CONFIRMED");
   if (cashStatus !== "MATCHED_NOT_PROOF_OF_COMPLETENESS") attention.push("CASH_RECONCILIATION_NOT_CONFIRMED");
   if (billsStatus !== "CLASSIFIED_WITH_NO_PNL_IMPORT") attention.push("ACCOUNT_BILLS_REVIEW_REQUIRED");
+  if (accountBillPnlReconciliation?.status !== "MATCHED_WITH_SOURCE_REFERENCES_NOT_PROOF_OF_COMPLETENESS" ||
+      accountBillPnlReconciliation.unresolvedCount !== 0) {
+    attention.push("ACCOUNT_BILL_PNL_SOURCE_RECONCILIATION_REQUIRED");
+  }
   if (pnlCompletenessEvidence !== null) {
     if (pnlCompletenessEvidence?.riskEngineEligible !== false ||
         !Array.isArray(pnlCompletenessEvidence?.unresolved) ||
@@ -150,6 +155,9 @@ export function buildOkxDemoPerformanceDashboard({
       pnl: pnlStatus, cashBalance: cashStatus, accountBills: billsStatus,
       pnlCompleteness: pnlCompletenessEvidence?.status ?? "NOT_PROVIDED",
       pnlCompletenessCoverage: pnlCompletenessEvidence?.coverage ?? null,
+      accountBillPnlSources: accountBillPnlReconciliation?.status ?? "NOT_PROVIDED",
+      accountBillPnlMatchedCount: accountBillPnlReconciliation?.matchedCount ?? 0,
+      accountBillPnlUnresolvedCount: accountBillPnlReconciliation?.unresolvedCount ?? null,
       pnlCompletenessUnresolved: pnlCompletenessEvidence?.unresolved ?? ["PNL_COMPLETENESS_EVIDENCE_NOT_PROVIDED"]
     }),
     paperTrading: paper,

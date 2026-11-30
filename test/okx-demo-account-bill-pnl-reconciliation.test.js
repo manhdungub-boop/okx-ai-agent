@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reconcileOkxDemoAccountBillsToPnlLedger } from "../src/okx-demo-account-bill-pnl-reconciliation.js";
+
+const bill = (billId,type,subType,instId,balChg) => ({
+  ccy:"USDT",billId:String(billId),ts:"1799999999000",type:String(type),
+  subType:String(subType),instId,balChg:String(balChg)
+});
+const events = [
+  {eventType:"realized_pnl",source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:101",pnlUsdt:-0.12,details:{instrumentId:"BTC-USDT-SWAP"}},
+  {eventType:"realized_pnl",source:"okx_demo_funding",sourceRef:"ETH-USDT-SWAP:202",pnlUsdt:0.03,details:{instrumentId:"ETH-USDT-SWAP"}}
+];
+const classification = {
+  mode:"demo",readOnly:true,items:[
+    {billId:"101",classification:"TRADE_BILL_REQUIRES_FILL_RECONCILIATION"},
+    {billId:"202",classification:"FUNDING_FEE_REQUIRES_DEDUPLICATION"}
+  ]
+};
+const makeLedger = ({rows=[bill(101,2,5,"BTC-USDT-SWAP",-0.12),bill(202,8,173,"ETH-USDT-SWAP",0.03)],ledgerEvents=events,complete=true}={}) => ({
+  getAccountBills:()=>rows.map(raw=>({raw})),
+  getEvents:()=>ledgerEvents,
+  getAccountBillsCheckpoint:()=>({complete})
+});
+
+test("matches trade and funding bills to normalized events by instrument and exchange bill ID",()=>{
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger(),billClassification:classification
+  });
+  assert.equal(result.status,"MATCHED_WITH_SOURCE_REFERENCES_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.matchedCount,2);
+  assert.equal(result.unresolvedCount,0);
+  assert.equal(result.riskEngineEligible,false);
+});
+
+test("fails closed for missing source event, amount mismatch and incomplete bills history",()=>{
+  const missing=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger({ledgerEvents:events.slice(0,1)}),billClassification:classification
+  });
+  assert.equal(missing.status,"ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP");
+  assert.ok(missing.unresolved.some(x=>x.reason==="NORMALIZED_PNL_EVENT_MISSING"));
+  const mismatch=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger({rows:[bill(101,2,5,"BTC-USDT-SWAP",-0.2),bill(202,8,173,"ETH-USDT-SWAP",0.03)]}),billClassification:classification
+  });
+  assert.ok(mismatch.unresolved.some(x=>x.reason==="ACCOUNT_BILL_LEDGER_AMOUNT_MISMATCH"));
+  const incomplete=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger:makeLedger({complete:false}),billClassification:classification
+  });
+  assert.equal(incomplete.status,"ACCOUNT_BILLS_HISTORY_INCOMPLETE");
+  assert.equal(incomplete.riskEngineEligible,false);
+});
+
+test("requires Demo mode and a trusted classification result",()=>{
+  assert.throws(()=>reconcileOkxDemoAccountBillsToPnlLedger({mode:"live"}),/DEMO_MODE_REQUIRED/);
+  assert.throws(()=>reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger()}),/ACCOUNT_BILL_CLASSIFICATION_REQUIRED/);
+});
