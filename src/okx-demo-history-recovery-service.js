@@ -36,6 +36,7 @@ function fingerprint(manifest,evidenceBytes,approvalPayload) {
  */
 export function createOkxDemoHistoryRecoveryService({
   ledger,
+  recoveryAuthority,
   authenticatePrincipal,
   trustedKeys,
   trustedSources,
@@ -43,6 +44,7 @@ export function createOkxDemoHistoryRecoveryService({
   clock=()=>Date.now(),
   ticketTtlMs=300000
 }={}) {
+  if(recoveryAuthority===undefined||recoveryAuthority===null) fail("RECOVERY_LEDGER_AUTHORITY_REQUIRED");
   if(!ledger||typeof ledger.getIncrementalRefreshState!=="function"||
      typeof ledger.createHistoryRecoveryApprovalTicket!=="function"||
      typeof ledger.approveHistoryRecoveryTicket!=="function"||
@@ -85,7 +87,7 @@ export function createOkxDemoHistoryRecoveryService({
       const ticketId=randomUUID();
       const approvalIdempotencyKey=randomUUID();
       ledger.createHistoryRecoveryApprovalTicket({
-        ticketId,payloadFingerprint:value.payloadFingerprint,
+        authority:recoveryAuthority,ticketId,payloadFingerprint:value.payloadFingerprint,
         expectedState:value.refreshState,approvalIdempotencyKey,createdAt,expiresAt:createdAt+ticketTtlMs
       });
       return Object.freeze({
@@ -104,7 +106,7 @@ export function createOkxDemoHistoryRecoveryService({
       const approvedAt=clock();
       if(!Number.isSafeInteger(approvedAt)||approvedAt<0) fail("RECOVERY_CLOCK_INVALID");
       return ledger.approveHistoryRecoveryTicket({
-        ticketId,payloadFingerprint:value.payloadFingerprint,principal,
+        authority:recoveryAuthority,ticketId,payloadFingerprint:value.payloadFingerprint,principal,
         confirmationPhrase,approvalIdempotencyKey,approvedAt
       });
     },
@@ -162,7 +164,7 @@ export function createOkxDemoHistoryRecoveryService({
       const committedAt=clock();
       if(!Number.isSafeInteger(committedAt)||committedAt<0) fail("RECOVERY_CLOCK_INVALID");
       return ledger.commitApprovedHistoryRecovery({
-        ticketId,payloadFingerprint:value.payloadFingerprint,approvalIdempotencyKey,principal,
+        authority:recoveryAuthority,ticketId,payloadFingerprint:value.payloadFingerprint,approvalIdempotencyKey,principal,
         expectedState:value.refreshState,records,events,accountScope:manifest.account_scope,
         evidenceSha256:validation.evidenceSha256,attestationId:"recovery-"+ticketId,
         fromBillIdExclusive:manifest.coverage.from_bill_id_exclusive,
