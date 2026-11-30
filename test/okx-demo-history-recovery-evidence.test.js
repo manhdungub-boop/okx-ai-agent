@@ -278,11 +278,16 @@ test("requires the evidence lower bound and target to match the last successful 
   }),/RECOVERY_TARGET_HIGH_WATER_MISMATCH/);
 });
 
-test("requires the evidence upper bound to match the persisted gap cursor",()=>{
+test("requires the evidence upper bound to match the persisted cycle maximum",()=>{
   const f=fixture();
   assert.throws(()=>prepareHistoryRecoveryApproval({
     ...f,expectedAccountScope:accountScope,
     refreshState:gapState({inProgressAfterBillId:"103"})
+  }),/RECOVERY_GAP_CURSOR_MISMATCH/);
+  const g=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...g,expectedAccountScope:accountScope,
+    refreshState:gapState({inProgressAfterBillId:"100"})
   }),/RECOVERY_GAP_CURSOR_MISMATCH/);
 });
 
@@ -331,7 +336,7 @@ test("binds the approval payload to a persisted refresh-state revision",()=>{
   }),/RECOVERY_GAP_STATE_REVISION_INVALID/);
 });
 
-test("rejects evidence cursors newer than the observed refresh cycle maximum",()=>{
+test("rejects persisted cursors outside the observed recovery interval",()=>{
   const f=fixture();
   assert.throws(()=>prepareHistoryRecoveryApproval({
     ...f,expectedAccountScope:accountScope,
@@ -357,13 +362,16 @@ test("prepares recovery approval from the real persisted SQLite HISTORY_GAP stat
       cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"
     });
     ledger.beginIncrementalRefresh(stream,2);
-    const missing={
-      instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"101",tradeId:"t101",
-      fillTime:"1799999998000",fillPnl:"0.2",fee:"-0.01",feeCcy:"USDT",
-      subType:"5",posSide:"short"
-    };
+    const missing=[
+      {instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"102",tradeId:"t102",
+       fillTime:"1799999999000",fillPnl:"0.1",fee:"-0.01",feeCcy:"USDT",
+       subType:"5",posSide:"long"},
+      {instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"101",tradeId:"t101",
+       fillTime:"1799999998000",fillPnl:"0.2",fee:"-0.01",feeCcy:"USDT",
+       subType:"5",posSide:"short"}
+    ];
     ledger.commitIncrementalPnlRefreshPage({
-      streamKey:stream,records:[missing],events:[normalizeOkxDemoFill(missing)],
+      streamKey:stream,records:missing,events:missing.map(normalizeOkxDemoFill),
       cursorBillId:"101",status:"HISTORY_GAP",committedAt:3
     });
     const persistedState=ledger.getIncrementalRefreshState(stream);
@@ -372,28 +380,24 @@ test("prepares recovery approval from the real persisted SQLite HISTORY_GAP stat
       lastSuccessfulHighWaterBillId:"100",
       targetHighWaterBillId:"100",
       inProgressAfterBillId:"101",
-      cycleMaxBillId:"101",
+      cycleMaxBillId:"102",
       status:"HISTORY_GAP",
       cycleStartedAt:2,
       updatedAt:3,
       pagesCommitted:1,
-      rowsCommitted:1
+      rowsCommitted:2
     });
-    replaceRecords(f,[{
-      instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"101",tradeId:"t101",
-      fillTime:"1799999998000",fillPnl:"0.2",fee:"-0.01",feeCcy:"USDT",
-      subType:"5",posSide:"short"
-    }]);
     const prepared=prepareHistoryRecoveryApproval({
       ...f,expectedAccountScope:accountScope,refreshState:persistedState
     });
     assert.equal(prepared.approvalRequired,true);
     assert.equal(prepared.authorizedForRecovery,false);
     assert.equal(prepared.approvalPayload.inProgressAfterBillId,"101");
-    assert.equal(prepared.approvalPayload.cycleMaxBillId,"101");
+    assert.equal(prepared.approvalPayload.cycleMaxBillId,"102");
+    assert.equal(prepared.approvalPayload.toBillIdInclusive,"102");
     assert.equal(ledger.getIncrementalRefreshState(stream).status,"HISTORY_GAP");
     assert.equal(ledger.getIncrementalRefreshAudit(stream).length,1);
-    assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,2);
+    assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,3);
   } finally {
     ledger.close();
     rmSync(directory,{recursive:true,force:true});

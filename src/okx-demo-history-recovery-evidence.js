@@ -274,18 +274,19 @@ export function prepareHistoryRecoveryApproval({
       refreshState.targetHighWaterBillId !== refreshState.lastSuccessfulHighWaterBillId) {
     fail("RECOVERY_TARGET_HIGH_WATER_MISMATCH");
   }
-  if (!isDecimalString(refreshState.inProgressAfterBillId) ||
-      manifest.coverage.to_bill_id_inclusive !== refreshState.inProgressAfterBillId) {
-    fail("RECOVERY_GAP_CURSOR_MISMATCH");
-  }
   if (![refreshState.cycleStartedAt, refreshState.updatedAt,
         refreshState.pagesCommitted, refreshState.rowsCommitted].every(value =>
         Number.isSafeInteger(value) && value >= 0)) {
     fail("RECOVERY_GAP_STATE_REVISION_INVALID");
   }
   if (!isDecimalString(refreshState.cycleMaxBillId) ||
-      BigInt(refreshState.cycleMaxBillId) < BigInt(refreshState.inProgressAfterBillId)) {
+      manifest.coverage.to_bill_id_inclusive !== refreshState.cycleMaxBillId) {
     fail("RECOVERY_GAP_CYCLE_MAX_MISMATCH");
+  }
+  if (!isDecimalString(refreshState.inProgressAfterBillId) ||
+      BigInt(refreshState.inProgressAfterBillId) <= BigInt(refreshState.lastSuccessfulHighWaterBillId) ||
+      BigInt(refreshState.inProgressAfterBillId) > BigInt(refreshState.cycleMaxBillId)) {
+    fail("RECOVERY_GAP_CURSOR_MISMATCH");
   }
 
   const approvalPayload = Object.freeze({
