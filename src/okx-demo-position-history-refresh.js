@@ -37,7 +37,7 @@ export async function syncOkxDemoPositionsHistoryUpdates({
   const target = prior?.status === "RUNNING"
     ? prior.targetHighWaterUTime
     : prior?.lastSuccessfulHighWaterUTime ?? ledger.getPositionsHistoryBaselineHighWater(instId);
-  if (typeof target !== "string" || !/^\\d{13}$/.test(target)) fail("POSITIONS_HISTORY_BASELINE_EMPTY");
+  if (typeof target !== "string" || !/^\d{13}$/.test(target)) fail("POSITIONS_HISTORY_BASELINE_EMPTY");
 
   const startedAt = clock();
   if (!Number.isSafeInteger(startedAt) || startedAt < 0) fail("INVALID_POSITIONS_HISTORY_REFRESH_CLOCK");
@@ -64,7 +64,7 @@ export async function syncOkxDemoPositionsHistoryUpdates({
     for (const row of rows) {
       if (!row || row.instType !== "SWAP" || row.instId !== instId || row.mgnMode !== "isolated" ||
           typeof row.posId !== "string" || !row.posId || row.posId.length > 128 ||
-          typeof row.uTime !== "string" || !/^\\d{13}$/.test(row.uTime) ||
+          typeof row.uTime !== "string" || !/^\d{13}$/.test(row.uTime) ||
           !Number.isSafeInteger(Number(row.uTime))) fail("POSITION_HISTORY_RECORD_INVALID");
       const timestamp = Number(row.uTime);
       if (previousTime !== undefined && timestamp > previousTime) fail("POSITION_HISTORY_NOT_NEWEST_FIRST");
