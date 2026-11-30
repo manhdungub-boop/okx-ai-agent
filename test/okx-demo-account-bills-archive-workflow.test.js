@@ -40,6 +40,11 @@ test("polls after two hours and persists READY without persisting expiring downl
   assert.equal(result.state,"READY");
   assert.equal(result.fileHref,"https://download.example/archive.csv");
   assert.equal("fileHref" in s.getState(),false);
+  const refreshed=await runOkxDemoAccountBillsArchiveWorkflow({mode:"demo",accountClient:s.accountClient,stateStore:s.stateStore,year:2024,quarter:"Q3",action:"check",clock:()=>NOW+7200001});
+  assert.equal(refreshed.state,"READY");
+  assert.equal(refreshed.fileHref,"https://download.example/archive.csv");
+  assert.equal(s.counts().checks,2);
+  assert.equal("fileHref" in s.getState(),false);
 });
 
 test("retries failed requests only with explicit approval and after cooldown",async()=>{
@@ -66,4 +71,14 @@ test("requires durable store and rejects malformed exchange envelopes",async()=>
   await assert.rejects(()=>runOkxDemoAccountBillsArchiveWorkflow({mode:"demo",accountClient:s.accountClient,year:2024,quarter:"Q3",clock:()=>NOW}),/ARCHIVE_WORKFLOW_DEPENDENCIES_REQUIRED/);
   const bad={...s.accountClient,requestAccountBillsHistoryArchive:async()=>({mode:"live",readOnly:false,data:[]})};
   await assert.rejects(()=>runOkxDemoAccountBillsArchiveWorkflow({mode:"demo",accountClient:bad,stateStore:s.stateStore,year:2024,quarter:"Q3",clock:()=>NOW}),/ARCHIVE_REQUEST_ENVELOPE_INVALID/);
+});
+
+
+test("does not regress a READY archive when the exchange status is no longer finished", async () => {
+  const s=setup({status:"finished"});
+  await runOkxDemoAccountBillsArchiveWorkflow({mode:"demo",accountClient:s.accountClient,stateStore:s.stateStore,year:2024,quarter:"Q3",clock:()=>NOW});
+  await runOkxDemoAccountBillsArchiveWorkflow({mode:"demo",accountClient:s.accountClient,stateStore:s.stateStore,year:2024,quarter:"Q3",action:"check",clock:()=>NOW+7200000});
+  s.accountClient.getAccountBillsHistoryArchive=async()=>({mode:"demo",readOnly:true,data:[{state:"ongoing"}]});
+  await assert.rejects(()=>runOkxDemoAccountBillsArchiveWorkflow({mode:"demo",accountClient:s.accountClient,stateStore:s.stateStore,year:2024,quarter:"Q3",action:"check",clock:()=>NOW+7200001}),/ARCHIVE_READY_STATUS_REGRESSED/);
+  assert.equal(s.getState().state,"READY");
 });

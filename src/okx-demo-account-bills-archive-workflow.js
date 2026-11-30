@@ -51,11 +51,12 @@ export async function runOkxDemoAccountBillsArchiveWorkflow({
   }
   if(!current)fail("ARCHIVE_REQUEST_REQUIRED");
   if(current.state==="FAILED")fail("ARCHIVE_REQUEST_FAILED_REQUIRES_EXPLICIT_RETRY");
-  if(current.state==="READY")fail("ARCHIVE_ALREADY_READY");
-  if(now<current.checkAfter)return Object.freeze({mode:"demo",readOnly:true,...current,waiting:true});
+  const wasReady=current.state==="READY";
+  if(!wasReady && now<current.checkAfter)return Object.freeze({mode:"demo",readOnly:true,...current,waiting:true});
   const response=await accountClient.getAccountBillsHistoryArchive({year,quarter,...(type===undefined?{}:{type})});
   if(response?.mode!=="demo"||response?.readOnly!==true||!Array.isArray(response.data)||response.data.length!==1)fail("ARCHIVE_STATUS_ENVELOPE_INVALID");
   const result=response.data[0];
+  if(wasReady && result.state!=="finished") fail("ARCHIVE_READY_STATUS_REGRESSED");
   if(result.state==="ongoing") {
     const state=Object.freeze({...current,state:"GENERATING",updatedAt:now,checkAfter:now+MIN_GENERATION_WAIT_MS});
     await stateStore.save(state);
