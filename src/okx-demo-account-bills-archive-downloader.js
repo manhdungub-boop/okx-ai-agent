@@ -4,14 +4,14 @@ function fail(code) { throw new Error(code); }
 function validateDownloadUrl(fileHref, allowedDownloadHosts) {
   if (!Array.isArray(allowedDownloadHosts) || !allowedDownloadHosts.length ||
       allowedDownloadHosts.some(host => typeof host !== "string" || host !== host.toLowerCase() ||
-        !/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host))) {
+        !/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host))) {
     fail("ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED");
   }
   let url;
   try { url = new URL(fileHref); } catch { fail("ARCHIVE_DOWNLOAD_URL_INVALID"); }
   if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443" ||
       url.hash || !allowedDownloadHosts.includes(url.hostname.toLowerCase()) ||
-      /^\\[|^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(url.hostname)) {
+      /^\[|^\d{1,3}(?:\.\d{1,3}){3}$/.test(url.hostname)) {
     fail("ARCHIVE_DOWNLOAD_HOST_NOT_ALLOWED");
   }
   return url;
@@ -66,12 +66,12 @@ export async function downloadOkxDemoAccountBillsArchive({
       fail("ARCHIVE_DOWNLOAD_RESPONSE_INVALID");
     }
     const contentType = response.headers?.get?.("content-type") ?? "";
-    if (!/^(text\\/csv|application\\/octet-stream)(?:\\s*;|$)/i.test(contentType)) {
+    if (!/^(text\/csv|application\/octet-stream)(?:\s*;|$)/i.test(contentType)) {
       fail("ARCHIVE_CONTENT_TYPE_INVALID");
     }
     const contentLength = response.headers?.get?.("content-length");
     if (contentLength !== null && contentLength !== undefined &&
-        (!/^\\d+$/.test(contentLength) || Number(contentLength) > maxBytes)) {
+        (!/^\d+$/.test(contentLength) || Number(contentLength) > maxBytes)) {
       fail("ARCHIVE_DOWNLOAD_SIZE_LIMIT_EXCEEDED");
     }
     const fileBytes = await readBoundedBody(response.body, maxBytes);
