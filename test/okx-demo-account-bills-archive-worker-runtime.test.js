@@ -43,7 +43,10 @@ test("fails closed without Demo mode or dedicated namespace binding", () => {
   const { env } = environment();
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_MODE: "live" }), /DEMO_MODE_REQUIRED/);
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ACCOUNT_BILLS_ARCHIVE: undefined }), /ARCHIVE_DURABLE_OBJECT_BINDING_REQUIRED/);
-  assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS: "archive.okx.com" }), /ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED/);
+  const invalidAllowlist = environment();
+  invalidAllowlist.env.OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS = "archive.okx.com";
+  assert.throws(() => createOkxDemoAccountBillsArchiveRuntime(invalidAllowlist.env), /ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED/);
+  assert.deepEqual(invalidAllowlist.calls, []);
 });
 
 test("rejects missing Preview credentials before Durable Object access", () => {
