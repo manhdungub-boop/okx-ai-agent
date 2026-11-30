@@ -86,7 +86,7 @@ export function createOkxDemoHistoryRecoveryService({
       const approvalIdempotencyKey=randomUUID();
       ledger.createHistoryRecoveryApprovalTicket({
         ticketId,payloadFingerprint:value.payloadFingerprint,
-        expectedState:value.refreshState,createdAt,expiresAt:createdAt+ticketTtlMs
+        expectedState:value.refreshState,approvalIdempotencyKey,createdAt,expiresAt:createdAt+ticketTtlMs
       });
       return Object.freeze({
         ticketId,approvalIdempotencyKey,payloadFingerprint:value.payloadFingerprint,
