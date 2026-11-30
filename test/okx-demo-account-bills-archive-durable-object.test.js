@@ -85,3 +85,16 @@ test("archive store RPC exposes only explicit storage operations", () => {
     assert.equal(typeof rpc.importValidatedArchive, "function");
   } finally { db.close(); }
 });
+
+
+test("USDT archive store rejects rows denominated in another currency", () => {
+  const { store, db } = setup();
+  try {
+    const nonUsdt = [{ ...records[0], ccy: "BTC" }];
+    assert.throws(() => store.importValidatedArchive({
+      year: 2024, quarter: "Q3", sha256: hash, records: nonUsdt, now: NOW
+    }), /ARCHIVE_IMPORT_RECORD_INVALID/);
+    assert.equal(store.getArchiveImport({ year: 2024, quarter: "Q3" }), null);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM okx_demo_archive_rows").get().n, 0);
+  } finally { db.close(); }
+});

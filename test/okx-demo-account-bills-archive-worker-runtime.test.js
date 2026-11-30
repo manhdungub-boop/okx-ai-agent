@@ -15,7 +15,7 @@ function environment() {
     getArchiveImport: async input => { calls.push(["getImport", input]); return null; }
   };
   const env = { OKX_DEMO_MODE: "demo", OKX_DEMO_API_KEY: "k", OKX_DEMO_SECRET_KEY: "s",
-    OKX_DEMO_PASSPHRASE: "p", OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS: ["archive.okx.com"], OKX_DEMO_ACCOUNT_BILLS_ARCHIVE: {
+    OKX_DEMO_PASSPHRASE: "p", OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS: '["archive.okx.com"]', OKX_DEMO_ACCOUNT_BILLS_ARCHIVE: {
       idFromName: name => { calls.push(["id", name]); return "durable-id"; },
       get: id => { calls.push(["stub", id]); return stub; }
     }};
@@ -43,6 +43,7 @@ test("fails closed without Demo mode or dedicated namespace binding", () => {
   const { env } = environment();
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_MODE: "live" }), /DEMO_MODE_REQUIRED/);
   assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ACCOUNT_BILLS_ARCHIVE: undefined }), /ARCHIVE_DURABLE_OBJECT_BINDING_REQUIRED/);
+  assert.throws(() => createOkxDemoAccountBillsArchiveRuntime({ ...env, OKX_DEMO_ARCHIVE_DOWNLOAD_HOSTS: "archive.okx.com" }), /ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED/);
 });
 
 

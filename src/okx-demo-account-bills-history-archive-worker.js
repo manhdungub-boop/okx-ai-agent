@@ -1,5 +1,5 @@
 const MAX_ARCHIVE_BYTES = 25 * 1024 * 1024;
-const REQUIRED_COLUMNS = ["billId", "ts", "type", "subType", "balChg"];
+const REQUIRED_COLUMNS = ["billId", "ts", "type", "subType", "balChg", "ccy"];
 function fail(code) { throw new Error(code); }
 
 function quarterBounds(year, quarter) {
@@ -87,7 +87,7 @@ export async function validateOkxDemoAccountBillsArchive({
         typeof row.type !== "string" || !/^\d+$/.test(row.type) ||
         typeof row.subType !== "string" || !/^\d+$/.test(row.subType) ||
         typeof row.balChg !== "string" || !row.balChg.trim() ||
-        !Number.isFinite(Number(row.balChg))) fail("ARCHIVE_BILL_RECORD_INVALID");
+        !Number.isFinite(Number(row.balChg)) || row.ccy !== "USDT") fail("ARCHIVE_BILL_RECORD_INVALID");
     const id = BigInt(row.billId);
     if (seen.has(row.billId)) fail("ARCHIVE_DUPLICATE_BILL_ID");
     if (previousId !== undefined && id >= previousId) fail("ARCHIVE_NOT_NEWEST_FIRST");
