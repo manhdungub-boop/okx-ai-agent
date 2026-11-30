@@ -110,13 +110,44 @@ export function createOkxDemoHistoryRecoveryService({
     },
 
     async recover({ticketId,approvalIdempotencyKey,manifest:manifestInput,evidenceBytes:evidenceInput,request}={}) {
-      // Snapshot caller-owned evidence before the first await so the approval
-      // fingerprint, signature validation, parsed rows and attestation all
-      // refer to exactly the same immutable input bytes and manifest.
+      // Snapshot caller-owned evidence before authentication can yield to external code.
       const manifest=manifestInput&&typeof manifestInput==="object"?structuredClone(manifestInput):manifestInput;
       const evidenceBytes=Buffer.isBuffer(evidenceInput)||evidenceInput instanceof Uint8Array?Buffer.from(evidenceInput):evidenceInput;
-      const value=prepareEvidence({manifest,evidenceBytes});
       const principal=await verifiedPrincipal(request);
+
+      // A completed recovery changes HISTORY_GAP to COMPLETE. Resolve an exact
+      // persisted replay before requiring the current state to still be a gap.
+      const prior=ledger.getHistoryRecoveryAttestationByIdempotencyKey?.(approvalIdempotencyKey);
+      let value;
+      if(prior) {
+        const ticket=ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
+        if(!ticket||prior.ticketId!==ticketId||ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
+           ticket.approvedBy!==principal.subject||ticket.consumedAt===null||
+           ticket.payloadFingerprint!==prior.payloadFingerprint)
+          fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        const prepared=prepareHistoryRecoveryApproval({
+          manifest,evidenceBytes,trustedKeys,trustedSources,expectedAccountScope,
+          refreshState:ticket.expectedState
+        });
+        value={streamKey:prepared.approvalPayload.stream_key,payloadFingerprint:fingerprint(
+          manifest,evidenceBytes,prepared.approvalPayload
+        )};
+        const validation=validateHistoryRecoveryEvidence({manifest,evidenceBytes,trustedKeys,trustedSources});
+        if(value.payloadFingerprint!==prior.payloadFingerprint||
+           value.payloadFingerprint!==ticket.payloadFingerprint||
+           validation.evidenceSha256!==prior.evidenceSha256||
+           manifest.account_scope!==prior.accountScope||
+           manifest.coverage.from_bill_id_exclusive!==prior.fromBillIdExclusive||
+           manifest.coverage.to_bill_id_inclusive!==prior.toBillIdInclusive||
+           validation.rowCount!==prior.rowCount||principal.subject!==prior.reviewerSubject||
+           value.streamKey!==prior.streamKey)
+          fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        return Object.freeze({attestationId:prior.attestationId,duplicate:true,status:"COMPLETE",
+          streamKey:prior.streamKey,recoveredRows:prior.rowCount,
+          reviewerSubject:prior.reviewerSubject,committedAt:prior.committedAt});
+      }
+
+      value=prepareEvidence({manifest,evidenceBytes});
       const validation=validateHistoryRecoveryEvidence({
         manifest,evidenceBytes,trustedKeys,trustedSources
       });
