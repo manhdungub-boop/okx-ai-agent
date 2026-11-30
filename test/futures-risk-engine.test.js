@@ -36,6 +36,17 @@ test("fails closed when risk-state provenance or strategy loss metrics are missi
   assert.equal(evaluateFuturesProposal(long, missing, DEFAULT_FUTURES_POLICY, now).reasons[0], "STRATEGY_RISK_METRICS_REQUIRED");
 });
 
+test("fails closed when either exchange-history completeness proof is absent or incomplete", () => {
+  assert.equal(evaluateFuturesProposal(long, { ...state, positionsHistoryRefresh: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "POSITIONS_HISTORY_COMPLETENESS_REQUIRED");
+  assert.equal(evaluateFuturesProposal(long, { ...state, pnlReconciliation: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "PNL_RECONCILIATION_COMPLETENESS_REQUIRED");
+  assert.equal(evaluateFuturesProposal(long, { ...state, positionsHistoryRefresh: {
+    ...state.positionsHistoryRefresh, historyGap: true
+  } }, DEFAULT_FUTURES_POLICY, now).reasons[0], "POSITIONS_HISTORY_COMPLETENESS_REQUIRED");
+  assert.equal(evaluateFuturesProposal(long, { ...state, pnlReconciliation: {
+    ...state.pnlReconciliation, status: "MATCHED_NOT_PROOF_OF_COMPLETENESS"
+  } }, DEFAULT_FUTURES_POLICY, now).reasons[0], "PNL_RECONCILIATION_COMPLETENESS_REQUIRED");
+});
+
 test("rejects daily, weekly and drawdown stops", () => {
   assert.equal(evaluateFuturesProposal(long, { ...state, dailyRealizedLossUsdt: 0.5 }, DEFAULT_FUTURES_POLICY, now).reasons[0], "DAILY_LOSS_STOP");
   assert.equal(evaluateFuturesProposal(long, { ...state, weeklyRealizedLossUsdt: 1 }, DEFAULT_FUTURES_POLICY, now).reasons[0], "WEEKLY_LOSS_STOP");
