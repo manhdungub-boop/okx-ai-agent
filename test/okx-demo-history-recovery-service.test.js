@@ -37,7 +37,8 @@ manifest.signature={algorithm:"Ed25519",key_id:"archive-key-1",
 function fixture({onAuthenticate=()=>{}}={}){
  const directory=mkdtempSync(join(tmpdir(),"okx-recovery-service-"));
  const filename=join(directory,"ledger.sqlite");
- const ledger=new SqliteStrategyLedger({filename});
+ const recoveryAuthority=Symbol("recovery-authority");
+ const ledger=new SqliteStrategyLedger({filename,clock:()=>40,recoveryAuthority});
  const base={...records[0],billId:"100",tradeId:"t100"};
  ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:"+instrument,
   events:[normalizeOkxDemoFill(base)],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
@@ -46,10 +47,10 @@ function fixture({onAuthenticate=()=>{}}={}){
  ledger.commitIncrementalPnlRefreshPage({streamKey:"okx_demo_fills:"+instrument,records:gapRows,
   events:gapRows.map(normalizeOkxDemoFill),cursorBillId:"101",status:"HISTORY_GAP",committedAt:11});
  let authCalls=0;
- const service=createOkxDemoHistoryRecoveryService({ledger,
+ const service=createOkxDemoHistoryRecoveryService({ledger,recoveryAuthority,recoveryAuthority,
   authenticatePrincipal:async request=>{authCalls++;onAuthenticate(request);return request==="valid-reviewer"||request==="mutate-on-auth"?{subject:"reviewer-sub",roles:["reviewer"]}:null;},
   trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
- return {directory,ledger,service,get authCalls(){return authCalls;},close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
+ return {directory,ledger,service,recoveryAuthority,get authCalls(){return authCalls;},close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
 }
 
 test("service prepares evidence-bound ticket, requires verified reviewer, then commits recovery",async()=>{
@@ -123,7 +124,7 @@ test("service imports valid signed UTF-8 BOM evidence consistently",async()=>{
 
 test("service rejects missing trusted archive configuration and altered evidence",()=>{
  const f=fixture();try{
-  assert.throws(()=>createOkxDemoHistoryRecoveryService({ledger:f.ledger,
+  assert.throws(()=>createOkxDemoHistoryRecoveryService({ledger:f.ledger,recoveryAuthority:f.recoveryAuthority,
    authenticatePrincipal:async()=>({subject:"reviewer",roles:["reviewer"]}),
    trustedKeys:[],trustedSources,expectedAccountScope:accountScope}),/RECOVERY_TRUST_CONFIGURATION_REQUIRED/);
   const changed=Buffer.from(evidenceBytes.toString()+" ");
