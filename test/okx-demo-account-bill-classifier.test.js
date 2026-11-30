@@ -98,6 +98,8 @@ test("classifies the durable raw ledger and preserves incomplete-history status"
  assert.equal(result.total,1);
  assert.equal(result.items[0].classification,"TRANSFER_NON_PNL");
  assert.equal(result.historyComplete,false);
+ assert.equal(result.historyScope,"OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS");
+ assert.equal(result.completenessScope,"PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY");
  assert.equal(result.status,"HISTORY_INCOMPLETE");
  assert.equal(result.riskEngineEligible,false);
 });
