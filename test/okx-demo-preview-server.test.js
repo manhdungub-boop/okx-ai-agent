@@ -87,3 +87,48 @@ test("rejects live mode and missing separate approval or strategy ledger", () =>
     getRiskState: async () => ({})
   }), /DURABLE_LEDGER_REQUIRED/);
 });
+
+
+test("defaults Demo Preview ticket checks to the isolated futures risk engine", async () => {
+  const approvalLedger = {
+    createTicket() {},
+    consumeTicket() {}
+  };
+  const preview = createOkxDemoPreviewServer({
+    approvalLedger,
+    strategyLedger: strategyLedger(),
+    authenticateRequest: async req => req.headers.authorization === "Bearer reviewer"
+      ? { subject: "preview-reviewer", roles: ["reviewer"] } : null,
+    getRiskState: async () => ({
+      mode: "demo", source: "OKX_DEMO_RECONCILIATION", readOnly: true,
+      equityUsdt: 50, openPositions: [],
+      dailyRealizedLossUsdt: 0, weeklyRealizedLossUsdt: 0, strategyDrawdownUsdt: 0
+    }),
+    clock: () => at
+  });
+  await new Promise((resolve, reject) => {
+    preview.server.once("error", reject);
+    preview.server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = preview.server.address();
+  const base = `http://127.0.0.1:${address.port}`;
+  const proposal = {
+    instrumentId: "BTC-USDT-SWAP", side: "long", orderType: "limit", marginMode: "isolated",
+    leverage: 2, contracts: 0.0001, contractValue: 1, entryPrice: 60000, markPrice: 60000,
+    stopLossPrice: 59000, takeProfitPrice: 63000, liquidationPrice: 57000,
+    marketDataTimestamp: at
+  };
+  try {
+    const response = await fetch(base + "/v1/tickets", {
+      method: "POST",
+      headers: { authorization: "Bearer reviewer", "content-type": "application/json" },
+      body: JSON.stringify({ proposal })
+    });
+    assert.equal(response.status, 201);
+    const ticket = await response.json();
+    assert.equal(ticket.risk.marginMode, "isolated");
+    assert.equal(ticket.risk.marginRequiredUsdt, 3);
+  } finally {
+    await new Promise(resolve => preview.server.close(resolve));
+  }
+});
