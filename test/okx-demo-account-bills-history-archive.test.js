@@ -46,6 +46,18 @@ test("rejects duplicate IDs, ascending IDs, out-of-quarter rows and malformed CS
   assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,fileBytes:new TextEncoder().encode('billId,ts,type\n"broken')}),/ARCHIVE_CSV_SCHEMA_INVALID|ARCHIVE_CSV_UNCLOSED_QUOTE/);
 });
 
+test("rejects quotes in unquoted fields and characters after a closing quote", () => {
+  const malformed = [
+    'billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,-0.1"oops,USDT',
+    'billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,"-0.1"x,USDT'
+  ];
+  for (const value of malformed) {
+    assert.throws(() => validateOkxDemoAccountBillsArchive({
+      ...base, fileBytes: new TextEncoder().encode(value)
+    }), /ARCHIVE_CSV_QUOTE_POSITION_INVALID|ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID/);
+  }
+});
+
 test("deduplicates exact overlap by bill ID and rejects conflicting overlap",()=>{
   const existing={"900":{billId:"900",ts:"1719792000000",type:"2",subType:"1",balChg:"-0.1",ccy:"USDT"}};
   const result=validateOkxDemoAccountBillsArchive({...base,fileBytes:csv([{id:"900"},{id:"899"}]),existingBillById:existing});
