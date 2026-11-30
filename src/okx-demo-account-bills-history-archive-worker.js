@@ -18,20 +18,33 @@ function quarterBounds(year, quarter) {
 function parseCsv(text) {
   if (typeof text !== "string" || !text.length) fail("ARCHIVE_CSV_EMPTY");
   const rows = [];
-  let row = [], field = "", quoted = false;
+  let row = [], field = "", quoted = false, afterQuote = false;
+  const endField = () => { row.push(field.replace(/\r$/, "")); field = ""; afterQuote = false; };
+  const endRow = () => { endField(); rows.push(row); row = []; };
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quoted) {
       if (ch === '"' && text[i + 1] === '"') { field += '"'; i += 1; }
-      else if (ch === '"') quoted = false;
+      else if (ch === '"') { quoted = false; afterQuote = true; }
       else field += ch;
-    } else if (ch === '"' && field.length === 0) quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
-    else if (ch === "\n") { row.push(field.replace(/\r$/, "")); rows.push(row); row = []; field = ""; }
+      continue;
+    }
+    if (afterQuote) {
+      if (ch === ",") endField();
+      else if (ch === "\n") endRow();
+      else if (ch === "\r" && text[i + 1] === "\n") { endRow(); i += 1; }
+      else fail("ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID");
+      continue;
+    }
+    if (ch === '"') {
+      if (field.length !== 0) fail("ARCHIVE_CSV_QUOTE_POSITION_INVALID");
+      quoted = true;
+    } else if (ch === ",") endField();
+    else if (ch === "\n") endRow();
     else field += ch;
   }
   if (quoted) fail("ARCHIVE_CSV_UNCLOSED_QUOTE");
-  if (field.length || row.length) { row.push(field.replace(/\r$/, "")); rows.push(row); }
+  if (field.length || row.length || afterQuote) { endField(); rows.push(row); }
   while (rows.length && rows.at(-1).every(value => value === "")) rows.pop();
   if (rows.length < 1) fail("ARCHIVE_CSV_EMPTY");
   const headers = rows.shift().map(value => value.trim());
