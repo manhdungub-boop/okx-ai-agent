@@ -95,3 +95,35 @@ test("rejects unverified reviewer role, wrong confirmation phrase and expired ap
 });
 
 function awaitImportDatabaseSync(){ return DatabaseSyncRef; }
+
+test("rejects stale persisted gap revisions and a different reviewer at commit time",()=>{
+ const f=fixture();try{
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"recovery-ticket-0001",
+   payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",
+   principal:{subject:"another-reviewer",roles:["reviewer"]},
+   expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
+   evidenceSha256:"b".repeat(64),attestationId:"wrong-reviewer-attestation",
+   fromBillIdExclusive:"100",toBillIdInclusive:"102",committedAt:40}),/RECOVERY_APPROVAL_NOT_VALID/);
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"recovery-ticket-0001",
+   payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
+   expectedState:{...f.expectedState,updatedAt:12},records:f.records,events:f.events,
+   accountScope:"demo-account-scope-01",evidenceSha256:"b".repeat(64),
+   attestationId:"stale-state-attestation",fromBillIdExclusive:"100",
+   toBillIdInclusive:"102",committedAt:40}),/RECOVERY_APPROVAL_STATE_MISMATCH/);
+  assert.equal(f.ledger.getIncrementalRefreshState(streamKey).status,"HISTORY_GAP");
+ }finally{f.close();}
+});
+
+test("does not consume an approval after the ticket expiry time",()=>{
+ const f=fixture();try{
+  assert.throws(()=>f.ledger.commitApprovedHistoryRecovery({ticketId:"recovery-ticket-0001",
+   payloadFingerprint:fingerprint,approvalIdempotencyKey:"recovery-approval-0001",principal,
+   expectedState:f.expectedState,records:f.records,events:f.events,accountScope:"demo-account-scope-01",
+   evidenceSha256:"b".repeat(64),attestationId:"expired-attestation",
+   fromBillIdExclusive:"100",toBillIdInclusive:"102",committedAt:1000}),/RECOVERY_APPROVAL_NOT_VALID/);
+  assert.equal(f.ledger.getIncrementalRefreshState(streamKey).status,"HISTORY_GAP");
+  const db=new (awaitImportDatabaseSync())(f.directory+"/ledger.sqlite");
+  assert.equal(db.prepare("SELECT consumed_at FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get("recovery-ticket-0001").consumed_at,null);
+  db.close();
+ }finally{f.close();}
+});
