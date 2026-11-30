@@ -119,3 +119,36 @@ test("keeps an undocumented block-trade subtype in the review queue",()=>{
  assert.equal(result.items[0].pnlTreatment,"UNKNOWN_REQUIRES_REVIEW");
  assert.equal(result.riskEngineEligible,false);
 });
+
+
+test("surfaces negative fees and positive rebates as fill-reconciliation evidence without double counting",()=>{
+ const result=run([
+  {...row("301",2,1,"-0.4"),fee:"-0.4",pnl:"-0.4",interest:"0"},
+  {...row("302",2,2,"0.2"),fee:"0.2",pnl:"0.2",interest:""}
+ ]);
+ assert.equal(result.componentReviewCount,2);
+ assert.equal(result.reviewCount,4);
+ assert.equal(result.items[0].feeAmountUsdt,-0.4);
+ assert.equal(result.items[0].pnlAmountUsdt,-0.4);
+ assert.deepEqual(result.items.map(x=>x.accountingComponents[0].kind),["FEE","REBATE"]);
+ assert.ok(result.items.every(x=>x.accountingComponents[0].status==="REQUIRES_FILL_FEE_RECONCILIATION"));
+ assert.equal(result.realizedPnlEmitted,false);
+ assert.equal(result.riskEngineEligible,false);
+});
+
+test("surfaces interest separately and never infers it from pnl or balance change",()=>{
+ const result=run([{...row("303",1,11,"-0.03"),fee:"0",pnl:"0",interest:"-0.03"}]);
+ assert.equal(result.componentReviewCount,1);
+ assert.equal(result.items[0].accountingComponents[0].component,"INTEREST");
+ assert.equal(result.items[0].accountingComponents[0].amountUsdt,-0.03);
+ assert.equal(result.items[0].pnlAmountUsdt,0);
+ assert.equal(result.status,"REVIEW_REQUIRED");
+ assert.equal(result.riskEngineEligible,false);
+});
+
+test("rejects malformed optional fee, pnl and interest amounts",()=>{
+ for(const field of ["fee","pnl","interest"]){
+  assert.throws(()=>run([{...row("304",2,1),[field]:"not-a-number"}]),
+   new RegExp("ACCOUNT_BILL_"+field.toUpperCase()+"_INVALID"));
+ }
+});

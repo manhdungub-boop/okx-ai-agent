@@ -1,6 +1,13 @@
 const SOURCE="OKX_DEMO_PRIVATE_REST";
 function fail(code){throw new Error(code);}
 function isText(v){return typeof v==="string"&&v.trim().length>0;}
+function optionalAmount(value,field){
+ if(value===undefined||value===null||value==="")return null;
+ if(typeof value!=="string"||! /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)||
+    !Number.isFinite(Number(value)))fail("ACCOUNT_BILL_"+field.toUpperCase()+"_INVALID");
+ return Number(value);
+}
+
 
 /**
  * Conservative classifier for account-level bills.
@@ -34,6 +41,9 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
      ! /^\d{13}$/.test(row.ts??"")||! /^\d+$/.test(row.type??"")||
      ! /^\d+$/.test(row.subType??"")||!isText(row.balChg)||
      !Number.isFinite(Number(row.balChg)))fail("ACCOUNT_BILL_RECORD_INVALID");
+  const feeAmount=optionalAmount(row.fee,"fee");
+  const pnlAmount=optionalAmount(row.pnl,"pnl");
+  const interestAmount=optionalAmount(row.interest,"interest");
   if(seen.has(row.billId))fail("ACCOUNT_BILLS_DUPLICATE_BILL");
   seen.add(row.billId);
   const type=catalog.get(row.type);
@@ -76,21 +86,37 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
   return Object.freeze({
    billId:row.billId,occurredAt:Number(row.ts),type:row.type,subType:row.subType,
    typeDescription:typeDescription??null,subTypeDescription:subtypeDescription??null,
-   balanceChangeUsdt:Number(row.balChg),classification,pnlTreatment,reason
+   balanceChangeUsdt:Number(row.balChg),
+   accountingComponents:Object.freeze([
+    ...(feeAmount!==null&&feeAmount!==0?[Object.freeze({
+     component:"TRADING_FEE_OR_REBATE",kind:feeAmount>0?"REBATE":"FEE",
+     amountUsdt:feeAmount,status:"REQUIRES_FILL_FEE_RECONCILIATION",
+     reason:"OKX fee is negative when charged and positive when rebated; reconcile with fill/order fee fields before accounting."
+    })]:[]),
+    ...(interestAmount!==null&&interestAmount!==0?[Object.freeze({
+     component:"INTEREST",amountUsdt:interestAmount,
+     status:"REQUIRES_BALANCE_FLOW_RECONCILIATION",
+     reason:"Interest is a separate account-bill component and must not be inferred from trading PnL."
+    })]:[])
+   ]),
+   feeAmountUsdt:feeAmount,pnlAmountUsdt:pnlAmount,interestAmountUsdt:interestAmount,
+   classification,pnlTreatment,reason
   });
  });
  const counts={};
  for(const item of items)counts[item.classification]=(counts[item.classification]??0)+1;
+ const componentReviewCount=items.reduce((n,item)=>n+item.accountingComponents.length,0);
  const reviewCount=items.filter(x=>x.pnlTreatment==="REVIEW_REQUIRED"||x.pnlTreatment==="UNKNOWN_REQUIRES_REVIEW"||
-   x.pnlTreatment==="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION").length;
+   x.pnlTreatment==="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION").length+componentReviewCount;
  return Object.freeze({
   mode:"demo",readOnly:true,riskEngineEligible:false,realizedPnlEmitted:false,
-  total:items.length,reviewCount,counts:Object.freeze(counts),items:Object.freeze(items),
+  total:items.length,reviewCount,componentReviewCount,counts:Object.freeze(counts),items:Object.freeze(items),
   status:reviewCount===0?"CLASSIFIED_WITH_NO_PNL_IMPORT":"REVIEW_REQUIRED",
   limitations:Object.freeze([
    "Classification uses the live OKX subtype catalog but only a conservative allowlist of known meanings.",
    "A category label is not proof that its cash movement is fully reconciled to positions, fills, fees or funding.",
    "Funding and trade bills are not added to realized PnL because they can overlap dedicated source feeds.",
+   "Fee/rebate and interest fields are surfaced as separate reconciliation evidence and are never added to PnL by this classifier.",
    "Unknown or unverified type/subtype pairs remain review-required.",
    "This output is diagnostic only and is never eligible as a Risk Engine input."
   ])
