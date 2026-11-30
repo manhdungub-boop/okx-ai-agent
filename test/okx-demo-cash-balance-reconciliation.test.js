@@ -31,7 +31,7 @@ function run(overrides={}) {
 
 test("reconciles USDT cashBal against every USDT bill type without calling transfers PnL",()=>{
   const result=run();
-  assert.equal(result.status,"MATCHED_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.status,"ACCOUNT_BILLS_FRESHNESS_UNVERIFIED");
   assert.equal(result.riskEngineEligible,false);
   assert.equal(result.openingCashBalUsdt,50);
   assert.equal(result.closingCashBalUsdt,59.88);
@@ -109,4 +109,32 @@ test("does not accept caller-provided completeness instead of a durable checkpoi
   ledger:{getAccountBills:()=>[],getAccountBillsCheckpoint:()=>null},
   accountBillsComplete:true
  }),/ACCOUNT_BILLS_IMPORT_CHECKPOINT_REQUIRED/);
+});
+
+
+test("durable cash reconciliation requires an incremental refresh before reporting a fresh match",()=>{
+ const rows=[bill("900",openingTime+1000,1,11,10),bill("899",openingTime+2000,2,1,-0.1),bill("898",openingTime+3000,8,173,-0.02)];
+ const ledger={
+  getAccountBills:()=>rows.map(raw=>({raw})),
+  getAccountBillsCheckpoint:()=>({cursorBillId:"898",complete:true,pagesCommitted:2,rowsCommitted:3,updatedAt:99}),
+  getIncrementalRefreshState:()=>null
+ };
+ const result=reconcileOkxDemoCashBalanceFromLedger({mode:"demo",openingSnapshot:snapshot(50,openingTime),
+  closingSnapshot:snapshot(59.88,closingTime),ledger});
+ assert.equal(result.matchedWithinTolerance,true);
+ assert.equal(result.accountBillsFreshnessVerified,false);
+ assert.equal(result.status,"ACCOUNT_BILLS_FRESHNESS_UNVERIFIED");
+});
+
+test("durable cash reconciliation marks freshness only after a completed incremental cycle",()=>{
+ const rows=[bill("900",openingTime+1000,1,11,10),bill("899",openingTime+2000,2,1,-0.1),bill("898",openingTime+3000,8,173,-0.02)];
+ const ledger={
+  getAccountBills:()=>rows.map(raw=>({raw})),
+  getAccountBillsCheckpoint:()=>({cursorBillId:"898",complete:true,pagesCommitted:2,rowsCommitted:3,updatedAt:99}),
+  getIncrementalRefreshState:()=>({status:"COMPLETE",lastSuccessfulHighWaterBillId:"900",targetHighWaterBillId:null,updatedAt:100})
+ };
+ const result=reconcileOkxDemoCashBalanceFromLedger({mode:"demo",openingSnapshot:snapshot(50,openingTime),
+  closingSnapshot:snapshot(59.88,closingTime),ledger});
+ assert.equal(result.accountBillsFreshnessVerified,true);
+ assert.equal(result.status,"MATCHED_NOT_PROOF_OF_COMPLETENESS");
 });
