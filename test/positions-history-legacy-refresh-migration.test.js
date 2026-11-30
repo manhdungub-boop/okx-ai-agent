@@ -53,6 +53,14 @@ test("ledger startup migrates populated legacy refresh watermark without changin
     sourceRef: "demo-upgrade-test"
   });
   assert.equal(ledger.getCashBalanceSnapshots()[0].cashBalanceUsdt, 50);
+
+  // The migrated successful watermark must be usable as the next immutable cycle target.
+  const resumed = ledger.beginPositionsHistoryRefresh({
+    streamKey, targetHighWaterUTime: "1799999999000", startedAt: 1800000003000
+  });
+  assert.equal(resumed.status, "RUNNING");
+  assert.equal(resumed.lastSuccessfulHighWaterUTime, "1799999999000");
+  assert.equal(resumed.targetHighWaterUTime, "1799999999000");
   inspect.close();
   ledger.close();
 
