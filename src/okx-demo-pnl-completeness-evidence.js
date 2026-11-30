@@ -81,7 +81,7 @@ export function buildOkxDemoPnlCompletenessEvidence({
     riskEngineEligible: false,
     coverage: Object.freeze({
       pnlStreamsComplete, positionStreamsComplete, arithmeticMatched,
-      cashMatched, billsReviewed,
+      cashMatched, billsReviewed, accountBillSourcesMatched,
       pnlStreamCount: Array.isArray(importIntegrity?.pnlStreams) ? importIntegrity.pnlStreams.length : 0,
       positionStreamCount: Array.isArray(importIntegrity?.positionStreams) ? importIntegrity.positionStreams.length : 0,
       accountBillSourceMatches: accountBillPnlReconciliation?.matchedCount ?? 0,
