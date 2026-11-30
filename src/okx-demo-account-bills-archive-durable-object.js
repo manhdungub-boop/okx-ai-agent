@@ -100,11 +100,23 @@ export class OkxDemoAccountBillsArchiveStore {
     if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
         !Array.isArray(records) || records.length > MAX_ARCHIVE_ROWS ||
         !Number.isSafeInteger(now) || now <= 0) fail("ARCHIVE_IMPORT_ARGUMENT_INVALID");
+    const month = (Number(quarter.slice(1)) - 1) * 3;
+    const quarterStart = Math.max(Date.UTC(year, month, 1), Date.UTC(2021, 1, 1));
+    const quarterEnd = Date.UTC(year, month + 3, 1);
+    const current = new Date(now);
+    const currentQuarterStart = Date.UTC(current.getUTCFullYear(), Math.floor(current.getUTCMonth() / 3) * 3, 1);
+    if (quarterStart >= currentQuarterStart) fail("CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE");
     const serialized = records.map(validateRecord);
     const ids = new Set();
+    let previousId;
     for (const row of records) {
+      const id = BigInt(row.billId);
+      const timestamp = Number(row.ts);
       if (ids.has(row.billId)) fail("ARCHIVE_IMPORT_DUPLICATE_BILL_ID");
+      if (previousId !== undefined && id >= previousId) fail("ARCHIVE_IMPORT_ORDER_INVALID");
+      if (timestamp < quarterStart || timestamp >= quarterEnd) fail("ARCHIVE_IMPORT_OUTSIDE_QUARTER");
       ids.add(row.billId);
+      previousId = id;
     }
     return this.transaction(() => {
       const priorImport = rows(this.sql.exec(
