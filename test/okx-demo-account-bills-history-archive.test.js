@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateOkxDemoAccountBillsArchive } from "../src/okx-demo-account-bills-history-archive.js";
+import { validateOkxDemoAccountBillsArchive } from "../src/okx-demo-account-bills-history-archive.js";\nimport { validateOkxDemoAccountBillsArchive as validateWorkerArchive } from "../src/okx-demo-account-bills-history-archive-worker.js";\nimport { webcrypto } from "node:crypto";
 
 const host = ["archive.okx.com"];
 const csv = rows => new TextEncoder().encode([
@@ -54,8 +54,20 @@ test("deduplicates exact overlap by bill ID and rejects conflicting overlap",()=
 
 test("rejects unsupported and current/future quarters",()=>{
   assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,year:2020,fileBytes:csv([{id:"900"}])}),/INVALID_ARCHIVE_QUARTER/);
-  const partialFirstQuarter=validateOkxDemoAccountBillsArchive({...base,year:2021,quarter:"Q1",fileBytes:new TextEncoder().encode("billId,ts,type,subType,balChg\n900,1612137600000,2,1,-0.1")});
+  const partialFirstQuarter=validateOkxDemoAccountBillsArchive({...base,year:2021,quarter:"Q1",fileBytes:new TextEncoder().encode("billId,ts,type,subType,balChg\n900,1612137600000,2,1,-0.1,USDT")});
   assert.equal(partialFirstQuarter.rowCount,1);
   const now=new Date(), year=now.getUTCFullYear(), q="Q"+(Math.floor(now.getUTCMonth()/3)+1);
   assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,year,quarter:q,fileBytes:csv([{id:"900"}])}),/CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE/);
+});
+
+
+test("Workers validator requires USDT rows before writing the USDT staging ledger", async () => {
+  const bytes = new TextEncoder().encode("billId,ts,type,subType,balChg,ccy\\n900,1720000000000,2,1,-0.1,BTC");
+  await assert.rejects(() => validateWorkerArchive({
+    ...base, fileBytes: bytes, cryptoProvider: webcrypto
+  }), /ARCHIVE_BILL_RECORD_INVALID/);
+  const valid = new TextEncoder().encode("billId,ts,type,subType,balChg,ccy\\n900,1720000000000,2,1,-0.1,USDT");
+  const result = await validateWorkerArchive({ ...base, fileBytes: valid, cryptoProvider: webcrypto });
+  assert.equal(result.state, "VALIDATED");
+  assert.equal(result.records[0].ccy, "USDT");
 });
