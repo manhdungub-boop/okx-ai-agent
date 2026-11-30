@@ -148,7 +148,7 @@ export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passph
   if(type!==undefined&&(typeof type!=="string"||!/^\d+(?:,\d+)*$/.test(type)))fail("INVALID_BILL_TYPE_FILTER");
   const body={year:String(year),quarter,...(type===undefined?{}:{type})};
   const data=await requestJson(ctx,"/api/v5/account/bills-history-archive",{method:"POST",body});
-  if(data.length!==1||!data[0]||!["true","false"].includes(data[0].result)||typeof data[0].ts!=="string"||!/^\\d{13}$/.test(data[0].ts))fail("OKX_DEMO_ARCHIVE_REQUEST_INVALID");
+  if(data.length!==1||!data[0]||!["true","false"].includes(data[0].result)||typeof data[0].ts!=="string"||!/^\d{13}$/.test(data[0].ts))fail("OKX_DEMO_ARCHIVE_REQUEST_INVALID");
   return tagged(data);
  }
  async function getAccountBillsHistoryArchive({year,quarter,type}={}){
