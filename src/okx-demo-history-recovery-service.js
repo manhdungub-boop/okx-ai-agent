@@ -121,7 +121,8 @@ export function createOkxDemoHistoryRecoveryService({
       let value;
       if(prior) {
         const ticket=ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
-        if(!ticket||prior.ticketId!==ticketId||ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
+        if(!ticket||prior.ticketId!==ticketId||ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+           ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
            ticket.approvedBy!==principal.subject||ticket.consumedAt===null||
            ticket.payloadFingerprint!==prior.payloadFingerprint)
           fail("RECOVERY_IDEMPOTENCY_COLLISION");
@@ -152,7 +153,7 @@ export function createOkxDemoHistoryRecoveryService({
         manifest,evidenceBytes,trustedKeys,trustedSources
       });
       let records;
-      try { records=JSON.parse(Buffer.from(evidenceBytes).toString("utf8")); }
+      try { records=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(evidenceBytes)); }
       catch { fail("RECOVERY_EVIDENCE_JSON_INVALID"); }
       if(!Array.isArray(records)||records.length!==validation.rowCount) fail("RECOVERY_EVIDENCE_ROWS_INVALID");
       const kind=manifest.stream_key.split(":")[0];
