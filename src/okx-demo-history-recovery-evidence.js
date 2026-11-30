@@ -278,6 +278,15 @@ export function prepareHistoryRecoveryApproval({
       manifest.coverage.to_bill_id_inclusive !== refreshState.inProgressAfterBillId) {
     fail("RECOVERY_GAP_CURSOR_MISMATCH");
   }
+  if (![refreshState.cycleStartedAt, refreshState.updatedAt,
+        refreshState.pagesCommitted, refreshState.rowsCommitted].every(value =>
+        Number.isSafeInteger(value) && value >= 0)) {
+    fail("RECOVERY_GAP_STATE_REVISION_INVALID");
+  }
+  if (!isDecimalString(refreshState.cycleMaxBillId) ||
+      BigInt(refreshState.cycleMaxBillId) < BigInt(refreshState.inProgressAfterBillId)) {
+    fail("RECOVERY_GAP_CYCLE_MAX_MISMATCH");
+  }
 
   const approvalPayload = Object.freeze({
     purpose: "okx-demo-history-gap-recovery",
@@ -287,6 +296,11 @@ export function prepareHistoryRecoveryApproval({
     lastSuccessfulHighWaterBillId: refreshState.lastSuccessfulHighWaterBillId,
     targetHighWaterBillId: refreshState.targetHighWaterBillId,
     inProgressAfterBillId: refreshState.inProgressAfterBillId,
+    cycleMaxBillId: refreshState.cycleMaxBillId,
+    cycleStartedAt: refreshState.cycleStartedAt,
+    stateUpdatedAt: refreshState.updatedAt,
+    pagesCommitted: refreshState.pagesCommitted,
+    rowsCommitted: refreshState.rowsCommitted,
     fromBillIdExclusive: manifest.coverage.from_bill_id_exclusive,
     toBillIdInclusive: manifest.coverage.to_bill_id_inclusive,
     evidenceSha256: validation.evidenceSha256,
