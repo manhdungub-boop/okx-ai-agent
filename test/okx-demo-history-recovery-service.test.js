@@ -66,7 +66,16 @@ test("service prepares evidence-bound ticket, requires verified reviewer, then c
    approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer"});
   assert.equal(result.status,"COMPLETE");
   assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument).lastSuccessfulHighWaterBillId,"102");
-  assert.equal(f.authCalls,3);
+  const replay=await f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(replay.status,"COMPLETE");
+  assert.equal(replay.duplicate,true);
+  assert.equal(replay.attestationId,result.attestationId);
+  assert.equal(f.authCalls,4,"replay must authenticate reviewer again");
+  await assert.rejects(()=>f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,
+   evidenceBytes:Buffer.from(evidenceBytes.toString()+" "),request:"valid-reviewer"}),
+   /RECOVERY_EVIDENCE_DIGEST_MISMATCH|RECOVERY_IDEMPOTENCY_COLLISION/);
  }finally{f.close();}
 });
 
