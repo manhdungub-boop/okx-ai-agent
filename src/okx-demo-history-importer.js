@@ -1,5 +1,5 @@
 import { collectOkxDemoHistoryPages } from "./okx-demo-history-paginator.js";
-import { commitOkxDemoPnlImportPage } from "./okx-demo-pnl-normalizer.js";
+import { commitOkxDemoPnlImportPage, normalizeOkxDemoFill, normalizeOkxDemoFundingBill } from "./okx-demo-pnl-normalizer.js";
 
 const INSTRUMENTS = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"];
 const SOURCE = "OKX_DEMO_PRIVATE_REST";
