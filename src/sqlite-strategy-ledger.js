@@ -931,6 +931,7 @@ export class SqliteStrategyLedger {
   createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint,expectedState,approvalIdempotencyKey,createdAt,expiresAt}={}) {
     if (!validText(ticketId) || ticketId.length<16 || ticketId.length>128 ||
         typeof payloadFingerprint!=="string" || !/^[a-f0-9]{64}$/.test(payloadFingerprint) ||
+        !validText(approvalIdempotencyKey) || approvalIdempotencyKey.length<16 || approvalIdempotencyKey.length>128 ||
         !expectedState || expectedState.status!=="HISTORY_GAP" ||
         !Number.isSafeInteger(createdAt) || createdAt<0 ||
         !Number.isSafeInteger(expiresAt) || expiresAt<=createdAt) {
@@ -954,12 +955,13 @@ export class SqliteStrategyLedger {
       const prior=this.#db.prepare("SELECT * FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get(ticketId);
       if(prior) {
         if(prior.payload_fingerprint!==payloadFingerprint || prior.expected_state_json!==expectedStateJson ||
+           prior.issued_approval_idempotency_key!==approvalIdempotencyKey ||
            prior.created_at!==createdAt || prior.expires_at!==expiresAt) throw new Error("RECOVERY_TICKET_ID_COLLISION");
         return Object.freeze({ticketId,duplicate:true});
       }
-      this.#db.prepare("INSERT INTO demo_history_recovery_approval_tickets (ticket_id,payload_fingerprint,expected_state_json,created_at,expires_at) VALUES (?,?,?,?,?)")
-        .run(ticketId,payloadFingerprint,expectedStateJson,createdAt,expiresAt);
-      this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,details_json) VALUES (?,?, 'created', ?,NULL,?,'{}')")
+      this.#db.prepare("INSERT INTO demo_history_recovery_approval_tickets (ticket_id,payload_fingerprint,expected_state_json,issued_approval_idempotency_key,created_at,expires_at) VALUES (?,?,?,?,?,?)")
+        .run(ticketId,payloadFingerprint,expectedStateJson,approvalIdempotencyKey,createdAt,expiresAt);
+      this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'created', ?,NULL,?,?, '{}')")
         .run("created:"+ticketId,ticketId,createdAt,payloadFingerprint,"issued:"+approvalIdempotencyKey);
       return Object.freeze({ticketId,duplicate:false});
     });
