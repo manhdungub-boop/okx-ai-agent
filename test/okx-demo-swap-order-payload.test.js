@@ -120,6 +120,6 @@ test("rejects contract value currency that does not match the base asset", () =>
 
 test("uses the higher mark or limit price for conservative linear-SWAP notional", () => {
   assert.throws(() => prepare({
-    proposal: { entryPrice: "20000.0", markPrice: "260000.0" }
+    proposal: { entryPrice: "20000.0", markPrice: "260000.0", stopLossPrice: "19000.0", takeProfitPrice: "22000.0" }
   }), /NOTIONAL_LIMIT_EXCEEDED/);
 });
