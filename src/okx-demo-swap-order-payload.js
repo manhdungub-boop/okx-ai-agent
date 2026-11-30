@@ -87,7 +87,9 @@ export function prepareOkxDemoSwapLimitOrder({
     fail("BELOW_MINIMUM_CONTRACT_SIZE");
   }
   if (!isMultiple(contracts, instrument.lotSz, "CONTRACT_SIZE_INVALID")) fail("CONTRACT_SIZE_STEP_INVALID");
-  if (!isMultiple(entryPrice, instrument.tickSz, "ENTRY_PRICE_INVALID") ||\n      !isMultiple(stopLossPrice, instrument.tickSz, "STOP_LOSS_INVALID") ||\n      !isMultiple(takeProfitPrice, instrument.tickSz, "TAKE_PROFIT_INVALID")) fail("PRICE_TICK_INVALID");
+  if (!isMultiple(entryPrice, instrument.tickSz, "ENTRY_PRICE_INVALID") ||
+      !isMultiple(stopLossPrice, instrument.tickSz, "STOP_LOSS_INVALID") ||
+      !isMultiple(takeProfitPrice, instrument.tickSz, "TAKE_PROFIT_INVALID")) fail("PRICE_TICK_INVALID");
 
   if (direction === "long") {
     if (!(compareDecimal(stopLossPrice, entryPrice, "STOP_LOSS_INVALID") < 0 &&
