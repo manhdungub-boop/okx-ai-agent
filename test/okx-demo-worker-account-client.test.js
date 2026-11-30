@@ -70,3 +70,30 @@ test("Workers account client rejects Live mode, invalid responses and non-JSON p
   });
   await assert.rejects(() => malformed.getBalance(), /OKX_DEMO_JSON_INVALID/);
 });
+
+
+test("Workers account client rejects oversized responses before parsing", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  const oversized = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer,
+    fetchImpl: async () => new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json", "content-length": String(300 * 1024) }
+    })
+  });
+  await assert.rejects(() => oversized.getBalance(), /OKX_DEMO_RESPONSE_TOO_LARGE/);
+});
+
+test("Workers account client aborts a stalled Demo request at its timeout", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  let observedSignal;
+  const stalled = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer, timeoutMs: 100,
+    fetchImpl: async (_url, init) => {
+      observedSignal = init.signal;
+      return new Promise(() => {});
+    }
+  });
+  await assert.rejects(() => stalled.getBalance(), /OKX_DEMO_REQUEST_TIMEOUT/);
+  assert.equal(observedSignal?.aborted, true);
+});
