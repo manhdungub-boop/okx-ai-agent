@@ -144,6 +144,8 @@ export function classifyPersistedOkxDemoAccountBills({mode,ledger,subtypeCatalog
  return Object.freeze({
   ...result,
   historyComplete:complete,
+  historyScope:"OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS",
+  completenessScope:"PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY",
   checkpoint:Object.freeze({
    cursorBillId:checkpoint.cursorBillId,pagesCommitted:checkpoint.pagesCommitted,
    rowsCommitted:checkpoint.rowsCommitted,updatedAt:checkpoint.updatedAt

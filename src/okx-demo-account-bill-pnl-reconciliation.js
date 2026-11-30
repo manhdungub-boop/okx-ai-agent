@@ -214,6 +214,8 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
       : checkpoint.complete !== true ? "ACCOUNT_BILLS_HISTORY_INCOMPLETE"
       : "ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP",
     accountBillsComplete: checkpoint.complete === true,
+    accountBillsHistoryScope: "OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS",
+    accountBillsCompletenessScope: "PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY",
     matchedCount: matches.length,
     feeComponentMatchCount: feeComponentMatches.length,
     pnlComponentMatchCount: pnlComponentMatches.length,
@@ -229,6 +231,7 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
     unresolved: Object.freeze(unresolved),
     limitations: Object.freeze([
       "Matches recognized bill categories by instrument and exchange bill ID; for fills, independently compares fee, fill PnL, trade ID and order ID when supplied by both endpoints.",
+      "The account bills archive endpoint exposes only the last three months; a complete pagination checkpoint means complete only within that endpoint window, not full account history since account creation.",
       "A source-reference match does not prove exchange retention-window completeness or account-wide balance accounting.",
       "Liquidation and ADL bills are matched to fill source references where possible; position-history type 3/4 liquidation penalties and type 5/6 ADL realized PnL are surfaced as separate aggregate evidence, not treated as a one-to-one bill reconciliation. Interest is checked only for raw account-bill field/classification coverage; no independent Futures/SWAP accrued-interest source is claimed. Transfers, margin movements, fee adjustments and unknown categories still require independent review.",
       "This diagnostic is never realized PnL and never authorizes Risk Engine proposals."
