@@ -3,6 +3,7 @@ import { reconcileOkxDemoPnlFromPersistentLedger } from "./okx-demo-pnl-reconcil
 import { reconcileOkxDemoCashBalanceFromLedger } from "./okx-demo-cash-balance-reconciliation.js";
 import { classifyPersistedOkxDemoAccountBills } from "./okx-demo-account-bill-classifier.js";
 import { buildOkxDemoPerformanceDashboard } from "./okx-demo-performance-dashboard.js";
+import { buildOkxDemoPnlCompletenessEvidence } from "./okx-demo-pnl-completeness-evidence.js";
 
 /**
  * Composes the read-only dashboard from durable Demo ledger state.
@@ -97,8 +98,12 @@ export function createOkxDemoPerformanceProvider({
       });
     }
 
+    const pnlCompletenessEvidence = buildOkxDemoPnlCompletenessEvidence({
+      mode, importIntegrity, pnlReconciliation, cashReconciliation, billClassification
+    });
+
     return buildOkxDemoPerformanceDashboard({
-      mode, ledger, importIntegrity, pnlReconciliation,
+      mode, ledger, importIntegrity, pnlReconciliation, pnlCompletenessEvidence,
       cashReconciliation, billClassification, nowMs,
       maxEquitySnapshotAgeMs
     });

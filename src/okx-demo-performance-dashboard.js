@@ -38,7 +38,7 @@ export function calculateOkxDemoEquityDrawdown(snapshots) {
  */
 export function buildOkxDemoPerformanceDashboard({
   mode, ledger, importIntegrity, pnlReconciliation = null,
-  cashReconciliation = null, billClassification = null,
+  pnlCompletenessEvidence = null, cashReconciliation = null, billClassification = null,
   nowMs, maxEquitySnapshotAgeMs = 30000, paperReport = null
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
@@ -110,6 +110,15 @@ export function buildOkxDemoPerformanceDashboard({
   if (pnlStatus !== "MATCHED_NOT_PROOF_OF_COMPLETENESS") attention.push("PNL_RECONCILIATION_NOT_CONFIRMED");
   if (cashStatus !== "MATCHED_NOT_PROOF_OF_COMPLETENESS") attention.push("CASH_RECONCILIATION_NOT_CONFIRMED");
   if (billsStatus !== "CLASSIFIED_WITH_NO_PNL_IMPORT") attention.push("ACCOUNT_BILLS_REVIEW_REQUIRED");
+  if (pnlCompletenessEvidence !== null) {
+    if (pnlCompletenessEvidence?.riskEngineEligible !== false ||
+        !Array.isArray(pnlCompletenessEvidence?.unresolved) ||
+        pnlCompletenessEvidence.unresolved.length === 0) {
+      attention.push("PNL_COMPLETENESS_EVIDENCE_INVALID");
+    } else {
+      attention.push("PNL_ACCOUNTING_SCOPE_UNPROVEN");
+    }
+  }
 
   return Object.freeze({
     reportType: "OKX_DEMO_PERFORMANCE_DASHBOARD",
@@ -138,7 +147,10 @@ export function buildOkxDemoPerformanceDashboard({
     reconciliation: Object.freeze({
       importIntegrity: importIntegrity.status,
       allImportStreamsComplete: importIntegrity.complete === true,
-      pnl: pnlStatus, cashBalance: cashStatus, accountBills: billsStatus
+      pnl: pnlStatus, cashBalance: cashStatus, accountBills: billsStatus,
+      pnlCompleteness: pnlCompletenessEvidence?.status ?? "NOT_PROVIDED",
+      pnlCompletenessCoverage: pnlCompletenessEvidence?.coverage ?? null,
+      pnlCompletenessUnresolved: pnlCompletenessEvidence?.unresolved ?? ["PNL_COMPLETENESS_EVIDENCE_NOT_PROVIDED"]
     }),
     paperTrading: paper,
     attention: Object.freeze(attention),
