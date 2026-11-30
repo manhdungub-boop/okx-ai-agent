@@ -7,7 +7,7 @@ function setup() {
   const db = new DatabaseSync(":memory:");
   const sql = { exec(query, ...bindings) {
     const statement = db.prepare(query);
-    if (/^\\s*(SELECT|PRAGMA|WITH)\\b/i.test(query)) return { toArray: () => statement.all(...bindings) };
+    if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(query)) return { toArray: () => statement.all(...bindings) };
     statement.run(...bindings); return { toArray: () => [] };
   }};
   const storage = { sql, transactionSync(callback) {
