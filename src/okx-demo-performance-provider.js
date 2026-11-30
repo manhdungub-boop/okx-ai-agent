@@ -4,6 +4,7 @@ import { reconcileOkxDemoCashBalanceFromLedger } from "./okx-demo-cash-balance-r
 import { classifyPersistedOkxDemoAccountBills } from "./okx-demo-account-bill-classifier.js";
 import { buildOkxDemoPerformanceDashboard } from "./okx-demo-performance-dashboard.js";
 import { buildOkxDemoPnlCompletenessEvidence } from "./okx-demo-pnl-completeness-evidence.js";
+import { reconcileOkxDemoAccountBillsToPnlLedger } from "./okx-demo-account-bill-pnl-reconciliation.js";
 
 /**
  * Composes the read-only dashboard from durable Demo ledger state.
@@ -65,6 +66,21 @@ export function createOkxDemoPerformanceProvider({
       }
     }
 
+    let accountBillPnlReconciliation = null;
+    if (billClassification?.mode === "demo" && billClassification.readOnly === true) {
+      try {
+        accountBillPnlReconciliation = reconcileOkxDemoAccountBillsToPnlLedger({
+          mode, ledger, billClassification
+        });
+      } catch {
+        accountBillPnlReconciliation = Object.freeze({
+          mode: "demo", readOnly: true, riskEngineEligible: false,
+          status: "ACCOUNT_BILL_SOURCE_RECONCILIATION_UNAVAILABLE",
+          unresolvedCount: null
+        });
+      }
+    }
+
     let cashReconciliation = null;
     try {
       let snapshots;
@@ -99,11 +115,11 @@ export function createOkxDemoPerformanceProvider({
     }
 
     const pnlCompletenessEvidence = buildOkxDemoPnlCompletenessEvidence({
-      mode, importIntegrity, pnlReconciliation, cashReconciliation, billClassification
+      mode, importIntegrity, pnlReconciliation, cashReconciliation, billClassification, accountBillPnlReconciliation
     });
 
     return buildOkxDemoPerformanceDashboard({
-      mode, ledger, importIntegrity, pnlReconciliation, pnlCompletenessEvidence,
+      mode, ledger, importIntegrity, pnlReconciliation, pnlCompletenessEvidence, accountBillPnlReconciliation,
       cashReconciliation, billClassification, nowMs,
       maxEquitySnapshotAgeMs
     });
