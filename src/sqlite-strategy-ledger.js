@@ -1088,6 +1088,10 @@ export class SqliteStrategyLedger {
           insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),rawJson);
         }
       } else {
+        // The persisted cursor marks the oldest bill already committed by the interrupted cycle.
+        // Count only evidence rows older than that cursor as newly recovered raw rows.
+        const committedCursor=BigInt(state.inProgressAfterBillId);
+        recoveredRows=records.filter(row=>BigInt(row.billId)<committedCursor).length;
         const match=state.streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
         const kind=match[1],instrument=match[2]+"-USDT-SWAP";
         const expected=new Set();
@@ -1116,7 +1120,8 @@ export class SqliteStrategyLedger {
             pnlUsdt:event.pnlUsdt,equityUsdt:null,source:event.source,sourceRef:event.sourceRef,
             detailsJson:safeDetails(event.details)
           });
-          if (appended.appended) recoveredRows += 1;
+          // The cursor, not the PnL event count, defines raw import progress (funding bills
+          // can be valid source rows without creating a realized-PnL event).
         }
       }
       const rows=current.rows_committed+recoveredRows;
