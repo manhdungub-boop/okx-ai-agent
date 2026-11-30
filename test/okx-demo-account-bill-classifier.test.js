@@ -11,7 +11,10 @@ const catalog=tagged([
  {type:"1",typeDesc:"Transfer",subTypeDetails:[
   {subType:"11",subTypeDesc:"Transfer in"},{subType:"12",subTypeDesc:"Transfer out"}]},
  {type:"2",typeDesc:"Trade",subTypeDetails:[
-  {subType:"1",subTypeDesc:"Buy"},{subType:"5",subTypeDesc:"Close long"}]},
+  {subType:"1",subTypeDesc:"Buy"},{subType:"5",subTypeDesc:"Close long"},
+  {subType:"204",subTypeDesc:"Block trade buy"},{subType:"205",subTypeDesc:"Block trade sell"},
+  {subType:"206",subTypeDesc:"Block trade open long"},{subType:"207",subTypeDesc:"Block trade open short"},
+  {subType:"208",subTypeDesc:"Block trade close long"},{subType:"209",subTypeDesc:"Block trade close short"}]},
  {type:"5",typeDesc:"Liquidation",subTypeDetails:[
   {subType:"104",subTypeDesc:"Liquidation long"}]},
  {type:"6",typeDesc:"Margin transfer",subTypeDetails:[
@@ -96,5 +99,23 @@ test("classifies the durable raw ledger and preserves incomplete-history status"
  assert.equal(result.items[0].classification,"TRANSFER_NON_PNL");
  assert.equal(result.historyComplete,false);
  assert.equal(result.status,"HISTORY_INCOMPLETE");
+ assert.equal(result.riskEngineEligible,false);
+});
+
+
+test("classifies all documented block-trade subtypes for fill reconciliation without importing PnL",()=>{
+ const subtypes=["204","205","206","207","208","209"];
+ const result=run(subtypes.map((subtype,index)=>row(String(200+index),2,subtype,index-2)));
+ assert.deepEqual(result.items.map(item=>item.classification),Array(6).fill("TRADE_BILL_REQUIRES_FILL_RECONCILIATION"));
+ assert.ok(result.items.every(item=>item.pnlTreatment==="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION"));
+ assert.equal(result.realizedPnlEmitted,false);
+ assert.equal(result.riskEngineEligible,false);
+ assert.equal(result.status,"REVIEW_REQUIRED");
+});
+
+test("keeps an undocumented block-trade subtype in the review queue",()=>{
+ const result=run([row("299",2,210)]);
+ assert.equal(result.items[0].classification,"REVIEW_REQUIRED");
+ assert.equal(result.items[0].pnlTreatment,"UNKNOWN_REQUIRES_REVIEW");
  assert.equal(result.riskEngineEligible,false);
 });
