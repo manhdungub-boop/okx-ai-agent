@@ -69,12 +69,11 @@ test("replay with the same idempotency key returns the committed attestation wit
 
 test("failed import rolls back ticket consumption, attestation, and watermark together",()=>{
  const f=fixture();try{
-  f.ledger.appendRealizedPnl({eventId:"okx_demo_fills:"+instrument+":102",
-   occurredAt:1,pnlUsdt:99,source:"collision-source",sourceRef:"collision-ref"});
-  assert.throws(()=>f.commit(),/LEDGER_EVENT_ID_COLLISION/);
+  const db=new (awaitImportDatabaseSync())(f.directory+"/ledger.sqlite");
+  db.exec("CREATE TRIGGER force_recovery_attestation_failure BEFORE INSERT ON demo_history_recovery_attestations BEGIN SELECT RAISE(ABORT,'forced recovery failure'); END");
+  assert.throws(()=>f.commit(),/forced recovery failure/);
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).status,"HISTORY_GAP");
   assert.equal(f.ledger.getIncrementalRefreshState(streamKey).lastSuccessfulHighWaterBillId,"100");
-  const db=new (awaitImportDatabaseSync())(f.directory+"/ledger.sqlite");
   assert.equal(db.prepare("SELECT consumed_at FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get("recovery-ticket-0001").consumed_at,null);
   assert.equal(db.prepare("SELECT count(*) AS n FROM demo_history_recovery_attestations").get().n,0);
   db.close();
