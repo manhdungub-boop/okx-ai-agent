@@ -53,7 +53,7 @@ test("deduplicates exact overlap by bill ID and rejects conflicting overlap",()=
 });
 
 test("rejects unsupported and current/future quarters",()=>{
-  assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,year:2020,fileBytes:csv([{id:"900"}])}),/ARCHIVE_BEFORE_SUPPORTED_START/);
+  assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,year:2020,fileBytes:csv([{id:"900"}])}),/INVALID_ARCHIVE_QUARTER/);\n  const partialFirstQuarter=validateOkxDemoAccountBillsArchive({...base,year:2021,quarter:"Q1",fileBytes:new TextEncoder().encode("billId,ts,type,subType,balChg\\n900,1612137600000,2,1,-0.1")});\n  assert.equal(partialFirstQuarter.rowCount,1);
   const now=new Date(), year=now.getUTCFullYear(), q="Q"+(Math.floor(now.getUTCMonth()/3)+1);
   assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,year,quarter:q,fileBytes:csv([{id:"900"}])}),/CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE/);
 });
