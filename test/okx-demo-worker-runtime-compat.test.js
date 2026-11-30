@@ -10,8 +10,14 @@ const NODE_BUILTIN = /^(?:node:|assert$|buffer$|crypto$|events$|fs$|http$|https$
 
 function importsOf(source) {
   const found = [];
-  const pattern = /\b(?:import|export)\s+(?:[^"'()]*?\s+from\s*)?["']([^"']+)["']/g;
-  for (const match of source.matchAll(pattern)) found.push(match[1]);
+  const patterns = [
+    /\b(?:import|export)\s+(?:[^"'()]*?\s+from\s*)?["']([^"']+)["']/g,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g
+  ];
+  for (const pattern of patterns) {
+    for (const match of source.matchAll(pattern)) found.push(match[1]);
+  }
   return found;
 }
 
