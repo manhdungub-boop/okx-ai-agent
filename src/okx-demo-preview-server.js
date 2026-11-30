@@ -7,6 +7,7 @@ import { createOkxDemoSnapshotScheduler } from "./okx-demo-snapshot-scheduler.js
 /**
  * Wires the durable Demo dashboard provider into the authenticated Preview API.
  * Approval storage and strategy storage remain separate dependencies.
+ * Demo ticket creation and re-approval default to the isolated Futures risk policy.
  */
 export function createOkxDemoPreviewServer({
   mode = "demo", approvalLedger, strategyLedger, accountClient = null, authenticateRequest, getRiskState,
