@@ -58,8 +58,10 @@ export function createOkxDemoSnapshotScheduler({
       const now = clock();
       if (!Number.isSafeInteger(now) || now <= 0) throw new Error("INVALID_SCHEDULER_CLOCK");
 
-      const equityRows = ledger.getEvents({ eventType: "equity_snapshot" });
-      const cashRows = ledger.getCashBalanceSnapshots();
+      const [equityRows, cashRows] = await Promise.all([
+        ledger.getEvents({ eventType: "equity_snapshot" }),
+        ledger.getCashBalanceSnapshots()
+      ]);
       const lastEquityAt = latestTimestamp(equityRows, "occurredAt");
       const lastCashAt = latestTimestamp(cashRows, "occurredAt");
       const timestamps = [lastEquityAt, lastCashAt].filter(value => value !== null);
