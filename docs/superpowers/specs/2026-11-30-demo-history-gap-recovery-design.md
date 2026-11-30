@@ -64,3 +64,19 @@ Before any recovery write path is implemented:
 - The authenticated reviewer principal must be produced by the server-side OIDC boundary; the transaction method must not accept a client-supplied principal or trust a caller-supplied `approvedBy` outside that boundary.
 
 This is an explicit blocker, not a completed capability. Keep recovery disabled until the shared-connection transaction and its crash/replay/concurrency tests exist and receive independent review.
+
+## Same-database recovery primitives (implemented in Preview branch; not runtime-wired)
+
+Migration `013_demo_history_recovery.sql` adds a recovery-specific ticket ledger, append-only approval audit, and immutable attestation table to the same database initialized by `SqliteStrategyLedger`.
+
+The ledger now exposes three low-level operations:
+
+- `createHistoryRecoveryApprovalTicket`: binds a one-use ticket to a payload fingerprint and the exact persisted `HISTORY_GAP` revision.
+- `approveHistoryRecoveryTicket`: records an explicit reviewer subject, reviewer role, confirmation phrase, approval time and idempotency key in that same database.
+- `commitApprovedHistoryRecovery`: one `BEGIN IMMEDIATE` transaction rechecks the ticket, reviewer, expiry and exact gap revision; validates interval/order/type constraints; imports typed rows/events idempotently; advances the watermark to the signed cycle maximum; appends the recovery audit and immutable attestation; and consumes the ticket before one COMMIT.
+
+The transaction tests exercise successful recovery, idempotent replay, a late forced attestation-write failure (proving rollback of ticket consumption and watermark changes), stale-state rejection, reviewer mismatch, and expiry. Account-bill recovery compares already-present raw rows byte-semantically and skips exact duplicates rather than rewriting append-only data.
+
+**Security boundary limitation:** these are storage primitives, not an authentication boundary. The `principal` argument is trusted only when supplied by a future server-side route that has independently verified the Google ID token with the pinned authenticator, enforced CSRF/origin/session controls, and required an explicit human confirmation. Do not expose these methods through an HTTP route, Worker binding, scheduled job, or client call until that server-side service is implemented and reviewed. The ledger does not itself verify archive signatures or calculate the payload fingerprint; the trusted recovery service must call the existing evidence validator with operator-provisioned trusted keys/sources and bind the exact manifest/evidence bytes into the fingerprint before ticket creation.
+
+No runtime route or automatic recovery has been enabled by this change.
