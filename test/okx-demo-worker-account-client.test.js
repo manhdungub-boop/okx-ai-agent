@@ -97,3 +97,27 @@ test("Workers account client aborts a stalled Demo request at its timeout", asyn
   await assert.rejects(() => stalled.getBalance(), /OKX_DEMO_REQUEST_TIMEOUT/);
   assert.equal(observedSignal?.aborted, true);
 });
+
+
+test("Workers account client timeout remains active while consuming the response body", async () => {
+  const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
+  let observedSignal;
+  const stalledBody = createOkxDemoWorkerAccountClient({
+    mode: "demo", readOnly: true, signer, timeoutMs: 100,
+    fetchImpl: async (_url, init) => {
+      observedSignal = init.signal;
+      return {
+        status: 200,
+        ok: true,
+        headers: { get(name) {
+          if (name === "content-type") return "application/json";
+          if (name === "content-length") return null;
+          return null;
+        } },
+        arrayBuffer: () => new Promise(() => {})
+      };
+    }
+  });
+  await assert.rejects(() => stalledBody.getBalance(), /OKX_DEMO_REQUEST_TIMEOUT/);
+  assert.equal(observedSignal?.aborted, true);
+});
