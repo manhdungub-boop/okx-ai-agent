@@ -9,7 +9,7 @@ function fail(code) { throw new Error(code); }
 function getAllowedHosts(value) {
   if (!Array.isArray(value) || value.length === 0 ||
       value.some(host => typeof host !== "string" || host !== host.toLowerCase() ||
-        !/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host)) ||
+        !/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host)) ||
       new Set(value).size !== value.length) fail("ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED");
   return Object.freeze([...value]);
 }
