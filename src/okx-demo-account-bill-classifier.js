@@ -59,7 +59,7 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
    classification="FUNDING_FEE_REQUIRES_DEDUPLICATION";
    pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
    reason="Funding may overlap the dedicated funding-bills import; reconcile by source reference before accounting.";
-  } else if(row.type==="2"&&["1","2","3","4","5","6"].includes(row.subType)&&
+  } else if(row.type==="2"&&["1","2","3","4","5","6","204","205","206","207","208","209"].includes(row.subType)&&
             /trade/i.test(typeDescription)){
    classification="TRADE_BILL_REQUIRES_FILL_RECONCILIATION";
    pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
