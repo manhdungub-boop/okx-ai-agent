@@ -129,7 +129,7 @@ export function createOkxDemoHistoryRecoveryService({
           manifest,evidenceBytes,trustedKeys,trustedSources,expectedAccountScope,
           refreshState:ticket.expectedState
         });
-        value={streamKey:prepared.approvalPayload.stream_key,payloadFingerprint:fingerprint(
+        value={streamKey:prepared.approvalPayload.streamKey,payloadFingerprint:fingerprint(
           manifest,evidenceBytes,prepared.approvalPayload
         )};
         const validation=validateHistoryRecoveryEvidence({manifest,evidenceBytes,trustedKeys,trustedSources});
