@@ -3,7 +3,7 @@ function fail(code){throw new Error(code);}
 function isText(v){return typeof v==="string"&&v.trim().length>0;}
 function optionalAmount(value,field){
  if(value===undefined||value===null||value==="")return null;
- if(typeof value!=="string"||! /^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$/.test(value)||
+ if(typeof value!=="string"||! /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)||
     !Number.isFinite(Number(value)))fail("ACCOUNT_BILL_"+field.toUpperCase()+"_INVALID");
  return Number(value);
 }
