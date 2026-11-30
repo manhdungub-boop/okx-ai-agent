@@ -52,8 +52,8 @@ test("keeps liquidation, ADL and unrecognized subtype pairs review-required",()=
  const result=run([row("100",5,104,-2),row("99",9,125,-1),row("98",1,999,1)]);
  assert.equal(result.status,"REVIEW_REQUIRED");
  assert.equal(result.reviewCount,3);
- assert.equal(result.items[0].classification,"LIQUIDATION_OR_ADL_REVIEW");
- assert.equal(result.items[1].classification,"LIQUIDATION_OR_ADL_REVIEW");
+ assert.equal(result.items[0].classification,"LIQUIDATION_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION");
+ assert.equal(result.items[1].classification,"ADL_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION");
  assert.equal(result.items[2].classification,"REVIEW_REQUIRED");
 });
 
