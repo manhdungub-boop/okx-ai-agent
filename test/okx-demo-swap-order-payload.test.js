@@ -8,6 +8,7 @@ const instrument = {
   ctType: "linear",
   settleCcy: "USDT",
   ctVal: "0.0001",
+  ctValCcy: "BTC",
   lotSz: "1",
   minSz: "1",
   tickSz: "0.1"
@@ -92,4 +93,24 @@ test("rejects invalid protective prices, duplicate algo id and excessive notiona
 test("rejects unsupported position mode and untrusted instrument metadata", () => {
   assert.throws(() => prepare({ options: { positionMode: "unknown" } }), /POSITION_MODE_UNSUPPORTED/);
   assert.throws(() => prepare({ instrument: { settleCcy: "USDC" } }), /INSTRUMENT_NOT_ALLOWED/);
+});
+
+
+test("rejects decimal notional infinitesimally above cap without floating-point rounding", () => {
+  assert.throws(() => prepare({
+    proposal: {
+      contracts: "1",
+      entryPrice: "25.00000000000000001",
+      stopLossPrice: "24.00000000000000000",
+      takeProfitPrice: "26.00000000000000000"
+    },
+    instrument: {
+      ctVal: "1",
+      tickSz: "0.00000000000000001"
+    }
+  }), /NOTIONAL_LIMIT_EXCEEDED/);
+});
+
+test("rejects contract value currency that does not match the base asset", () => {
+  assert.throws(() => prepare({ instrument: { ctValCcy: "USDT" } }), /INSTRUMENT_NOT_ALLOWED/);
 });
