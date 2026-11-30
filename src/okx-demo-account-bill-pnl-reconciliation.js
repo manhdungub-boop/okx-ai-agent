@@ -1,6 +1,8 @@
 const SOURCE_BY_CLASSIFICATION = Object.freeze({
   TRADE_BILL_REQUIRES_FILL_RECONCILIATION: "okx_demo_fills",
-  FUNDING_FEE_REQUIRES_DEDUPLICATION: "okx_demo_funding"
+  FUNDING_FEE_REQUIRES_DEDUPLICATION: "okx_demo_funding",
+  LIQUIDATION_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION: "okx_demo_fills",
+  ADL_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION: "okx_demo_fills"
 });
 const INSTRUMENTS = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
 function fail(code) { throw new Error(code); }
@@ -53,6 +55,7 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
 
   const matches = [];
   const unresolved = [];
+  const matchedByClass = Object.create(null);
   const matchedEventKeys = new Set();
   for (const bill of billClassification.items) {
     const source = SOURCE_BY_CLASSIFICATION[bill.classification];
@@ -80,6 +83,35 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
       differenceUsdt: amount - event.pnlUsdt
     }));
     matchedEventKeys.add(key);
+    matchedByClass[bill.classification] = (matchedByClass[bill.classification] ?? 0) + 1;
+  }
+
+  const positionHistoryEvidence = {};
+  if (typeof ledger.getPositionsHistory === "function") {
+    for (const instrumentId of INSTRUMENTS) {
+      const rows = ledger.getPositionsHistory(instrumentId);
+      if (!Array.isArray(rows)) fail("LIQUIDATION_POSITION_HISTORY_INVALID");
+      const liquidationRows = rows.filter(row => ["3", "4"].includes(row?.type));
+      const adlRows = rows.filter(row => ["5", "6"].includes(row?.type));
+      const sum = (list, field) => list.reduce((total, row) => {
+        const value = row?.[field];
+        if (value === "" || value === null || value === undefined) return total;
+        const amount = Number(value);
+        if (!Number.isFinite(amount)) fail("LIQUIDATION_POSITION_HISTORY_AMOUNT_INVALID");
+        return total + amount;
+      }, 0);
+      for (const row of [...liquidationRows, ...adlRows]) {
+        if (row?.instId !== instrumentId || typeof row.uTime !== "string" ||
+            !/^\d{13}$/.test(row.uTime)) fail("LIQUIDATION_POSITION_HISTORY_INVALID");
+      }
+      positionHistoryEvidence[instrumentId] = Object.freeze({
+        liquidationPositionCount: liquidationRows.length,
+        liquidationPenaltyUsdt: sum(liquidationRows, "liqPenalty"),
+        adlPositionCount: adlRows.length,
+        adlRealizedPnlUsdt: sum(adlRows, "realizedPnl"),
+        status: "POSITION_HISTORY_OBSERVED_NOT_BILL_RECONCILED"
+      });
+    }
   }
 
   const relevantEventKeys = [...eventByRef.keys()];
@@ -98,13 +130,15 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
       : "ACCOUNT_BILL_SOURCE_RECONCILIATION_GAP",
     accountBillsComplete: checkpoint.complete === true,
     matchedCount: matches.length,
+    matchedByClassification: Object.freeze(matchedByClass),
+    positionHistoryEvidence: Object.freeze(positionHistoryEvidence),
     unresolvedCount: unresolved.length,
     matches: Object.freeze(matches),
     unresolved: Object.freeze(unresolved),
     limitations: Object.freeze([
       "Matches only recognized trade/funding bill categories by instrument and exchange bill ID.",
       "A source-reference match does not prove exchange retention-window completeness or account-wide balance accounting.",
-      "Liquidation, ADL, transfers, margin movements, interest, fee adjustments and unknown categories require independent classification and reconciliation.",
+      "Liquidation and ADL bills are matched to fill source references where possible; position-history type 3/4 liquidation penalties and type 5/6 ADL realized PnL are surfaced as separate aggregate evidence, not treated as a one-to-one bill reconciliation. Transfers, margin movements, interest, fee adjustments and unknown categories still require independent review.",
       "This diagnostic is never realized PnL and never authorizes Risk Engine proposals."
     ])
   });

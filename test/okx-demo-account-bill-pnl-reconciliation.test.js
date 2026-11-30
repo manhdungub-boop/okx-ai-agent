@@ -49,6 +49,39 @@ test("fails closed for missing source event, amount mismatch and incomplete bill
   assert.equal(incomplete.riskEngineEligible,false);
 });
 
+test("matches liquidation and ADL bills to fill references and exposes position-history evidence without upgrading proof",()=>{
+  const liquidationFill={eventType:"realized_pnl",source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:303",pnlUsdt:-0.2,details:{instrumentId:"BTC-USDT-SWAP"}};
+  const adlFill={eventType:"realized_pnl",source:"okx_demo_fills",sourceRef:"ETH-USDT-SWAP:404",pnlUsdt:0.5,details:{instrumentId:"ETH-USDT-SWAP"}};
+  const ledger=makeLedger({
+    rows:[
+      bill(101,2,5,"BTC-USDT-SWAP",-0.12),
+      bill(202,8,173,"ETH-USDT-SWAP",0.03),
+      bill(303,5,104,"BTC-USDT-SWAP",-0.2),
+      bill(404,9,125,"ETH-USDT-SWAP",0.5)
+    ],
+    ledgerEvents:[...events,liquidationFill,adlFill]
+  });
+  ledger.getPositionsHistory=instrumentId=>instrumentId==="BTC-USDT-SWAP"
+    ? [{instId:instrumentId,type:"3",uTime:"1799999999000",liqPenalty:"-0.2",realizedPnl:"-1.2"}]
+    : [{instId:instrumentId,type:"5",uTime:"1799999999000",liqPenalty:"0",realizedPnl:"0.5"}];
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({
+    mode:"demo",ledger,billClassification:{
+      ...classification,items:[
+        ...classification.items,
+        {billId:"303",classification:"LIQUIDATION_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION"},
+        {billId:"404",classification:"ADL_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION"}
+      ]
+    }
+  });
+  assert.equal(result.matchedCount,4);
+  assert.equal(result.matchedByClassification.LIQUIDATION_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION,1);
+  assert.equal(result.matchedByClassification.ADL_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION,1);
+  assert.equal(result.positionHistoryEvidence["BTC-USDT-SWAP"].liquidationPenaltyUsdt,-0.2);
+  assert.equal(result.positionHistoryEvidence["ETH-USDT-SWAP"].adlPositionCount,1);
+  assert.equal(result.status,"MATCHED_WITH_SOURCE_REFERENCES_NOT_PROOF_OF_COMPLETENESS");
+  assert.equal(result.riskEngineEligible,false);
+});
+
 test("requires Demo mode and a trusted classification result",()=>{
   assert.throws(()=>reconcileOkxDemoAccountBillsToPnlLedger({mode:"live"}),/DEMO_MODE_REQUIRED/);
   assert.throws(()=>reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger()}),/ACCOUNT_BILL_CLASSIFICATION_REQUIRED/);

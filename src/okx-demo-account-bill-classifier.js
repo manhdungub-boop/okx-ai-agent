@@ -64,11 +64,14 @@ export function classifyOkxDemoAccountBills({mode,accountBills,subtypeCatalog}={
    classification="TRADE_BILL_REQUIRES_FILL_RECONCILIATION";
    pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
    reason="Trade bills may overlap fills and position-history accounting; do not count as a separate PnL stream.";
-  } else if((row.type==="5"||row.type==="9")&&
-            /(liquidat|adl)/i.test(typeDescription+" "+subtypeDescription)){
-   classification="LIQUIDATION_OR_ADL_REVIEW";
-   pnlTreatment="REVIEW_REQUIRED";
-   reason="Liquidation or ADL impacts require position-history component reconciliation.";
+  } else if(/liquidat/i.test(typeDescription+" "+subtypeDescription)){
+   classification="LIQUIDATION_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION";
+   pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
+   reason="Liquidation-related bill requires fill source-reference matching and independent position-history liquidation-penalty review.";
+  } else if(/\bADL\b|auto.?deleverag/i.test(typeDescription+" "+subtypeDescription)){
+   classification="ADL_BILL_REQUIRES_FILL_AND_POSITION_RECONCILIATION";
+   pnlTreatment="DO_NOT_ADD_WITHOUT_SOURCE_RECONCILIATION";
+   reason="ADL-related bill requires fill source-reference matching and independent position-history ADL event review.";
   }
   return Object.freeze({
    billId:row.billId,occurredAt:Number(row.ts),type:row.type,subType:row.subType,
