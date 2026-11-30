@@ -16,7 +16,7 @@ function validateRecord(row) {
       typeof row.ts !== "string" || !/^\d{13}$/.test(row.ts) ||
       typeof row.type !== "string" || !/^\d+$/.test(row.type) ||
       typeof row.subType !== "string" || !/^\d+$/.test(row.subType) ||
-      typeof row.balChg !== "string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg))) {
+      typeof row.balChg !== "string" || !row.balChg.trim() || !Number.isFinite(Number(row.balChg)) || row.ccy !== "USDT") {
     fail("ARCHIVE_IMPORT_RECORD_INVALID");
   }
   return JSON.stringify(row);
