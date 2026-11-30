@@ -90,7 +90,13 @@ test("requires Demo mode and a trusted classification result",()=>{
 
 test("keeps every non-PnL and unrecognized account bill visible as unresolved",()=>{
   const result=reconcileOkxDemoAccountBillsToPnlLedger({
-    mode:"demo",ledger:makeLedger(),billClassification:{
+    mode:"demo",ledger:makeLedger({rows:[
+      bill(101,2,5,"BTC-USDT-SWAP",-0.12),
+      bill(202,8,173,"ETH-USDT-SWAP",0.03),
+      bill(505,1,11,"BTC-USDT-SWAP",25),
+      bill(606,1,11,"BTC-USDT-SWAP",-0.4),
+      bill(707,1,11,"BTC-USDT-SWAP",-0.02)
+    ]}),billClassification:{
       ...classification,
       items:[
         ...classification.items,
