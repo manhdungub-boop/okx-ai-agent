@@ -943,9 +943,9 @@ export class SqliteStrategyLedger {
     if (!validText(state.streamKey) || state.status!=="HISTORY_GAP" ||
         !/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(state.streamKey) &&
         state.streamKey!=="okx_demo_account_bills:USDT" ||
-        !/^\\d{1,24}$/.test(state.lastSuccessfulHighWaterBillId ?? "") ||
-        !/^\\d{1,24}$/.test(state.cycleMaxBillId ?? "") ||
-        !/^\\d{1,24}$/.test(state.inProgressAfterBillId ?? "") ||
+        !/^\d{1,24}$/.test(state.lastSuccessfulHighWaterBillId ?? "") ||
+        !/^\d{1,24}$/.test(state.cycleMaxBillId ?? "") ||
+        !/^\d{1,24}$/.test(state.inProgressAfterBillId ?? "") ||
         ![state.cycleStartedAt,state.updatedAt,state.pagesCommitted,state.rowsCommitted].every(v=>Number.isSafeInteger(v)&&v>=0)) {
       throw new Error("INVALID_HISTORY_RECOVERY_STATE");
     }
@@ -999,8 +999,8 @@ export class SqliteStrategyLedger {
        !validText(approvalIdempotencyKey)||!validText(subject)||!Array.isArray(principal?.roles)||
        !principal.roles.includes("reviewer")||!Array.isArray(records)||!Array.isArray(events)||
        !validText(accountScope)||typeof evidenceSha256!=="string"||!/^[a-f0-9]{64}$/.test(evidenceSha256)||
-       !validText(attestationId)||!/^\\d{1,24}$/.test(fromBillIdExclusive??"")||
-       !/^\\d{1,24}$/.test(toBillIdInclusive??"")||!Number.isSafeInteger(committedAt)||committedAt<0) {
+       !validText(attestationId)||!/^\d{1,24}$/.test(fromBillIdExclusive??"")||
+       !/^\d{1,24}$/.test(toBillIdInclusive??"")||!Number.isSafeInteger(committedAt)||committedAt<0) {
       throw new Error("INVALID_HISTORY_RECOVERY_COMMIT");
     }
     return this.#transaction(()=>{
@@ -1037,7 +1037,7 @@ export class SqliteStrategyLedger {
       let previous=BigInt(toBillIdInclusive);
       const ids=new Set();
       for(const row of records) {
-        if(!row||typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||
+        if(!row||typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||
            BigInt(row.billId)>previous||BigInt(row.billId)<=BigInt(fromBillIdExclusive)||ids.has(row.billId))
           throw new Error("RECOVERY_RECORD_ORDER_OR_RANGE_INVALID");
         ids.add(row.billId);previous=BigInt(row.billId);
@@ -1047,9 +1047,9 @@ export class SqliteStrategyLedger {
         if(events.length) throw new Error("RECOVERY_ACCOUNT_BILLS_CANNOT_CREATE_PNL");
         const insert=this.#db.prepare("INSERT INTO okx_demo_account_bills (bill_id,occurred_at,bill_type,bill_sub_type,balance_change_usdt,raw_json) VALUES (?,?,?,?,?,?)");
         for(const row of records) {
-          if(row.ccy!=="USDT"||typeof row.ts!=="string"||!/^\\d{13}$/.test(row.ts)||
-             typeof row.type!=="string"||!/^\\d+$/.test(row.type)||
-             typeof row.subType!=="string"||!/^\\d+$/.test(row.subType)||
+          if(row.ccy!=="USDT"||typeof row.ts!=="string"||!/^\d{13}$/.test(row.ts)||
+             typeof row.type!=="string"||!/^\d+$/.test(row.type)||
+             typeof row.subType!=="string"||!/^\d+$/.test(row.subType)||
              typeof row.balChg!=="string"||!Number.isFinite(Number(row.balChg)))
             throw new Error("RECOVERY_ACCOUNT_BILL_INVALID");
           insert.run(row.billId,Number(row.ts),row.type,row.subType,Number(row.balChg),JSON.stringify(row));
