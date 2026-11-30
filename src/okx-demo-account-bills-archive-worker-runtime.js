@@ -8,7 +8,6 @@ function fail(code) { throw new Error(code); }
 
 function getAllowedHosts(value) {
   let hosts = value;
-  // Cloudflare Worker vars are strings; configure this as a JSON string array.
   if (typeof hosts === "string") {
     try { hosts = JSON.parse(hosts); } catch { fail("ARCHIVE_DOWNLOAD_HOST_ALLOWLIST_REQUIRED"); }
   }
@@ -19,16 +18,16 @@ function getAllowedHosts(value) {
   return Object.freeze([...hosts]);
 }
 
-/**
- * Explicit Demo-only archive runtime. checkAndStage downloads and validates only
- * a READY archive URL returned by OKX, then atomically stages it in the isolated DO.
- * Expiring URLs are never persisted or returned from this combined operation.
- */
+/** Explicit Demo-only runtime; archive staging remains isolated from trading/PnL. */
 export function createOkxDemoAccountBillsArchiveRuntime(env, {
   fetchImpl = globalThis.fetch, cryptoProvider = globalThis.crypto,
   clock = () => Date.now()
 } = {}) {
   if (!env || env.OKX_DEMO_MODE !== "demo") fail("DEMO_MODE_REQUIRED");
+  // Fail before Durable Object access when any Preview secret is absent.
+  for (const name of ["OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE"]) {
+    if (typeof env[name] !== "string" || !env[name].trim()) fail("OKX_DEMO_CREDENTIALS_REQUIRED");
+  }
   const namespace = env.OKX_DEMO_ACCOUNT_BILLS_ARCHIVE;
   if (!namespace || typeof namespace.idFromName !== "function" || typeof namespace.get !== "function") {
     fail("ARCHIVE_DURABLE_OBJECT_BINDING_REQUIRED");
