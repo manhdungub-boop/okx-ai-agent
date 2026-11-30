@@ -28,7 +28,7 @@ function fixture(){
  const expectedState=ledger.getIncrementalRefreshState(streamKey);
  const ticketId="recovery-ticket-0001";
  ledger.createHistoryRecoveryApprovalTicket({ticketId,payloadFingerprint:fingerprint,
-  expectedState,createdAt:20,expiresAt:1000});
+  expectedState,approvalIdempotencyKey:"recovery-approval-0001",createdAt:20,expiresAt:1000});
  ledger.approveHistoryRecoveryTicket({ticketId,payloadFingerprint:fingerprint,principal,
   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvalIdempotencyKey:"recovery-approval-0001",approvedAt:30});
  const records=[fill("102"),fill("101")];
