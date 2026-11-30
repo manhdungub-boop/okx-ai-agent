@@ -186,7 +186,7 @@ test("fails closed when net balance matches but fee, fill PnL, trade ID or order
 
 test("does not claim fee or PnL component reconciliation when fill evidence is absent",()=>{
   const accountTrade={...bill(101,2,5,"BTC-USDT-SWAP",-0.13),fee:"-0.03",pnl:"-0.1",tradeId:"trade-101",ordId:"order-101"};
-  const result=reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger({rows:[accountTrade,bill(202,8,173,"ETH-USDT-SWAP",0.03)],ledgerEvents:events}),billClassification:classification});
+  const result=reconcileOkxDemoAccountBillsToPnlLedger({mode:"demo",ledger:makeLedger({rows:[accountTrade,bill(202,8,173,"ETH-USDT-SWAP",0.03)],ledgerEvents:events.slice(1)}),billClassification:classification});
   assert.equal(result.feeComponentMatchCount,0);
   assert.ok(result.unresolved.some(x=>x.reason==="NORMALIZED_PNL_EVENT_MISSING"));
   assert.equal(result.riskEngineEligible,false);
