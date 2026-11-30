@@ -18,7 +18,7 @@ function clients(overrides={}){
 }
 test("composes timestamped Demo equity, cross-checks detailed positions and adds strategy-loss data",async()=>{
  const c=clients();const provider=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
- const state=await provider();assert.equal(state.equityUsdt,48.5);assert.equal(state.openPositions.length,1);assert.equal(state.dailyRealizedLossUsdt,0.1);assert.equal(state.strategyDrawdownUsdt,0.3);assert.equal(state.accountSnapshotTimestamp,now-1000);assert.deepEqual(c.calls.sort(),["instrument:BTC-USDT-SWAP","lev:BTC-USDT-SWAP","market:BTC-USDT-SWAP"]);
+ const state=await provider();assert.equal(state.equityUsdt,48.5);assert.equal(state.openPositions.length,1);assert.equal(state.dailyRealizedLossUsdt,0.1);assert.equal(state.strategyDrawdownUsdt,0.3);assert.equal(state.positionsHistoryRefresh,metrics.positionsHistoryRefresh);assert.equal(state.pnlReconciliation,metrics.pnlReconciliation);assert.equal(state.accountSnapshotTimestamp,now-1000);assert.deepEqual(c.calls.sort(),["instrument:BTC-USDT-SWAP","lev:BTC-USDT-SWAP","market:BTC-USDT-SWAP"]);
 });
 test("does not initialize for Live or missing strategy ledger",()=>{
  const c=clients();assert.throws(()=>createOkxDemoRiskStateProvider({mode:"live",...c,getStrategyRiskMetrics:async()=>metrics}),/DEMO_MODE_REQUIRED/);
