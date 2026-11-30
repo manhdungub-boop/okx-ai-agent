@@ -27,7 +27,7 @@ export async function runOkxDemoAccountBillsArchiveWorkflow({
   if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
   if(!accountClient||typeof accountClient.requestAccountBillsHistoryArchive!=="function"||
      typeof accountClient.getAccountBillsHistoryArchive!=="function"||
-     !stateStore||typeof stateStore.get!=="function"||typeof stateStore.save!=="function") {
+     !stateStore||typeof stateStore.get!=="function"||typeof stateStore.save!=="function"||typeof stateStore.claimDailyRequest!=="function") {
     fail("ARCHIVE_WORKFLOW_DEPENDENCIES_REQUIRED");
   }
   if(typeof clock!=="function"||!["request","check"].includes(action))fail("INVALID_ARCHIVE_WORKFLOW_ACTION");
@@ -39,7 +39,7 @@ export async function runOkxDemoAccountBillsArchiveWorkflow({
     if(current && current.state!=="FAILED") return Object.freeze({mode:"demo",readOnly:true,...current,requested:false});
     if(current?.state==="FAILED"&&!retryFailed)fail("ARCHIVE_RETRY_REQUIRES_EXPLICIT_APPROVAL");
     if(current && now-current.updatedAt<MIN_RETRY_INTERVAL_MS)fail("ARCHIVE_RETRY_COOLDOWN_ACTIVE");
-    const response=await accountClient.requestAccountBillsHistoryArchive({year,quarter,...(type===undefined?{}:{type})});
+    const claimed=await stateStore.claimDailyRequest({now,maxRequests:12});\n    if(claimed!==true)fail("ARCHIVE_DAILY_REQUEST_LIMIT_REACHED");\n    const response=await accountClient.requestAccountBillsHistoryArchive({year,quarter,...(type===undefined?{}:{type})});
     if(response?.mode!=="demo"||response?.readOnly!==true||!Array.isArray(response.data)||response.data.length!==1)fail("ARCHIVE_REQUEST_ENVELOPE_INVALID");
     const existed=response.data[0].result==="true";
     const state=Object.freeze({year,quarter,type:type??null,state:existed?"REQUESTED_EXISTING":"GENERATING",
