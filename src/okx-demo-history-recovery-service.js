@@ -1,0 +1,135 @@
+import { createHash, randomUUID } from "node:crypto";
+import {
+  canonicalizeRecoveryManifest,
+  prepareHistoryRecoveryApproval,
+  validateHistoryRecoveryEvidence
+} from "./okx-demo-history-recovery-evidence.js";
+import {
+  normalizeOkxDemoFill,
+  normalizeOkxDemoFundingBill
+} from "./okx-demo-pnl-normalizer.js";
+
+const STREAMS = new Map([
+  ["fills:BTC-USDT-SWAP","okx_demo_fills:BTC-USDT-SWAP"],
+  ["fills:ETH-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP"],
+  ["funding:BTC-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP"],
+  ["funding:ETH-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"],
+  ["account-bills:USDT","okx_demo_account_bills:USDT"]
+]);
+
+function fail(code) { throw new Error(code); }
+
+function fingerprint(manifest,evidenceBytes,approvalPayload) {
+  return createHash("sha256")
+    .update(canonicalizeRecoveryManifest(manifest),"utf8")
+    .update(Buffer.from([0]))
+    .update(evidenceBytes)
+    .update(Buffer.from([0]))
+    .update(canonicalizeRecoveryManifest(approvalPayload),"utf8")
+    .digest("hex");
+}
+
+/**
+ * Server-side recovery orchestration. This service must remain unexposed until
+ * its authenticatePrincipal dependency is a real, pinned Google OIDC verifier
+ * and trusted archive keys/sources are provisioned out-of-band.
+ */
+export function createOkxDemoHistoryRecoveryService({
+  ledger,
+  authenticatePrincipal,
+  trustedKeys,
+  trustedSources,
+  expectedAccountScope,
+  clock=()=>Date.now(),
+  ticketTtlMs=300000
+}={}) {
+  if(!ledger||typeof ledger.getIncrementalRefreshState!=="function"||
+     typeof ledger.createHistoryRecoveryApprovalTicket!=="function"||
+     typeof ledger.approveHistoryRecoveryTicket!=="function"||
+     typeof ledger.commitApprovedHistoryRecovery!=="function") fail("RECOVERY_LEDGER_REQUIRED");
+  if(typeof authenticatePrincipal!=="function") fail("RECOVERY_AUTHENTICATOR_REQUIRED");
+  if(!Array.isArray(trustedKeys)||trustedKeys.length===0||
+     !Array.isArray(trustedSources)||trustedSources.length===0||
+     typeof expectedAccountScope!=="string"||!expectedAccountScope.trim()) fail("RECOVERY_TRUST_CONFIGURATION_REQUIRED");
+  if(typeof clock!=="function"||!Number.isSafeInteger(ticketTtlMs)||ticketTtlMs<30000||ticketTtlMs>900000)
+    fail("RECOVERY_SERVICE_CONFIGURATION_INVALID");
+
+  function prepareEvidence({manifest,evidenceBytes}={}) {
+    if(!manifest||!(Buffer.isBuffer(evidenceBytes)||evidenceBytes instanceof Uint8Array))
+      fail("RECOVERY_EVIDENCE_INPUT_REQUIRED");
+    const streamKey=STREAMS.get(manifest.stream_key);
+    if(!streamKey) fail("RECOVERY_STREAM_UNSUPPORTED");
+    const refreshState=ledger.getIncrementalRefreshState(streamKey);
+    const prepared=prepareHistoryRecoveryApproval({
+      manifest,evidenceBytes,trustedKeys,trustedSources,
+      expectedAccountScope,refreshState
+    });
+    return {streamKey,refreshState,prepared,payloadFingerprint:fingerprint(
+      manifest,evidenceBytes,prepared.approvalPayload
+    )};
+  }
+
+  async function verifiedPrincipal(request) {
+    const principal=await authenticatePrincipal(request);
+    if(!principal||typeof principal.subject!=="string"||!principal.subject||
+       !Array.isArray(principal.roles)||!principal.roles.includes("reviewer"))
+      fail("RECOVERY_REVIEWER_AUTHENTICATION_REQUIRED");
+    return principal;
+  }
+
+  return Object.freeze({
+    prepare({manifest,evidenceBytes}={}) {
+      const value=prepareEvidence({manifest,evidenceBytes});
+      const createdAt=clock();
+      if(!Number.isSafeInteger(createdAt)||createdAt<0) fail("RECOVERY_CLOCK_INVALID");
+      const ticketId=randomUUID();
+      const approvalIdempotencyKey=randomUUID();
+      ledger.createHistoryRecoveryApprovalTicket({
+        ticketId,payloadFingerprint:value.payloadFingerprint,
+        expectedState:value.refreshState,createdAt,expiresAt:createdAt+ticketTtlMs
+      });
+      return Object.freeze({
+        ticketId,approvalIdempotencyKey,payloadFingerprint:value.payloadFingerprint,
+        approvalRequired:true,authorizedForRecovery:false,
+        streamKey:value.streamKey,approvalPayload:value.prepared.approvalPayload,
+        expiresAt:createdAt+ticketTtlMs
+      });
+    },
+
+    async approve({ticketId,approvalIdempotencyKey,manifest,evidenceBytes,request,confirmationPhrase}={}) {
+      const value=prepareEvidence({manifest,evidenceBytes});
+      const principal=await verifiedPrincipal(request);
+      const approvedAt=clock();
+      if(!Number.isSafeInteger(approvedAt)||approvedAt<0) fail("RECOVERY_CLOCK_INVALID");
+      return ledger.approveHistoryRecoveryTicket({
+        ticketId,payloadFingerprint:value.payloadFingerprint,principal,
+        confirmationPhrase,approvalIdempotencyKey,approvedAt
+      });
+    },
+
+    async recover({ticketId,approvalIdempotencyKey,manifest,evidenceBytes,request}={}) {
+      const value=prepareEvidence({manifest,evidenceBytes});
+      const principal=await verifiedPrincipal(request);
+      const validation=validateHistoryRecoveryEvidence({
+        manifest,evidenceBytes,trustedKeys,trustedSources
+      });
+      let records;
+      try { records=JSON.parse(Buffer.from(evidenceBytes).toString("utf8")); }
+      catch { fail("RECOVERY_EVIDENCE_JSON_INVALID"); }
+      if(!Array.isArray(records)||records.length!==validation.rowCount) fail("RECOVERY_EVIDENCE_ROWS_INVALID");
+      const kind=manifest.stream_key.split(":")[0];
+      const events=kind==="fills" ? records.map(normalizeOkxDemoFill)
+        : kind==="funding" ? records.filter(row=>["173","174"].includes(row.subType)).map(normalizeOkxDemoFundingBill)
+        : [];
+      const committedAt=clock();
+      if(!Number.isSafeInteger(committedAt)||committedAt<0) fail("RECOVERY_CLOCK_INVALID");
+      return ledger.commitApprovedHistoryRecovery({
+        ticketId,payloadFingerprint:value.payloadFingerprint,approvalIdempotencyKey,principal,
+        expectedState:value.refreshState,records,events,accountScope:manifest.account_scope,
+        evidenceSha256:validation.evidenceSha256,attestationId:"recovery-"+ticketId,
+        fromBillIdExclusive:manifest.coverage.from_bill_id_exclusive,
+        toBillIdInclusive:manifest.coverage.to_bill_id_inclusive,committedAt
+      });
+    }
+  });
+}

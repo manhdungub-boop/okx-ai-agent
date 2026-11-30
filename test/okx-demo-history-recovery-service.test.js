@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash,generateKeyPairSync,sign} from "node:crypto";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {SqliteStrategyLedger} from "../src/sqlite-strategy-ledger.js";
+import {normalizeOkxDemoFill} from "../src/okx-demo-pnl-normalizer.js";
+import {canonicalizeRecoveryManifest} from "../src/okx-demo-history-recovery-evidence.js";
+import {createOkxDemoHistoryRecoveryService} from "../src/okx-demo-history-recovery-service.js";
+
+const hash=value=>createHash("sha256").update(value).digest("hex");
+const instrument="BTC-USDT-SWAP",streamKey="fills:BTC-USDT-SWAP";
+const accountScope="demo-account-fingerprint-01";
+const {privateKey,publicKey}=generateKeyPairSync("ed25519");
+const records=[
+ {instType:"SWAP",instId:instrument,billId:"102",tradeId:"t102",fillTime:"1799999999000",fillPnl:"0.1",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"long"},
+ {instType:"SWAP",instId:instrument,billId:"101",tradeId:"t101",fillTime:"1799999998000",fillPnl:"0.2",fee:"-0.01",feeCcy:"USDT",subType:"5",posSide:"short"}
+];
+const evidenceBytes=Buffer.from(JSON.stringify(records));
+const sourceId="trusted-archive-01";
+const trustedKeys=[{keyId:"archive-key-1",algorithm:"Ed25519",sourceId,publicKey:publicKey.export({type:"spki",format:"pem"})}];
+const trustedSources=[{sourceId,issuer:"archive-operator",accountScope,streams:[streamKey]}];
+const manifest={
+ schema_version:"okx-history-recovery-evidence/v1",environment:"demo",stream_key:streamKey,
+ source:{source_id:sourceId,export_job_id:"export-001",record_locator:"vault://exports/001"},
+ account_scope:accountScope,exported_at:"2026-11-29T10:00:00Z",
+ coverage:{from_bill_id_exclusive:"100",to_bill_id_inclusive:"102"},
+ scope:{instrument,currency:"USDT"},row_count:records.length,ordering:"newest-first",
+ bill_ids_sha256:hash(Buffer.from(JSON.stringify(records.map(row=>row.billId)))),
+ evidence_sha256:hash(evidenceBytes),
+ completeness_attestation:{issuer:"archive-operator",attestation_id:"attest-001",statement:"complete-interval-and-scope"}
+};
+const {signature,...unsigned}=manifest;
+manifest.signature={algorithm:"Ed25519",key_id:"archive-key-1",
+ value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),privateKey).toString("base64")};
+function fixture(){
+ const directory=mkdtempSync(join(tmpdir(),"okx-recovery-service-"));
+ const filename=join(directory,"ledger.sqlite");
+ const ledger=new SqliteStrategyLedger({filename});
+ const base={...records[0],billId:"100",tradeId:"t100"};
+ ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_fills:"+instrument,
+  events:[normalizeOkxDemoFill(base)],cursorBillId:"100",complete:true,committedAt:1,baselineHighWaterBillId:"100"});
+ ledger.beginIncrementalRefresh("okx_demo_fills:"+instrument,10);
+ const gapRows=records;
+ ledger.commitIncrementalPnlRefreshPage({streamKey:"okx_demo_fills:"+instrument,records:gapRows,
+  events:gapRows.map(normalizeOkxDemoFill),cursorBillId:"101",status:"HISTORY_GAP",committedAt:11});
+ let authCalls=0;
+ const service=createOkxDemoHistoryRecoveryService({ledger,
+  authenticatePrincipal:async request=>{authCalls++;return request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null;},
+  trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
+ return {directory,ledger,service,get authCalls(){return authCalls;},close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
+}
+
+test("service prepares evidence-bound ticket, requires verified reviewer, then commits recovery",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  assert.equal(ticket.approvalRequired,true);
+  assert.equal(ticket.authorizedForRecovery,false);
+  await assert.rejects(()=>f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,
+   request:"attacker",confirmationPhrase:"RECOVER DEMO HISTORY GAP"}),/RECOVERY_REVIEWER_AUTHENTICATION_REQUIRED/);
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const result=await f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(result.status,"COMPLETE");
+  assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument).lastSuccessfulHighWaterBillId,"102");
+  assert.equal(f.authCalls,3);
+ }finally{f.close();}
+});
+
+test("service rejects missing trusted archive configuration and altered evidence",()=>{
+ const f=fixture();try{
+  assert.throws(()=>createOkxDemoHistoryRecoveryService({ledger:f.ledger,
+   authenticatePrincipal:async()=>({subject:"reviewer",roles:["reviewer"]}),
+   trustedKeys:[],trustedSources,expectedAccountScope:accountScope}),/RECOVERY_TRUST_CONFIGURATION_REQUIRED/);
+  const changed=Buffer.from(evidenceBytes.toString()+" ");
+  assert.throws(()=>f.service.prepare({manifest,evidenceBytes:changed}),/RECOVERY_EVIDENCE_DIGEST_MISMATCH/);
+ }finally{f.close();}
+});
