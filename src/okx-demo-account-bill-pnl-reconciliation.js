@@ -57,7 +57,31 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
   const unresolved = [];
   const matchedByClass = Object.create(null);
   const matchedEventKeys = new Set();
+  const classifiedBillIds = new Set();
+  const duplicateClassificationIds = new Set();
   for (const bill of billClassification.items) {
+    if (!bill || typeof bill.billId !== "string" || !/^\d{1,24}$/.test(bill.billId)) {
+      unresolved.push({ billId: bill?.billId ?? null, reason: "CLASSIFICATION_BILL_ID_INVALID" });
+      continue;
+    }
+    if (classifiedBillIds.has(bill.billId)) {
+      duplicateClassificationIds.add(bill.billId);
+      unresolved.push({ billId: bill.billId, reason: "DUPLICATE_CLASSIFICATION_BILL_ID" });
+      continue;
+    }
+    classifiedBillIds.add(bill.billId);
+    if (!rawByBillId.has(bill.billId)) {
+      unresolved.push({ billId: bill.billId, reason: "CLASSIFICATION_REFERENCES_MISSING_RAW_BILL" });
+    }
+  }
+  for (const billId of rawByBillId.keys()) {
+    if (!classifiedBillIds.has(billId)) unresolved.push({
+      billId, reason: "RAW_ACCOUNT_BILL_MISSING_CLASSIFICATION"
+    });
+  }
+  for (const bill of billClassification.items) {
+    if (!bill || typeof bill.billId !== "string" || !/^\d{1,24}$/.test(bill.billId) ||
+        duplicateClassificationIds.has(bill.billId) || !rawByBillId.has(bill.billId)) continue;
     const source = SOURCE_BY_CLASSIFICATION[bill.classification];
     if (!source) {
       const nonPnlMovement = bill.pnlTreatment === "EXCLUDE_FROM_TRADING_PNL";
