@@ -65,6 +65,9 @@ export function reconcileOkxDemoAccountBillsToPnlLedger({
         billId: bill.billId ?? null,
         classification: bill.classification ?? "MISSING_CLASSIFICATION",
         balanceChangeUsdt: Number.isFinite(bill.balanceChangeUsdt) ? bill.balanceChangeUsdt : null,
+        feeUsdt: Number.isFinite(bill.feeUsdt) ? bill.feeUsdt : null,
+        reportedPnlUsdt: Number.isFinite(bill.reportedPnlUsdt) ? bill.reportedPnlUsdt : null,
+        interestUsdt: Number.isFinite(bill.interestUsdt) ? bill.interestUsdt : null,
         reason: nonPnlMovement
           ? "NON_PNL_BALANCE_MOVEMENT_REQUIRES_SEPARATE_RECONCILIATION"
           : "ACCOUNT_BILL_CLASSIFICATION_REQUIRES_REVIEW"
