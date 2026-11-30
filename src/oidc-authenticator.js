@@ -40,11 +40,18 @@ export function createOidcBearerAuthenticator({
   getJwks,
   roleClaim = "roles",
   reviewerRole = "reviewer",
+  allowedSubjects,
   clock = () => Date.now(),
   clockToleranceSeconds = 60
 } = {}) {
+  const subjectAllowlist = allowedSubjects === undefined ? null :
+    Array.isArray(allowedSubjects) && allowedSubjects.length > 0 &&
+    allowedSubjects.length <= 100 && allowedSubjects.every(subject =>
+      typeof subject === "string" && subject.trim().length > 0 && subject.length <= 256) &&
+    new Set(allowedSubjects).size === allowedSubjects.length ? new Set(allowedSubjects) : undefined;
   if (typeof issuer !== "string" || !issuer || typeof audience !== "string" || !audience ||
       typeof getJwks !== "function" || typeof clock !== "function" ||
+      (allowedSubjects !== undefined && subjectAllowlist === undefined) ||
       typeof roleClaim !== "string" || !roleClaim || typeof reviewerRole !== "string" || !reviewerRole ||
       !Number.isInteger(clockToleranceSeconds) || clockToleranceSeconds < 0 || clockToleranceSeconds > 300) {
     throw new Error("INVALID_OIDC_CONFIGURATION");
@@ -101,6 +108,13 @@ export function createOidcBearerAuthenticator({
         !Number.isFinite(claims.iat) || claims.iat > now + tolerance ||
         claims.exp <= claims.iat ||
         (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now + tolerance))) return null;
+
+    if (subjectAllowlist !== null) {
+      if (!subjectAllowlist.has(claims.sub)) return null;
+      // The reviewer role is derived from the server-side subject allowlist,
+      // never from a user-editable or token-supplied role claim.
+      return Object.freeze({ subject: claims.sub, roles: Object.freeze([reviewerRole]) });
+    }
 
     const roles = getClaim(claims, roleClaim);
     if (!Array.isArray(roles) || !roles.every(role => typeof role === "string") ||
