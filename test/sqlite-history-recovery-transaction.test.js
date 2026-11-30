@@ -32,7 +32,7 @@ function fixture(){
   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvalIdempotencyKey:"recovery-approval-0001",approvedAt:30});
  const records=[fill("102"),fill("101")];
  const events=records.map(normalizeOkxDemoFill);
- const commit=()=>ledger.commitApprovedHistoryRecovery({ticketId,payloadFingerprint,
+ const commit=()=>ledger.commitApprovedHistoryRecovery({ticketId,payloadFingerprint:fingerprint,
   approvalIdempotencyKey:"recovery-approval-0001",principal,expectedState,records,events,
   accountScope:"demo-account-scope-01",evidenceSha256:"b".repeat(64),
   attestationId:"recovery-attestation-0001",fromBillIdExclusive:"100",
