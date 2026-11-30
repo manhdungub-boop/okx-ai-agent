@@ -64,7 +64,7 @@ test("conflicting bill overlap rolls back all rows and archive checkpoint", () =
   const { store, db } = setup();
   try {
     store.importValidatedArchive({ year: 2024, quarter: "Q3", sha256: hash, records: [records[0]], now: NOW });
-    const other = [records[1], { ...records[0], balChg: "-9" }];
+    const other = [\n      { billId: "901", ts: "1728000000000", type: "2", subType: "1", balChg: "0.3", ccy: "USDT" },\n      { billId: "900", ts: "1728000000001", type: "2", subType: "1", balChg: "-9", ccy: "USDT" }\n    ];
     assert.throws(() => store.importValidatedArchive({ year: 2024, quarter: "Q4", sha256: "b".repeat(64), records: other, now: NOW + 1 }),
       /ARCHIVE_OVERLAP_BILL_CONFLICT/);
     assert.equal(store.getArchiveImport({ year: 2024, quarter: "Q4" }), null);
