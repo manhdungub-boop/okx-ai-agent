@@ -40,8 +40,8 @@
 - [x] Add tests rejecting account-scope mismatch, stream mismatch, non-gap state, stale lower bound, and cursor/upper-bound mismatch.
 - [x] Run npm test -- test/okx-demo-history-recovery-evidence.test.js; expect new tests to fail because the function is not exported.
 - [x] Implement the minimal pure preflight in src/okx-demo-history-recovery-evidence.js.
-- [x] Run the focused test and then full npm run check && npm test; 389/389 tests pass; npm run check passes.
-- [x] Commit as feat: bind Demo recovery evidence to persisted history gaps (commit eb303d3); bind approval to refresh-state revision (commit 4d997d9).
+- [x] Run the focused test and then full npm run check && npm test; 390/390 tests pass; npm run check passes.
+- [x] Commit as feat: bind Demo recovery evidence to persisted history gaps (commit eb303d3); bind approval to refresh-state revision (commit 4d997d9); bind evidence upper bound to cycle maximum (commit 2248df4).
 
 ## Deferred phase (not part of this plan)
 Actual recovery writes require a separate design and plan for: shared-database ticket consumption, authenticated OIDC reviewer configuration, trusted-key/source provisioning, typed idempotent import, immutable attestation, and atomic watermark advancement. Do not implement those implicitly in this preflight.

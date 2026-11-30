@@ -278,7 +278,7 @@ test("requires the evidence lower bound and target to match the last successful 
   }),/RECOVERY_TARGET_HIGH_WATER_MISMATCH/);
 });
 
-test("requires the evidence upper bound to match the persisted cycle maximum",()=>{
+test("rejects persisted cursors outside the observed recovery interval",()=>{
   const f=fixture();
   assert.throws(()=>prepareHistoryRecoveryApproval({
     ...f,expectedAccountScope:accountScope,
@@ -336,7 +336,7 @@ test("binds the approval payload to a persisted refresh-state revision",()=>{
   }),/RECOVERY_GAP_STATE_REVISION_INVALID/);
 });
 
-test("rejects persisted cursors outside the observed recovery interval",()=>{
+test("rejects evidence whose upper bound differs from the persisted cycle maximum",()=>{
   const f=fixture();
   assert.throws(()=>prepareHistoryRecoveryApproval({
     ...f,expectedAccountScope:accountScope,
