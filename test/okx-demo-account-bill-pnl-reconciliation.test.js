@@ -28,6 +28,8 @@ test("matches trade and funding bills to normalized events by instrument and exc
   });
   assert.equal(result.status,"MATCHED_WITH_SOURCE_REFERENCES_NOT_PROOF_OF_COMPLETENESS");
   assert.equal(result.matchedCount,2);
+  assert.equal(result.accountBillsHistoryScope,"OKX_ACCOUNT_BILLS_ARCHIVE_LAST_3_MONTHS");
+  assert.equal(result.accountBillsCompletenessScope,"PAGINATION_COMPLETE_WITHIN_EXCHANGE_ENDPOINT_RETENTION_ONLY");
   assert.equal(result.unresolvedCount,0);
   assert.equal(result.riskEngineEligible,false);
 });
