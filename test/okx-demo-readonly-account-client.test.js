@@ -249,3 +249,36 @@ test("bill subtype catalog is fetched read-only and validates type filters and m
   {subType:"173",subTypeDesc:"Expense"},{subType:"173",subTypeDesc:"Duplicate"}]}]));
  await assert.rejects(()=>invalid.getAccountBillSubtypes(),/OKX_DEMO_BILL_SUBTYPES_INVALID/);
 });
+
+test("signs Demo historical bills archive POST and GET requests with exact method and path", async () => {
+  const calls=[];
+  const client=makeClient(async (url,options)=>{
+    calls.push({url,options});
+    if(options.method==="POST") return response([{result:"false",ts:"1799999999000"}]);
+    return response([{state:"finished",fileHref:"https://archive.example/file.csv",ts:"1799999999000"}]);
+  });
+  const requested=await client.requestAccountBillsHistoryArchive({year:2024,quarter:"Q3",type:"1,2"});
+  const ready=await client.getAccountBillsHistoryArchive({year:2024,quarter:"Q3",type:"1,2"});
+  assert.equal(requested.data[0].result,"false");
+  assert.equal(ready.data[0].state,"finished");
+  assert.equal(calls.length,2);
+  const post=calls[0], postPath=new URL(post.url).pathname;
+  assert.equal(post.options.method,"POST");
+  assert.equal(post.options.headers["x-simulated-trading"],"1");
+  assert.equal(post.options.body,'{"year":"2024","quarter":"Q3","type":"1,2"}');
+  assert.equal(post.options.headers["content-type"],"application/json");
+  assert.equal(post.options.headers["OK-ACCESS-SIGN"],createHmac("sha256",SECRET).update(FIXED_TIME.toISOString()+"POST"+postPath+post.options.body).digest("base64"));
+  const get=calls[1], getPath=new URL(get.url).pathname+new URL(get.url).search;
+  assert.equal(get.options.method,"GET");
+  assert.equal(get.options.headers["x-simulated-trading"],"1");
+  assert.equal(get.options.headers["OK-ACCESS-SIGN"],createHmac("sha256",SECRET).update(FIXED_TIME.toISOString()+"GET"+getPath).digest("base64"));
+});
+
+test("rejects invalid archive request filters and malformed archive status responses", async()=>{
+  const client=makeClient(async()=>response([{result:"false",ts:"1799999999000"}]));
+  await assert.rejects(()=>client.requestAccountBillsHistoryArchive({year:2020,quarter:"Q1"}),/INVALID_ARCHIVE_QUARTER/);
+  await assert.rejects(()=>client.requestAccountBillsHistoryArchive({year:2026,quarter:"Q4"}),/CURRENT_OR_FUTURE_QUARTER_NOT_AVAILABLE/);
+  await assert.rejects(()=>client.requestAccountBillsHistoryArchive({year:2024,quarter:"Q3",type:"all"}),/INVALID_BILL_TYPE_FILTER/);
+  const invalid=makeClient(async()=>response([{state:"finished"}]));
+  await assert.rejects(()=>invalid.getAccountBillsHistoryArchive({year:2024,quarter:"Q3"}),/OKX_DEMO_ARCHIVE_LINK_MISSING/);
+});
