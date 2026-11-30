@@ -35,9 +35,11 @@ Add prepareHistoryRecoveryApproval to the existing evidence module. It accepts m
 - persisted state is HISTORY_GAP;
 - persisted last-successful high-water equals coverage.from_bill_id_exclusive;
 - persisted target high-water equals the last-successful high-water;
-- persisted in-progress cursor equals coverage.to_bill_id_inclusive.
+- persisted in-progress cursor equals coverage.to_bill_id_inclusive;
+- the refresh-state revision fields (cycle maximum, cycle start, updated timestamp, committed pages, committed rows) are valid and bound into the payload;
+- cycle maximum is not older than the gap cursor.
 
-The result contains a stable approvalPayload, evidence metadata, approvalRequired: true, and authorizedForRecovery: false. The caller may use the payload with the existing ApprovalGate, but this function does not create or consume a ticket.
+The result contains a stable approvalPayload, evidence metadata, approvalRequired: true, and authorizedForRecovery: false. The payload includes the state revision fields so a later commit can reject stale approval; the recovery transaction must re-read and compare them. The caller may use the payload with the existing ApprovalGate, but this function does not create or consume a ticket.
 
 ## Security boundary
 A valid preflight is not authorization. No method in this increment may clear HISTORY_GAP, write rows, alter PnL, or change a watermark. Full recovery remains blocked until authenticated reviewer identity, trusted key/source provisioning, and approval consumption can be committed atomically with ledger writes.
