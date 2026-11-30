@@ -62,11 +62,11 @@ test("rejects unsupported and current/future quarters",()=>{
 
 
 test("Workers validator requires USDT rows before writing the USDT staging ledger", async () => {
-  const bytes = new TextEncoder().encode("billId,ts,type,subType,balChg,ccy\\n900,1720000000000,2,1,-0.1,BTC");
+  const bytes = new TextEncoder().encode("billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,-0.1,BTC");
   await assert.rejects(() => validateWorkerArchive({
     ...base, fileBytes: bytes, cryptoProvider: webcrypto
   }), /ARCHIVE_BILL_RECORD_INVALID/);
-  const valid = new TextEncoder().encode("billId,ts,type,subType,balChg,ccy\\n900,1720000000000,2,1,-0.1,USDT");
+  const valid = new TextEncoder().encode("billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,-0.1,USDT");
   const result = await validateWorkerArchive({ ...base, fileBytes: valid, cryptoProvider: webcrypto });
   assert.equal(result.state, "VALIDATED");
   assert.equal(result.records[0].ccy, "USDT");
