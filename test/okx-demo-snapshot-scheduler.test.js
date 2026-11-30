@@ -116,3 +116,68 @@ test("blocks future-dated snapshots and Live mode before exchange calls", async 
   assert.throws(() => createOkxDemoSnapshotScheduler({ mode: "live" }), /DEMO_MODE_REQUIRED/);
   ledger.close(); clean(temp);
 });
+
+
+test("Durable async ledger lease prevents overlapping scheduler instances", async () => {
+  const temp = setup(); const baseLedger = temp.open(); const calls = [];
+  let held = false;
+  let releaseWork;
+  const work = new Promise(resolve => { releaseWork = resolve; });
+  const ledger = {
+    getEvents: async input => baseLedger.getEvents(input),
+    getCashBalanceSnapshots: async input => baseLedger.getCashBalanceSnapshots(input),
+    appendEquitySnapshot: input => baseLedger.appendEquitySnapshot(input),
+    appendCashBalanceSnapshot: input => baseLedger.appendCashBalanceSnapshot(input),
+    async claimSnapshotRun({ token }) {
+      if (held) return { claimed: false, leaseUntil: start + 30000 };
+      held = true; return { claimed: true, token };
+    },
+    async releaseSnapshotRun({ token }) {
+      if (!held || !token) return false;
+      held = false; return true;
+    }
+  };
+  const delayedClient = {
+    getBalance: async () => {
+      calls.push("cash");
+      await work;
+      return { source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true,
+        data: [{ details: [{ ccy: "USDT", cashBal: "49.5", uTime: String(start) }] }] };
+    },
+    getAccountPositionRisk: async () => {
+      calls.push("equity");
+      await work;
+      return { source: "OKX_DEMO_PRIVATE_REST", mode: "demo", readOnly: true,
+        data: [{ ts: String(start), balData: [{ ccy: "USDT", eq: "50" }], posData: [] }] };
+    }
+  };
+  const options = { mode: "demo", accountClient: delayedClient, ledger, clock: () => start + 1000 };
+  const firstScheduler = createOkxDemoSnapshotScheduler(options);
+  const secondScheduler = createOkxDemoSnapshotScheduler(options);
+  const active = firstScheduler.runDue();
+  await new Promise(resolve => setImmediate(resolve));
+  const overlap = await secondScheduler.runDue();
+  assert.equal(overlap.status, "SKIPPED_LEASE_HELD");
+  assert.equal(calls.length, 2);
+  releaseWork();
+  assert.equal((await active).status, "CAPTURE_ATTEMPTED");
+  assert.equal(held, false);
+  baseLedger.close(); clean(temp);
+});
+
+test("scheduler awaits asynchronous Durable Object ledger reads", async () => {
+  const temp = setup(); const baseLedger = temp.open(); const calls = [];
+  const ledger = {
+    getEvents: async input => baseLedger.getEvents(input),
+    getCashBalanceSnapshots: async input => baseLedger.getCashBalanceSnapshots(input),
+    appendEquitySnapshot: input => baseLedger.appendEquitySnapshot(input),
+    appendCashBalanceSnapshot: input => baseLedger.appendCashBalanceSnapshot(input)
+  };
+  const scheduler = createOkxDemoSnapshotScheduler({
+    mode: "demo", accountClient: client(calls), ledger,
+    clock: () => start + 1000
+  });
+  assert.equal((await scheduler.runDue()).status, "CAPTURE_ATTEMPTED");
+  assert.equal((await scheduler.runDue()).status, "NOT_DUE");
+  baseLedger.close(); clean(temp);
+});
