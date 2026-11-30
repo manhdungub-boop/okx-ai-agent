@@ -46,7 +46,7 @@ test("rejects duplicate IDs, ascending IDs, out-of-quarter rows and malformed CS
   assert.throws(()=>validateOkxDemoAccountBillsArchive({...base,fileBytes:new TextEncoder().encode('billId,ts,type\n"broken')}),/ARCHIVE_CSV_SCHEMA_INVALID|ARCHIVE_CSV_UNCLOSED_QUOTE/);
 });
 
-test("rejects quotes in unquoted fields and characters after a closing quote", () => {
+test("rejects quotes in unquoted fields and characters after a closing quote", async () => {
   const malformed = [
     'billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,-0.1"oops,USDT',
     'billId,ts,type,subType,balChg,ccy\n900,1720000000000,2,1,"-0.1"x,USDT'
@@ -56,7 +56,7 @@ test("rejects quotes in unquoted fields and characters after a closing quote", (
     assert.throws(() => validateOkxDemoAccountBillsArchive({
       ...base, fileBytes
     }), /ARCHIVE_CSV_QUOTE_POSITION_INVALID|ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID/);
-    assert.rejects(() => validateWorkerArchive({
+    await assert.rejects(() => validateWorkerArchive({
       ...base, fileBytes, cryptoProvider: webcrypto
     }), /ARCHIVE_CSV_QUOTE_POSITION_INVALID|ARCHIVE_CSV_QUOTE_BOUNDARY_INVALID/);
   }
