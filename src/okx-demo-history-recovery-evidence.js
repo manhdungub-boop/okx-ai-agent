@@ -236,3 +236,69 @@ export function validateHistoryRecoveryEvidence({
     attestationId: manifest.completeness_attestation.attestation_id
   });
 }
+
+
+const LEDGER_STREAM_KEY = new Map([
+  ["fills:BTC-USDT-SWAP","okx_demo_fills:BTC-USDT-SWAP"],
+  ["fills:ETH-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP"],
+  ["funding:BTC-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP"],
+  ["funding:ETH-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"],
+  ["account-bills:USDT","okx_demo_account_bills:USDT"]
+]);
+
+/**
+ * Validates signed evidence and binds it to one exact persisted Demo history gap.
+ * This prepares an approval payload only; it never authorizes or performs recovery.
+ */
+export function prepareHistoryRecoveryApproval({
+  manifest, evidenceBytes, trustedKeys = [], trustedSources = [],
+  expectedAccountScope, refreshState
+} = {}) {
+  const validation = validateHistoryRecoveryEvidence({
+    manifest, evidenceBytes, trustedKeys, trustedSources
+  });
+  if (typeof expectedAccountScope !== "string" || !expectedAccountScope.trim() ||
+      manifest.account_scope !== expectedAccountScope) {
+    fail("RECOVERY_ACCOUNT_SCOPE_MISMATCH");
+  }
+  const expectedStreamKey = LEDGER_STREAM_KEY.get(manifest.stream_key);
+  if (!expectedStreamKey || !isObject(refreshState) || refreshState.streamKey !== expectedStreamKey) {
+    fail("RECOVERY_STREAM_STATE_MISMATCH");
+  }
+  if (refreshState.status !== "HISTORY_GAP") fail("RECOVERY_GAP_STATE_REQUIRED");
+  if (!isDecimalString(refreshState.lastSuccessfulHighWaterBillId) ||
+      manifest.coverage.from_bill_id_exclusive !== refreshState.lastSuccessfulHighWaterBillId) {
+    fail("RECOVERY_LOWER_BOUND_MISMATCH");
+  }
+  if (!isDecimalString(refreshState.targetHighWaterBillId) ||
+      refreshState.targetHighWaterBillId !== refreshState.lastSuccessfulHighWaterBillId) {
+    fail("RECOVERY_TARGET_HIGH_WATER_MISMATCH");
+  }
+  if (!isDecimalString(refreshState.inProgressAfterBillId) ||
+      manifest.coverage.to_bill_id_inclusive !== refreshState.inProgressAfterBillId) {
+    fail("RECOVERY_GAP_CURSOR_MISMATCH");
+  }
+
+  const approvalPayload = Object.freeze({
+    purpose: "okx-demo-history-gap-recovery",
+    environment: "demo",
+    accountScope: manifest.account_scope,
+    streamKey: expectedStreamKey,
+    lastSuccessfulHighWaterBillId: refreshState.lastSuccessfulHighWaterBillId,
+    targetHighWaterBillId: refreshState.targetHighWaterBillId,
+    inProgressAfterBillId: refreshState.inProgressAfterBillId,
+    fromBillIdExclusive: manifest.coverage.from_bill_id_exclusive,
+    toBillIdInclusive: manifest.coverage.to_bill_id_inclusive,
+    evidenceSha256: validation.evidenceSha256,
+    billIdsSha256: validation.billIdsSha256,
+    rowCount: validation.rowCount,
+    sourceId: validation.sourceId,
+    attestationId: validation.attestationId
+  });
+  return Object.freeze({
+    validation,
+    approvalRequired: true,
+    authorizedForRecovery: false,
+    approvalPayload
+  });
+}
