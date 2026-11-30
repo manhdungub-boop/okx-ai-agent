@@ -97,7 +97,7 @@ test("short page before the baseline target marks a history gap and preserves la
     const state = f.ledger.getPositionsHistoryRefreshState(streamKey);
     assert.equal(state.status, "HISTORY_GAP");
     assert.equal(state.lastSuccessfulHighWaterUTime, "1800000000000");
-    assert.throws(() => syncOkxDemoPositionsHistoryUpdates({
+    await assert.rejects(() => syncOkxDemoPositionsHistoryUpdates({
       mode: "demo", accountClient, ledger: f.ledger, instId, limit: 2,
       maxPagesPerRun: 1, clock: () => 20
     }), /OPERATOR_RECOVERY/);
