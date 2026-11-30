@@ -1132,7 +1132,6 @@ export class SqliteStrategyLedger {
     return Object.freeze({
       ticketId:row.ticket_id,payloadFingerprint:row.payload_fingerprint,expectedState,
       issuedApprovalIdempotencyKey:row.issued_approval_idempotency_key,
-      issuedApprovalIdempotencyKey:row.issued_approval_idempotency_key,
       createdAt:row.created_at,expiresAt:row.expires_at,approvedAt:row.approved_at,
       approvedBy:row.approved_by,approvalIdempotencyKey:row.approval_idempotency_key,
       consumedAt:row.consumed_at
