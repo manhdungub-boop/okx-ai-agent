@@ -22,9 +22,9 @@ test("Cloudflare config binds exactly the dedicated SQLite Demo ledger", () => {
   }]);
 });
 
-test("Cloudflare config does not enable public routes, Cron, or environment secrets", () => {
+test("Cloudflare config explicitly removes all Cron triggers and has no public routes or secrets", () => {
+  assert.deepEqual(config.triggers?.crons, []);
   assert.equal(config.routes, undefined);
-  assert.equal(config.triggers?.crons, undefined);
   assert.equal(config.vars, undefined);
   assert.equal(config.secrets, undefined);
   assert.equal(config.workers_dev, false);
