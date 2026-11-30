@@ -1,5 +1,5 @@
 import { collectOkxDemoHistoryPages } from "./okx-demo-history-paginator.js";
-import { commitOkxDemoPnlImportPage } from "./okx-demo-pnl-normalizer.js";
+import { commitOkxDemoPnlImportPage, normalizeOkxDemoFill, normalizeOkxDemoFundingBill } from "./okx-demo-pnl-normalizer.js";
 
 const INSTRUMENTS = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"];
 const SOURCE = "OKX_DEMO_PRIVATE_REST";
@@ -112,4 +112,36 @@ export async function syncOkxDemoPnlHistory({
     streams: Object.freeze(results),
     complete: results.every(result => result.skipped || result.complete)
   });
+}
+
+function validateIncrementalPage(rows,instId,after,limit){
+ if(!Array.isArray(rows)||rows.length>limit)fail("INCREMENTAL_HISTORY_PAGE_INVALID");
+ let prior;const seen=new Set();
+ for(const row of rows){if(!row||row.instId!==instId||typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId))fail("INCREMENTAL_HISTORY_ROW_INVALID");
+  const id=BigInt(row.billId);if(seen.has(row.billId)||(prior!==undefined&&id>=prior))fail("INCREMENTAL_HISTORY_ORDER_INVALID");
+  if(after!==undefined&&id>=BigInt(after))fail("INCREMENTAL_HISTORY_CURSOR_NOT_ADVANCING");seen.add(row.billId);prior=id;}
+}
+export async function syncOkxDemoPnlHistoryIncremental({mode,accountClient,ledger,clock=()=>Date.now(),limit=100,maxPagesPerStream=2}={}){
+ if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
+ if(!accountClient||!ledger||typeof ledger.beginIncrementalRefresh!=="function"||typeof ledger.getIncrementalRefreshState!=="function"||typeof ledger.commitIncrementalPnlRefreshPage!=="function")fail("INCREMENTAL_IMPORT_DEPENDENCIES_REQUIRED");
+ if(typeof clock!=="function"||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(maxPagesPerStream)||maxPagesPerStream<1||maxPagesPerStream>20)fail("INVALID_INCREMENTAL_IMPORT_CONFIGURATION");
+ const results=[];
+ for(const kind of ["fills","funding"]){const fetchName=kind==="fills"?"getFillsHistory":"getFundingBillsHistory",normalize=kind==="fills"?normalizeOkxDemoFill:normalizeOkxDemoFundingBill;
+  if(typeof accountClient[fetchName]!=="function")fail("OKX_DEMO_HISTORY_METHOD_REQUIRED");
+  for(const instId of INSTRUMENTS){const streamKey="okx_demo_"+kind+":"+instId;ledger.beginIncrementalRefresh(streamKey,clock());let pagesThisRun=0;
+   while(pagesThisRun<maxPagesPerStream){const state=ledger.getIncrementalRefreshState(streamKey);if(state.status!=="RUNNING")break;
+    const after=state.inProgressAfterBillId??undefined,tagged=await accountClient[fetchName]({instId,after,limit});
+    if(!tagged||tagged.source!==SOURCE||tagged.mode!=="demo"||tagged.readOnly!==true||!Array.isArray(tagged.data))fail("OKX_DEMO_HISTORY_ENVELOPE_INVALID");
+    const rows=tagged.data;validateIncrementalPage(rows,instId,after,limit);
+    const targetIndex=rows.findIndex(row=>row.billId===state.targetHighWaterBillId),scanned=targetIndex>=0?rows.slice(0,targetIndex+1):rows;
+    const status=targetIndex>=0?"COMPLETE":rows.length<limit?"HISTORY_GAP":"RUNNING";
+    const events=scanned.filter(row=>kind!=="funding"||["173","174"].includes(row.subType)).map(normalize);
+    ledger.commitIncrementalPnlRefreshPage({streamKey,records:scanned,events,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock()});
+    pagesThisRun++;if(status!=="RUNNING")break;
+   }
+   const state=ledger.getIncrementalRefreshState(streamKey);results.push(Object.freeze({streamKey,status:state.status,pagesThisRun,
+    cursorBillId:state.inProgressAfterBillId,lastSuccessfulHighWaterBillId:state.lastSuccessfulHighWaterBillId,pagesCommitted:state.pagesCommitted,rowsCommitted:state.rowsCommitted}));
+  }
+ }
+ return Object.freeze({mode:"demo",readOnly:true,orderExecution:false,streams:Object.freeze(results),complete:results.length===4&&results.every(x=>x.status==="COMPLETE")});
 }
