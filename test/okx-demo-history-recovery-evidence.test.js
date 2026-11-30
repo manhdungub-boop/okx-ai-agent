@@ -193,6 +193,11 @@ const gapState = overrides => ({
   lastSuccessfulHighWaterBillId:"100",
   targetHighWaterBillId:"100",
   inProgressAfterBillId:"102",
+  cycleMaxBillId:"102",
+  cycleStartedAt:1000,
+  updatedAt:1100,
+  pagesCommitted:1,
+  rowsCommitted:2,
   status:"HISTORY_GAP",
   ...overrides
 });
@@ -212,6 +217,11 @@ test("binds signed evidence to the exact persisted Demo HISTORY_GAP state",()=>{
     lastSuccessfulHighWaterBillId:"100",
     targetHighWaterBillId:"100",
     inProgressAfterBillId:"102",
+    cycleMaxBillId:"102",
+    cycleStartedAt:1000,
+    stateUpdatedAt:1100,
+    pagesCommitted:1,
+    rowsCommitted:2,
     fromBillIdExclusive:"100",
     toBillIdInclusive:"102",
     evidenceSha256:f.manifest.evidence_sha256,
@@ -289,9 +299,37 @@ test("maps account-bills evidence to the separate persisted USDT stream",()=>{
       lastSuccessfulHighWaterBillId:"300",
       targetHighWaterBillId:"300",
       inProgressAfterBillId:"302",
+      cycleMaxBillId:"302",
+      cycleStartedAt:1000,
+      updatedAt:1100,
+      pagesCommitted:1,
+      rowsCommitted:2,
       status:"HISTORY_GAP"
     }
   });
   assert.equal(result.approvalPayload.streamKey,"okx_demo_account_bills:USDT");
   assert.equal(result.authorizedForRecovery,false);
+});
+
+
+test("binds the approval payload to a persisted refresh-state revision",()=>{
+  const f=fixture();
+  const state=gapState();
+  state.updatedAt=undefined;
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:accountScope,refreshState:state
+  }),/RECOVERY_GAP_STATE_REVISION_INVALID/);
+  const g=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...g,expectedAccountScope:accountScope,
+    refreshState:gapState({pagesCommitted:-1})
+  }),/RECOVERY_GAP_STATE_REVISION_INVALID/);
+});
+
+test("rejects evidence cursors newer than the observed refresh cycle maximum",()=>{
+  const f=fixture();
+  assert.throws(()=>prepareHistoryRecoveryApproval({
+    ...f,expectedAccountScope:accountScope,
+    refreshState:gapState({cycleMaxBillId:"101"})
+  }),/RECOVERY_GAP_CYCLE_MAX_MISMATCH/);
 });
