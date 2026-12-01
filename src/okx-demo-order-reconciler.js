@@ -152,14 +152,11 @@ export function createOkxDemoOrderReconciler({
       if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
         const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
         if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
-        const closedMatches=historyResult.data.filter(row=>{
-          const rawPos=String(row.pos);
-          const absPos=rawPos.startsWith("-")?rawPos.slice(1):rawPos;
-          const historySide=row.posSide==="net"?(rawPos.startsWith("-")?"short":"long"):row.posSide;
-          return row.instId===proposal.instrumentId&&row.mgnMode==="isolated"&&
-            historySide===proposal.direction&&compareDecimal(absPos,filledSize)===0&&
-            Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt;
-        });
+        const closedMatches=historyResult.data.filter(row=>
+          row.instType==="SWAP"&&row.instId===proposal.instrumentId&&row.mgnMode==="isolated"&&
+          row.direction===proposal.direction&&compareDecimal(row.closeTotalPos,filledSize)===0&&
+          Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt
+        );
         if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
         positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
       }
