@@ -11,15 +11,15 @@ test("Cloudflare config targets the isolated Demo Preview entry point", () => {
   assert.equal(config.preview_urls, false);
 });
 
-test("Cloudflare config binds exactly the dedicated SQLite Demo ledger", () => {
-  assert.deepEqual(config.durable_objects?.bindings, [{
-    name: "OKX_DEMO_LEDGER",
-    class_name: "OkxDemoSnapshotLedger"
-  }]);
-  assert.deepEqual(config.migrations, [{
-    tag: "v1",
-    new_sqlite_classes: ["OkxDemoSnapshotLedger"]
-  }]);
+test("Cloudflare config binds separate SQLite snapshot and execution ledgers", () => {
+  assert.deepEqual(config.durable_objects?.bindings, [
+    { name: "OKX_DEMO_LEDGER", class_name: "OkxDemoSnapshotLedger" },
+    { name: "OKX_DEMO_EXECUTION_LEDGER", class_name: "OkxDemoExecutionLedger" }
+  ]);
+  assert.deepEqual(config.migrations, [
+    { tag: "v1", new_sqlite_classes: ["OkxDemoSnapshotLedger"] },
+    { tag: "v2", new_sqlite_classes: ["OkxDemoExecutionLedger"] }
+  ]);
 });
 
 test("Cloudflare config explicitly removes all Cron triggers and has no public routes or secrets", () => {
