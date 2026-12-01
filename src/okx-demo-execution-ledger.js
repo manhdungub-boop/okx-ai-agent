@@ -80,7 +80,7 @@ export class OkxDemoExecutionLedger {
     this.clock = clock;
     const sql = ctx.storage.sql;
     const schema = [
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,event_seq)",
@@ -118,7 +118,7 @@ export class OkxDemoExecutionLedger {
       this.scopeId, STATES.AWAITING_APPROVAL, STATES.APPROVED, now
     ));
     for (const item of due) {
-      sql.exec("UPDATE okx_demo_execution_intents SET state=? WHERE intent_id=? AND state IN (?,?) AND expires_at<=?",
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0 WHERE intent_id=? AND state IN (?,?) AND expires_at<=?",
         STATES.EXPIRED, item.intent_id, STATES.AWAITING_APPROVAL, STATES.APPROVED, now);
       this.#event(sql, { intentId:item.intent_id, type:"EXPIRED", now, actor:"ledger-expiry", fingerprint:item.fingerprint });
     }
@@ -220,7 +220,7 @@ export class OkxDemoExecutionLedger {
       if (row.state !== STATES.AWAITING_APPROVAL && row.state !== STATES.APPROVED) fail("INTENT_NOT_REJECTABLE");
       if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint || confirmationPhrase !== "REJECT " + intentId) fail("REJECTION_FINGERPRINT_OR_PHRASE_MISMATCH");
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,reviewer=?,approved_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,reviewer=?,rejected_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
         STATES.REJECTED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,now);
       this.#event(sql,{intentId,type:"REJECTED",now,actor:reviewer,fingerprint,details:{reason:"human_reviewer_rejected"}});
       return Object.freeze({rejected:true,intentId,reviewer,rejectedAt:now});
@@ -285,8 +285,8 @@ export class OkxDemoExecutionLedger {
       const row = this.#intent(sql,intentId);
       if (!row || row.state !== STATES.SUBMITTING) fail("INTENT_NOT_SUBMITTING");
       if (outcome === "ACKNOWLEDGED" && !text(exchangeOrderId)) fail("EXCHANGE_ORDER_ID_REQUIRED");
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,exchange_order_id=? WHERE intent_id=? AND state=?",
-        outcome,exchangeOrderId,intentId,STATES.SUBMITTING);
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,exchange_order_id=?,reserved_notional_usdt=CASE WHEN ?=? THEN 0 ELSE reserved_notional_usdt END WHERE intent_id=? AND state=?",
+        outcome,exchangeOrderId,outcome,STATES.REJECTED,intentId,STATES.SUBMITTING);
       this.#event(sql,{intentId,type:outcome,now,fingerprint:row.fingerprint,
         details:{exchangeOrderId:exchangeOrderId || null}});
       return Object.freeze({intentId,state:outcome});
