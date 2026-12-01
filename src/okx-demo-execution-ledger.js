@@ -1,0 +1,267 @@
+const STATES = Object.freeze({
+  AWAITING_APPROVAL: "AWAITING_APPROVAL",
+  APPROVED: "APPROVED",
+  SUBMITTING: "SUBMITTING",
+  ACKNOWLEDGED: "ACKNOWLEDGED",
+  REJECTED: "REJECTED",
+  UNKNOWN: "UNKNOWN",
+  PARTIALLY_FILLED: "PARTIALLY_FILLED",
+  PARTIALLY_FILLED_UNPROTECTED: "PARTIALLY_FILLED_UNPROTECTED",
+  FILLED: "FILLED",
+  CANCELED: "CANCELED",
+  PROTECTION_FAILED: "PROTECTION_FAILED"
+});
+const RESERVED = Object.freeze([
+  "AWAITING_APPROVAL", "APPROVED", "SUBMITTING", "UNKNOWN",
+  "ACKNOWLEDGED", "PARTIALLY_FILLED", "PARTIALLY_FILLED_UNPROTECTED",
+  "PROTECTION_FAILED"
+]);
+const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
+const text = value => typeof value === "string" && value.trim().length > 0;
+const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
+const integer = value => Number.isSafeInteger(value) && value > 0;
+function fail(code) { throw new Error(code); }
+function rows(cursor) {
+  if (!cursor || typeof cursor.toArray !== "function") fail("DO_SQL_CURSOR_INVALID");
+  return cursor.toArray();
+}
+function canonicalize(value, seen = new Set()) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (!value || typeof value !== "object" || seen.has(value)) fail("INVALID_PROPOSAL");
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map(item => canonicalize(item, seen));
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) fail("INVALID_PROPOSAL");
+    const result = {};
+    for (const key of Object.keys(value).sort()) {
+      if (/api.?key|secret|passphrase|signature|authorization|cookie/i.test(key)) fail("SENSITIVE_PROPOSAL_FIELD");
+      const item = value[key];
+      if (item === undefined || typeof item === "function" || typeof item === "symbol") fail("INVALID_PROPOSAL");
+      result[key] = canonicalize(item, seen);
+    }
+    return result;
+  } finally { seen.delete(value); }
+}
+async function sha256Hex(cryptoProvider, value) {
+  if (!cryptoProvider?.subtle || typeof cryptoProvider.subtle.digest !== "function") fail("WEBCRYPTO_REQUIRED");
+  const digest = await cryptoProvider.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Preview-only durable intent/approval/reservation ledger.
+ * This class has no exchange client, signer, credentials, or network capability.
+ * Instantiate one object per opaque Demo account/risk scope.
+ */
+export class OkxDemoExecutionLedger {
+  constructor(ctx, { scopeId, cryptoProvider = globalThis.crypto, clock = () => Date.now() } = {}) {
+    if (!ctx?.storage?.sql?.exec || typeof ctx.storage.transactionSync !== "function") fail("DO_SQLITE_TRANSACTION_SYNC_REQUIRED");
+    if (!text(scopeId) || scopeId.length > 128) fail("INVALID_EXECUTION_SCOPE");
+    if (typeof clock !== "function") fail("INVALID_LEDGER_CLOCK");
+    this.ctx = ctx;
+    this.scopeId = scopeId;
+    this.cryptoProvider = cryptoProvider;
+    this.clock = clock;
+    const sql = ctx.storage.sql;
+    const schema = [
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,occurred_at,event_id)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_update BEFORE UPDATE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_delete BEFORE DELETE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)"
+    ];
+    for (const statement of schema) sql.exec(statement);
+  }
+
+  #tx(operation) {
+    return this.ctx.storage.transactionSync(() => operation(this.ctx.storage.sql));
+  }
+  #event(sql, { intentId, type, now, actor = null, fingerprint, details = {} }) {
+    const eventId = this.cryptoProvider?.randomUUID?.();
+    if (!text(eventId)) fail("SECURE_RANDOM_UNAVAILABLE");
+    const json = JSON.stringify(details);
+    if (new TextEncoder().encode(json).byteLength > 4096) fail("EVENT_DETAILS_TOO_LARGE");
+    sql.exec("INSERT INTO okx_demo_execution_events (event_id,intent_id,scope_id,event_type,occurred_at,actor,fingerprint,details_json) VALUES (?,?,?,?,?,?,?,?)",
+      eventId, intentId, this.scopeId, type, now, actor, fingerprint, json);
+  }
+  #intent(sql, intentId) {
+    return rows(sql.exec("SELECT * FROM okx_demo_execution_intents WHERE intent_id=? AND scope_id=?", intentId, this.scopeId))[0] || null;
+  }
+  #frozen(sql) {
+    return rows(sql.exec("SELECT frozen,reason FROM okx_demo_execution_freeze WHERE scope_id=?", this.scopeId))[0];
+  }
+
+  async createIntent({ intentId, proposal, riskDecision, now = this.clock(), expiresAt } = {}) {
+    if (!text(intentId) || intentId.length > 128 || !integer(now) || !integer(expiresAt) || expiresAt <= now) fail("INVALID_EXECUTION_INTENT");
+    if (!riskDecision || riskDecision.approved !== true || !riskDecision.policy || !riskDecision.snapshot) fail("RISK_APPROVAL_REQUIRED");
+    const canonical = canonicalize(proposal);
+    if (canonical.mode !== "demo" || canonical.product !== "SWAP" || canonical.marginMode !== "isolated" ||
+        canonical.orderType !== "limit" || canonical.accountScopeId !== this.scopeId ||
+        !text(canonical.instrumentId) || !text(canonical.clientOrderId) ||
+        !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt)) fail("INVALID_DEMO_PROPOSAL");
+    const proposalJson = JSON.stringify(canonical);
+    const fingerprint = await sha256Hex(this.cryptoProvider, proposalJson);
+    const policy = riskDecision.policy, snapshot = riskDecision.snapshot;
+    if (!positive(policy.maxAggregateExposureUsdt) || !integer(policy.maxConcurrentPositions) ||
+        !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
+        snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
+    return this.#tx(sql => {
+      if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
+      if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
+      const open = snapshot.openPositions;
+      let exposure = 0;
+      const instruments = new Set();
+      for (const p of open) {
+        if (!p || !text(p.instrumentId) || !positive(p.notionalUsdt)) fail("INVALID_RECONCILED_POSITION");
+        if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
+        instruments.add(p.instrumentId); exposure += p.notionalUsdt;
+      }
+      const active = rows(sql.exec(
+        "SELECT instrument_id,notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
+        this.scopeId, ...RESERVED
+      ));
+      for (const r of active) {
+        if (instruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
+        instruments.add(r.instrument_id); exposure += r.notional_usdt;
+      }
+      if (instruments.has(canonical.instrumentId)) fail("DUPLICATE_OPEN_INSTRUMENT");
+      if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
+      if (exposure + canonical.notionalUsdt > policy.maxAggregateExposureUsdt) fail("AGGREGATE_EXPOSURE_LIMIT");
+      sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,instrument_id,notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        intentId,this.scopeId,fingerprint,proposalJson,canonical.instrumentId,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,now,expiresAt);
+      this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
+      return Object.freeze({intentId,fingerprint,state:STATES.AWAITING_APPROVAL,expiresAt});
+    });
+  }
+
+  approveIntent({ intentId, fingerprint, confirmationPhrase, reviewer, now = this.clock() } = {}) {
+    if (!text(intentId) || !text(reviewer) || !integer(now) || !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_APPROVAL_REQUEST");
+    return this.#tx(sql => {
+      if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
+      const row = this.#intent(sql,intentId);
+      if (!row) fail("INTENT_NOT_FOUND");
+      if (row.state !== STATES.AWAITING_APPROVAL) fail("INTENT_NOT_AWAITING_APPROVAL");
+      if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
+      if (row.fingerprint !== fingerprint || confirmationPhrase !== "APPROVE " + intentId) fail("APPROVAL_FINGERPRINT_OR_PHRASE_MISMATCH");
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reviewer=?,approved_at=? WHERE intent_id=? AND state=? AND expires_at>?",
+        STATES.APPROVED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,now);
+      this.#event(sql,{intentId,type:"APPROVED",now,actor:reviewer,fingerprint});
+      return Object.freeze({approved:true,intentId,reviewer,approvedAt:now,fingerprint});
+    });
+  }
+
+  claimSubmission({ intentId, fingerprint, reconciledState, policy, now = this.clock() } = {}) {
+    if (!text(intentId) || !/^[a-f0-9]{64}$/.test(fingerprint || "") || !integer(now) ||
+        !reconciledState || !policy || !integer(reconciledState.observedAt) ||
+        !Array.isArray(reconciledState.openPositions) || !positive(policy.maxAggregateExposureUsdt) ||
+        !integer(policy.maxConcurrentPositions) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) ||
+        policy.maxSnapshotAgeMs < 1) fail("INVALID_SUBMISSION_CLAIM");
+    return this.#tx(sql => {
+      if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
+      const row = this.#intent(sql,intentId);
+      if (!row) fail("INTENT_NOT_FOUND");
+      if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
+      if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
+      if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
+      let exposure = 0;
+      const instruments = new Set();
+      for (const p of reconciledState.openPositions) {
+        if (!p || !text(p.instrumentId) || !positive(p.notionalUsdt)) fail("INVALID_RECONCILED_POSITION");
+        if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
+        instruments.add(p.instrumentId); exposure += p.notionalUsdt;
+      }
+      const active = rows(sql.exec(
+        "SELECT intent_id,instrument_id,notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
+        this.scopeId, ...RESERVED
+      ));
+      for (const r of active) {
+        if (r.intent_id === intentId) continue;
+        if (instruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
+        instruments.add(r.instrument_id); exposure += r.notional_usdt;
+      }
+      if (instruments.has(row.instrument_id)) fail("DUPLICATE_OPEN_INSTRUMENT");
+      if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
+      if (exposure + row.notional_usdt > policy.maxAggregateExposureUsdt) fail("AGGREGATE_EXPOSURE_LIMIT");
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
+        STATES.SUBMITTING,now,intentId,STATES.APPROVED,fingerprint);
+      this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,
+        details:{reconciledAt:reconciledState.observedAt}});
+      return Object.freeze({claimed:true,intentId,fingerprint,state:STATES.SUBMITTING,clOrdId:row.client_order_id});
+    });
+  }
+
+  recordSubmissionOutcome({ intentId, outcome, exchangeOrderId = null, now = this.clock() } = {}) {
+    if (!text(intentId) || !["ACKNOWLEDGED","REJECTED","UNKNOWN"].includes(outcome) || !integer(now)) fail("INVALID_SUBMISSION_OUTCOME");
+    return this.#tx(sql => {
+      const row = this.#intent(sql,intentId);
+      if (!row || row.state !== STATES.SUBMITTING) fail("INTENT_NOT_SUBMITTING");
+      if (outcome === "ACKNOWLEDGED" && !text(exchangeOrderId)) fail("EXCHANGE_ORDER_ID_REQUIRED");
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,exchange_order_id=? WHERE intent_id=? AND state=?",
+        outcome,exchangeOrderId,intentId,STATES.SUBMITTING);
+      this.#event(sql,{intentId,type:outcome,now,fingerprint:row.fingerprint,
+        details:{exchangeOrderId:exchangeOrderId || null}});
+      return Object.freeze({intentId,state:outcome});
+    });
+  }
+
+  recordReconciliation({ intentId, observation, now = this.clock() } = {}) {
+    if (!text(intentId) || !observation || observation.verified !== true ||
+        !["ACKNOWLEDGED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(observation.state) ||
+        !integer(observation.observedAt) || !integer(now) || observation.observedAt > now ||
+        typeof observation.protectionVerified !== "boolean") fail("INVALID_RECONCILIATION_OBSERVATION");
+    return this.#tx(sql => {
+      const row = this.#intent(sql,intentId);
+      if (!row || !["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+      if (observation.clOrdId !== row.client_order_id) fail("RECONCILIATION_CLIENT_ID_MISMATCH");
+      let next = observation.state;
+      if (["PARTIALLY_FILLED","FILLED"].includes(next) && observation.protectionVerified !== true) {
+        next = "PARTIALLY_FILLED_UNPROTECTED";
+      }
+      if (next === "ACKNOWLEDGED" && observation.protectionVerified !== true && observation.filledSize && observation.filledSize !== "0") {
+        next = "PARTIALLY_FILLED_UNPROTECTED";
+      }
+      const safeToUnfreeze = ["FILLED","CANCELED"].includes(next) &&
+        observation.parentTerminal === true &&
+        observation.positionReconciled === true &&
+        observation.protectionVerified === true;
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
+        next,typeof observation.filledSize==="string"?observation.filledSize:null,
+        observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,intentId);
+      if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) || !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
+        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+          this.scopeId,next,now);
+      }
+      this.#event(sql,{intentId,type:"RECONCILED_"+next,now,actor:"read-only-exchange-observation",fingerprint:row.fingerprint,
+        details:{observedAt:observation.observedAt,filledSize:observation.filledSize || null,protectionVerified:observation.protectionVerified}});
+      if (safeToUnfreeze) {
+        const remaining = rows(sql.exec("SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?)",
+          this.scopeId,"PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","UNKNOWN"));
+        if (remaining.length === 0) sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
+          this.scopeId,now);
+      }
+      return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1});
+    });
+  }
+
+  getIntent(intentId) {
+    if (!text(intentId)) fail("INVALID_INTENT_ID");
+    const row = this.#intent(this.ctx.storage.sql,intentId);
+    if (!row) return null;
+    return Object.freeze({...row,proposal:JSON.parse(row.proposal_json),proposal_json:undefined});
+  }
+  getEvents(intentId) {
+    if (!text(intentId)) fail("INVALID_INTENT_ID");
+    return rows(this.ctx.storage.sql.exec("SELECT event_id,intent_id,event_type,occurred_at,actor,fingerprint,details_json FROM okx_demo_execution_events WHERE scope_id=? AND intent_id=? ORDER BY occurred_at,event_id",
+      this.scopeId,intentId)).map(r=>({...r,details:JSON.parse(r.details_json),details_json:undefined}));
+  }
+  getFreeze() {
+    const row=this.#frozen(this.ctx.storage.sql);
+    return Object.freeze({frozen:row?.frozen===1,reason:row?.reason ?? null});
+  }
+}
+
+export { STATES as OKX_DEMO_EXECUTION_STATES };
