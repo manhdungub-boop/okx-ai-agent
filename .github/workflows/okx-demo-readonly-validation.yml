@@ -6,6 +6,7 @@ on:
     branches: ["preview/**"]
     paths:
       - "scripts/okx-demo-readonly-smoke.js"
+      - "src/okx-demo-readonly-account-client.js"
       - ".github/workflows/okx-demo-readonly-validation.yml"
 
 permissions:
