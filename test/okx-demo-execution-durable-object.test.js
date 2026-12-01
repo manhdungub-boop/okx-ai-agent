@@ -100,7 +100,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   getReconciliations(x){return [{observationId:x}];}
   getFreeze(){return {frozen:false};}
  }
- const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b"};
+ const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",CLOUDFLARE_ACCESS_TEAM_DOMAIN:"demo-team.cloudflareaccess.com",CLOUDFLARE_ACCESS_AUDIENCE:"audience",CLOUDFLARE_ACCESS_ALLOWED_EMAILS:"owner@example.test"};
  const accessFactory=()=>async request=>{
   assert.equal(request.headers.get("Cf-Access-Jwt-Assertion"),"verified-test-token");
   return {subject:"verified-subject",reviewer:"owner@example.test"};
