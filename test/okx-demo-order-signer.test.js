@@ -22,6 +22,23 @@ const order = {
   }]
 };
 const body = JSON.stringify(order);
+const instrument = {
+  instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",
+  ctVal:"0.0001",ctValCcy:"BTC",settleCcy:"USDT",
+  lotSz:"1",minSz:"1",tickSz:"0.1"
+};
+const validationFor = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => ({
+  proposal:{
+    instrumentId:value.instId,direction:value.side==="buy"?"long":"short",
+    contracts:value.sz,entryPrice:value.px,markPrice:"50000.0",
+    stopLossPrice:value.attachAlgoOrds?.[0]?.slTriggerPx,
+    takeProfitPrice:value.attachAlgoOrds?.[0]?.tpTriggerPx,
+    clientOrderId:value.clOrdId,
+    attachAlgoClientOrderId:value.attachAlgoOrds?.[0]?.attachAlgoClOrdId,
+    marginMode:value.tdMode,orderType:value.ordType
+  },
+  instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt
+});
 const config = {
   mode: "demo",
   writeEnabled: true,
@@ -32,13 +49,14 @@ const config = {
   clock: () => Date.parse("2026-12-01T00:00:00.000Z")
 };
 const signer = () => createOkxDemoOrderSigner(config);
-const sign = value => signer().signOrder({
-  method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
+const sign = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => signer().signOrder({
+  method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
+  ...validationFor(value,instrumentMetadata,maxNotionalUsdt)
 });
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
   const result = await signer().signOrder({
-    method: "POST", path: "/api/v5/trade/order", body
+    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)
   });
   const timestamp = "2026-12-01T00:00:00.000Z";
   const expected = createHmac("sha256", config.secretKey)
@@ -82,7 +100,7 @@ test("rejects zero sizes while preserving tiny positive decimal strings", async 
   for (const sz of ["0", "0.0", "0.000"]) {
     await assert.rejects(sign({ ...order, sz }), /BODY_NOT_ALLOWED/);
   }
-  await assert.doesNotReject(sign({ ...order, sz: "0.00000001" }));
+  await assert.doesNotReject(sign({ ...order, sz:"0.00000001" },{...instrument,lotSz:"0.00000001",minSz:"0.00000001"}));
 });
 
 test("rejects non-string identifiers and decimal fields before regex validation", async () => {
