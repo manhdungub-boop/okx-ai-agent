@@ -8,6 +8,17 @@ const recoveryCountsMigration = readFileSync(fileURLToPath(new URL("../migration
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
+function matchesLiveHistoryGap(row,state) {
+  return !!row && row.stream_key===state.streamKey && row.status==="HISTORY_GAP" &&
+    row.last_successful_high_water_bill_id===state.lastSuccessfulHighWaterBillId &&
+    row.target_high_water_bill_id===state.targetHighWaterBillId &&
+    row.in_progress_after_bill_id===state.inProgressAfterBillId &&
+    row.cycle_max_bill_id===state.cycleMaxBillId &&
+    row.cycle_started_at===state.cycleStartedAt &&
+    row.updated_at===state.updatedAt &&
+    row.pages_committed===state.pagesCommitted &&
+    row.rows_committed===state.rowsCommitted;
+}
 const safeDetails = value => {
   if (value === undefined) return "{}";
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_LEDGER_DETAILS");
@@ -978,6 +989,8 @@ export class SqliteStrategyLedger {
            prior.created_at!==createdAt || prior.expires_at!==expiresAt) throw new Error("RECOVERY_TICKET_ID_COLLISION");
         return Object.freeze({ticketId,duplicate:true});
       }
+      const current=this.#db.prepare("SELECT * FROM okx_demo_incremental_refresh_state WHERE stream_key=?").get(state.streamKey);
+      if(!matchesLiveHistoryGap(current,state)) throw new Error("RECOVERY_GAP_STATE_CHANGED");
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_tickets (ticket_id,payload_fingerprint,expected_state_json,issued_approval_idempotency_key,created_at,expires_at) VALUES (?,?,?,?,?,?)")
         .run(ticketId,payloadFingerprint,expectedStateJson,approvalIdempotencyKey,createdAt,expiresAt);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'created', ?,NULL,?,?, '{}')")
@@ -1009,6 +1022,9 @@ export class SqliteStrategyLedger {
           return Object.freeze({ticketId,approved:true,duplicate:true});
         throw new Error("RECOVERY_TICKET_ALREADY_APPROVED");
       }
+      const expectedState=JSON.parse(ticket.expected_state_json);
+      const current=this.#db.prepare("SELECT * FROM okx_demo_incremental_refresh_state WHERE stream_key=?").get(expectedState.streamKey);
+      if(!matchesLiveHistoryGap(current,expectedState)) throw new Error("RECOVERY_GAP_STATE_CHANGED");
       this.#db.prepare("UPDATE demo_history_recovery_approval_tickets SET approved_at=?,approved_by=?,approval_idempotency_key=? WHERE ticket_id=?")
         .run(approvedAt,subject,approvalIdempotencyKey,ticketId);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'approved', ?,?,?,?,'{}')")
