@@ -123,6 +123,19 @@ test("a ledger freeze after unresolved flat-position reconciliation is surfaced 
  assert.equal(result.scopeFrozen,true);
 });
 
+test("a partially filled unprotected ledger state is surfaced as attention required",async()=>{
+ const {reconciler,calls}=setup({
+  order:{...liveOrder,accFillSz:"0.4",avgPx:"50000",state:"partially_filled"},
+  recordedState:"PARTIALLY_FILLED_UNPROTECTED",recordedFrozen:true
+ });
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(calls.recorded.length,1);
+ assert.equal(calls.recorded[0].observation.protectionVerified,false);
+ assert.equal(result.status,"ATTENTION_REQUIRED");
+ assert.equal(result.state,"PARTIALLY_FILLED_UNPROTECTED");
+ assert.equal(result.scopeFrozen,true);
+});
+
 test("unattributed full-close history cannot prove this intent's position is flat",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
