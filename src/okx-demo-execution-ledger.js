@@ -20,7 +20,8 @@ const RESERVED = Object.freeze([
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
-const positiveDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value) && /[1-9]/.test(value);
+const nonNegativeDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value);
+const positiveDecimalString = value => nonNegativeDecimalString(value) && /[1-9]/.test(value);
 function compareDecimalStrings(a,b) {
   const parse=value=>{
     if(typeof value!=="string"||!/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value)) fail("INVALID_DECIMAL_STRING");
@@ -321,7 +322,7 @@ export class OkxDemoExecutionLedger {
         !nonNegative(observation.remainingOrderNotionalUsdt) ||
         !nonNegative(observation.positionNotionalUsdt) ||
         !nonNegative(observation.reconciledFilledNotionalUsdt) ||
-        !text(observation.filledSize) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
+        !nonNegativeDecimalString(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
       const reconcilable = ["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","FILLED","CANCELED","REJECTED"];
