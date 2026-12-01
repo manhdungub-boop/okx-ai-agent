@@ -272,6 +272,13 @@ test("legacy completed PnL import safely backfills baseline from its oldest scan
   assert.equal(result.backfilled,true);
   assert.equal(result.baselineHighWaterBillId,"9001");
   assert.equal(ledger.getImportCheckpoint(streams[0]).baselineHighWaterBillId,"9001");
+  const audit=ledger.getImportBaselineBackfillAudit(streams[0]);
+  assert.deepEqual(audit,[{streamKey:streams[0],previousBaselineHighWaterBillId:null,
+   recoveredBaselineHighWaterBillId:"9001",sourceCursorBillId:"9001",committedAt:now}]);
+  assert.equal(ledger.backfillImportBaselineHighWater(streams[0],now+1).backfilled,false);
+  assert.equal(ledger.getImportBaselineBackfillAudit(streams[0]).length,1);
+  assert.throws(()=>db.prepare("UPDATE okx_demo_strategy_import_baseline_backfill_audit SET committed_at=? WHERE scope_id=? AND stream_key=?").run(now+2,"demo-risk-test",streams[0]),/append-only/);
+  assert.throws(()=>db.prepare("DELETE FROM okx_demo_strategy_import_baseline_backfill_audit WHERE scope_id=? AND stream_key=?").run("demo-risk-test",streams[0]),/append-only/);
  }finally{db.close();}
 });
 

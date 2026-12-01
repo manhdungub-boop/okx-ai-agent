@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
-const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/007_positions_history_refresh_state_machine.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/008_demo_cash_balance_snapshots.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/010_positions_history_refresh_legacy_state.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/011_incremental_history_refresh.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/012_baseline_high_water_bill_id.sql", import.meta.url)), "utf8");
+const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/007_positions_history_refresh_state_machine.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/008_demo_cash_balance_snapshots.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/010_positions_history_refresh_legacy_state.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/011_incremental_history_refresh.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/012_baseline_high_water_bill_id.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/013_baseline_backfill_audit.sql", import.meta.url)), "utf8");
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -480,17 +480,27 @@ export class SqliteStrategyLedger {
     if(!validText(streamKey)||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||!validTime(committedAt))
       throw new Error("INVALID_IMPORT_BASELINE_BACKFILL");
     return this.#transaction(()=>{
-      const checkpoint=this.#db.prepare("SELECT complete FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey);
+      const checkpoint=this.#db.prepare("SELECT complete,cursor_bill_id FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey);
       if(!checkpoint||checkpoint.complete!==1) throw new Error("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
       const existing=this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key=?").get(streamKey);
       if(existing) return Object.freeze({streamKey,baselineHighWaterBillId:existing.bill_id,backfilled:false});
       // Replay from the oldest bill reached by the completed legacy scan.
       // Idempotent event keys make this conservative baseline safe.
-      const baseline=this.#db.prepare("SELECT cursor_bill_id FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey)?.cursor_bill_id??"0";
+      const sourceCursor=checkpoint.cursor_bill_id??null;
+      const baseline=sourceCursor??"0";
       if(!/^\d{1,24}$/.test(baseline)) throw new Error("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
       this.#db.prepare("INSERT INTO strategy_import_baseline_high_water(stream_key,bill_id) VALUES(?,?)").run(streamKey,baseline);
+      this.#db.prepare("INSERT INTO strategy_import_baseline_backfill_audit(stream_key,previous_baseline_high_water_bill_id,recovered_baseline_high_water_bill_id,source_cursor_bill_id,committed_at) VALUES(?,NULL,?,?,?)").run(streamKey,baseline,sourceCursor,committedAt);
       return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
     });
+  }
+
+  getImportBaselineBackfillAudit(streamKey) {
+    if(!validText(streamKey)||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) throw new Error("INVALID_IMPORT_STREAM_KEY");
+    return this.#db.prepare("SELECT stream_key,previous_baseline_high_water_bill_id,recovered_baseline_high_water_bill_id,source_cursor_bill_id,committed_at FROM strategy_import_baseline_backfill_audit WHERE stream_key=? ORDER BY audit_id").all(streamKey).map(row=>({
+      streamKey:row.stream_key,previousBaselineHighWaterBillId:row.previous_baseline_high_water_bill_id??null,
+      recoveredBaselineHighWaterBillId:row.recovered_baseline_high_water_bill_id,sourceCursorBillId:row.source_cursor_bill_id??null,committedAt:row.committed_at
+    }));
   }
 
   getImportCheckpointAudit(streamKey) {

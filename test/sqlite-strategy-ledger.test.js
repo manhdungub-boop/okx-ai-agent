@@ -445,3 +445,25 @@ test("positions history gaps preserve the last successful watermark and require 
   rmSync(temp.directory, { recursive: true, force: true });
 });
 
+test("legacy import baseline backfill appends an immutable, idempotent audit record",()=>{
+  const temp=makeDb();const ledger=temp.open();
+  const streamKey="okx_demo_fills:BTC-USDT-SWAP";
+  try{
+    ledger.commitRealizedPnlImportPage({streamKey,events:[{eventId:"legacy-fill",occurredAt:99,pnlUsdt:-1,source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:9001",details:{instrumentId:"BTC-USDT-SWAP"}}],cursorBillId:"9001",complete:true,committedAt:100});
+    const result=ledger.backfillImportBaselineHighWater(streamKey,200);
+    assert.equal(result.backfilled,true);
+    assert.equal(result.baselineHighWaterBillId,"9001");
+    assert.deepEqual(ledger.getImportBaselineBackfillAudit(streamKey),[{
+      streamKey,previousBaselineHighWaterBillId:null,recoveredBaselineHighWaterBillId:"9001",
+      sourceCursorBillId:"9001",committedAt:200
+    }]);
+    assert.equal(ledger.backfillImportBaselineHighWater(streamKey,300).backfilled,false);
+    assert.equal(ledger.getImportBaselineBackfillAudit(streamKey).length,1);
+  }finally{ledger.close();}
+  const db=new DatabaseSync(temp.filename);
+  try{
+    assert.throws(()=>db.prepare("UPDATE strategy_import_baseline_backfill_audit SET committed_at=301 WHERE stream_key=?").run(streamKey),/append-only/);
+    assert.throws(()=>db.prepare("DELETE FROM strategy_import_baseline_backfill_audit WHERE stream_key=?").run(streamKey),/append-only/);
+  }finally{db.close();rmSync(temp.directory,{recursive:true,force:true});}
+});
+

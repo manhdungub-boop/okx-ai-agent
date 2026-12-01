@@ -115,6 +115,10 @@ export class OkxDemoExecutionLedger {
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_delete BEFORE DELETE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
       "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, pages_committed INTEGER NOT NULL DEFAULT 0, rows_committed INTEGER NOT NULL DEFAULT 0, baseline_high_water_bill_id TEXT, PRIMARY KEY(scope_id,stream_key))",
       "CREATE TABLE IF NOT EXISTS okx_demo_strategy_equity_baseline (scope_id TEXT PRIMARY KEY, baseline_id TEXT NOT NULL UNIQUE, occurred_at INTEGER NOT NULL, equity_usdt REAL NOT NULL CHECK(equity_usdt>0), source TEXT NOT NULL CHECK(source='OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_baseline_backfill_audit (audit_id INTEGER PRIMARY KEY AUTOINCREMENT,scope_id TEXT NOT NULL,stream_key TEXT NOT NULL,previous_baseline_high_water_bill_id TEXT,recovered_baseline_high_water_bill_id TEXT NOT NULL,source_cursor_bill_id TEXT,committed_at INTEGER NOT NULL CHECK(committed_at>=0))",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_baseline_backfill_audit_stream ON okx_demo_strategy_import_baseline_backfill_audit(scope_id,stream_key,audit_id)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_baseline_backfill_audit_no_update BEFORE UPDATE ON okx_demo_strategy_import_baseline_backfill_audit BEGIN SELECT RAISE(ABORT,'baseline backfill audit is append-only'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_baseline_backfill_audit_no_delete BEFORE DELETE ON okx_demo_strategy_import_baseline_backfill_audit BEGIN SELECT RAISE(ABORT,'baseline backfill audit is append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_update BEFORE UPDATE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_delete BEFORE DELETE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END"
     ];
@@ -705,11 +709,19 @@ export class OkxDemoExecutionLedger {
       if(checkpoint.baseline_high_water_bill_id) return Object.freeze({streamKey,baselineHighWaterBillId:checkpoint.baseline_high_water_bill_id,backfilled:false});
       // The original scan completed down to cursorBillId. Replaying from that
       // oldest scanned bill is conservative and idempotent; never guess a newer head.
-      const baseline=checkpoint.cursor_bill_id??"0";
+      const sourceCursor=checkpoint.cursor_bill_id??null;
+      const baseline=sourceCursor??"0";
       if(!/^\d{1,24}$/.test(baseline)) fail("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
       sql.exec("UPDATE okx_demo_strategy_import_streams SET baseline_high_water_bill_id=? WHERE scope_id=? AND stream_key=? AND baseline_high_water_bill_id IS NULL",baseline,this.scopeId,streamKey);
+      sql.exec("INSERT INTO okx_demo_strategy_import_baseline_backfill_audit(scope_id,stream_key,previous_baseline_high_water_bill_id,recovered_baseline_high_water_bill_id,source_cursor_bill_id,committed_at) VALUES(?,?,NULL,?,?,?)",this.scopeId,streamKey,baseline,sourceCursor,committedAt);
       return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
     });
+  }
+
+  getImportBaselineBackfillAudit(streamKey) {
+    if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) fail("INVALID_STRATEGY_IMPORT_STREAM_KEY");
+    return rows(this.ctx.storage.sql.exec("SELECT stream_key,previous_baseline_high_water_bill_id,recovered_baseline_high_water_bill_id,source_cursor_bill_id,committed_at FROM okx_demo_strategy_import_baseline_backfill_audit WHERE scope_id=? AND stream_key=? ORDER BY audit_id",this.scopeId,streamKey))
+      .map(row=>Object.freeze({streamKey:row.stream_key,previousBaselineHighWaterBillId:row.previous_baseline_high_water_bill_id??null,recoveredBaselineHighWaterBillId:row.recovered_baseline_high_water_bill_id,sourceCursorBillId:row.source_cursor_bill_id??null,committedAt:row.committed_at}));
   }
 
   getLatestEquitySnapshotAt() {
