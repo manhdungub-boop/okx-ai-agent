@@ -97,9 +97,11 @@ export function createOkxDemoWorkerAccountClient({
   async function getPositionsHistory(instId) {
     if (!ALLOWED_INSTRUMENTS.has(instId)) fail("INSTRUMENT_NOT_ALLOWED");
     const data = await get("/api/v5/account/positions-history?instType=SWAP&instId=" + instId + "&mgnMode=isolated&limit=100");
-    if (data.some(row => !row || row.instId !== instId ||
-        !["net","long","short"].includes(row.posSide) || row.mgnMode !== "isolated" ||
-        typeof row.pos !== "string" || !/^-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.pos) ||
+    if (data.some(row => !row || row.instId !== instId || row.instType !== "SWAP" ||
+        !["net","long","short"].includes(row.posSide) || !["long","short"].includes(row.direction) ||
+        row.mgnMode !== "isolated" || !["1","2","3","4","5","6"].includes(row.type) ||
+        typeof row.openMaxPos !== "string" || !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.openMaxPos) ||
+        typeof row.closeTotalPos !== "string" || !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.closeTotalPos) ||
         !/^\d{13}$/.test(String(row.cTime)) || !/^\d{13}$/.test(String(row.uTime)))) {
       fail("OKX_DEMO_POSITION_HISTORY_INVALID");
     }
