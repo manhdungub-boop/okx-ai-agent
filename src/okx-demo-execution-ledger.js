@@ -358,8 +358,8 @@ export class OkxDemoExecutionLedger {
     const nonNegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
     if (!text(intentId) || !observation || observation.verified !== true ||
         !allowedStates.includes(observation.state) ||
-        !integer(observation.observedAt) || !integer(observation.accountSnapshotAt) || !integer(now) || observation.observedAt > now || observation.accountSnapshotAt > now ||
-        observation.positionReconciled === true && observation.accountSnapshotAt < observation.observedAt ||
+        !integer(observation.observedAt) || !integer(observation.exchangeOrderUpdatedAt) || !integer(observation.accountSnapshotAt) || !integer(now) || observation.observedAt > now || observation.exchangeOrderUpdatedAt > now || observation.accountSnapshotAt > now ||
+        observation.positionReconciled === true && observation.accountSnapshotAt < observation.exchangeOrderUpdatedAt ||
         typeof observation.protectionVerified !== "boolean" ||
         typeof observation.positionReconciled !== "boolean" ||
         typeof observation.parentTerminal !== "boolean" ||
