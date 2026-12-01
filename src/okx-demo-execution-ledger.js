@@ -802,30 +802,30 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000,requireIncrementalRefresh=true}={}) {
-    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1||typeof requireIncrementalRefresh!=="boolean") fail("INVALID_STRATEGY_RISK_WINDOW");
+  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000,dayStart,weekStart,initialEquityUsdt}={}) {
+    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1||(dayStart!==undefined&&(!Number.isSafeInteger(dayStart)||dayStart<0))||(weekStart!==undefined&&(!Number.isSafeInteger(weekStart)||weekStart<0))||(initialEquityUsdt!==undefined&&!positive(initialEquityUsdt))) fail("INVALID_STRATEGY_RISK_WINDOW");
     const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
     const streams=this.getStrategyImportStreams();
     if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
     if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");
-    if(requireIncrementalRefresh){
-      const refreshes=required.map(key=>this.getIncrementalRefreshState(key));
-      if(!refreshes.every(item=>item?.status==="COMPLETE"&&Number.isSafeInteger(item.updatedAt)&&item.updatedAt<=now)) fail("STRATEGY_PNL_INCREMENTAL_INCOMPLETE");
-      if(!refreshes.every(item=>now-item.updatedAt<=maxPnlAgeMs)) fail("STRATEGY_PNL_INCREMENTAL_STALE");
-    }
+    const refreshes=required.map(key=>this.getIncrementalRefreshState(key));
+    if(!refreshes.every(item=>item?.status==="COMPLETE"&&Number.isSafeInteger(item.updatedAt)&&item.updatedAt<=now)) fail("STRATEGY_PNL_INCREMENTAL_INCOMPLETE");
+    if(!refreshes.every(item=>now-item.updatedAt<=maxPnlAgeMs)) fail("STRATEGY_PNL_INCREMENTAL_STALE");
     const sql=this.ctx.storage.sql;
     const baseline=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
     if(!baseline) fail("STRATEGY_EQUITY_BASELINE_REQUIRED");
+    if(initialEquityUsdt!==undefined&&initialEquityUsdt!==baseline.equity_usdt) fail("STRATEGY_RISK_POLICY_MISMATCH");
+    if((dayStart===undefined)!==(weekStart===undefined)) fail("STRATEGY_RISK_POLICY_MISMATCH");
     const latest=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",this.scopeId))[0];
     if(!latest) fail("EQUITY_SNAPSHOT_REQUIRED");
     if(latest.occurred_at<baseline.occurred_at) fail("EQUITY_SNAPSHOT_BEFORE_BASELINE");
     if(latest.occurred_at>now||now-latest.occurred_at>maxSnapshotAgeMs) fail("EQUITY_SNAPSHOT_STALE");
     // Fixed UTC+7 accounting calendar (Asia/Ho_Chi_Minh): midnight local and Monday week start.
-    const offset=7*60*60*1000,localNow=now+offset,dayStart=Math.floor(localNow/86400000)*86400000-offset;
-    const weekday=new Date(localNow).getUTCDay(),daysSinceMonday=(weekday+6)%7;
-    const weekStart=dayStart-daysSinceMonday*86400000;
+    let effectiveDayStart=dayStart,effectiveWeekStart=weekStart;
+    if(effectiveDayStart===undefined){const offset=7*60*60*1000,localNow=now+offset;effectiveDayStart=Math.floor(localNow/86400000)*86400000-offset;const weekday=new Date(localNow).getUTCDay(),daysSinceMonday=(weekday+6)%7;effectiveWeekStart=effectiveDayStart-daysSinceMonday*86400000;}
+    if(effectiveDayStart>now||effectiveWeekStart>effectiveDayStart) fail("STRATEGY_RISK_POLICY_MISMATCH");
     const pnl=rows(sql.exec("SELECT COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS daily_loss,COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS weekly_loss FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl'",
-      dayStart,now,weekStart,now,this.scopeId))[0];
+      effectiveDayStart,now,effectiveWeekStart,now,this.scopeId))[0];
     const snapshots=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at,event_id",this.scopeId,baseline.occurred_at,now));
     if(!snapshots.length) fail("EQUITY_SNAPSHOT_REQUIRED");
     let peak=baseline.equity_usdt,maxDrawdown=0;
