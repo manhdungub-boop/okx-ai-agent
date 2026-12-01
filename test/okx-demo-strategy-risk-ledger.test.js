@@ -31,6 +31,7 @@ test("strategy risk metrics fail closed until all four initial PnL import stream
  const {ledger,db}=makeLedger();
  try{
   const now=Date.now();
+  ledger.recordInitialEquityBaseline({baselineId:"baseline-1",occurredAt:now-1000,equityUsdt:100,sourceRef:"account:baseline"});
   ledger.appendEquitySnapshot({eventId:"equity-1",occurredAt:now,equityUsdt:100,sourceRef:"account:1"});
   assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_PNL_IMPORT_INCOMPLETE/);
   for(const streamKey of streams.slice(0,3)){
@@ -44,6 +45,7 @@ test("append-only Demo strategy ledger computes VN daily/weekly realized loss an
  const {ledger,db}=makeLedger();
  try{
   const now=Date.now(),day=86400000;
+  ledger.recordInitialEquityBaseline({baselineId:"baseline-main",occurredAt:now-3*day,equityUsdt:100,sourceRef:"account:baseline"});
   ledger.appendEquitySnapshot({eventId:"equity-opening",occurredAt:now-2*day,equityUsdt:100,sourceRef:"account:opening"});
   ledger.appendEquitySnapshot({eventId:"equity-peak",occurredAt:now-day,equityUsdt:120,sourceRef:"account:peak"});
   ledger.appendEquitySnapshot({eventId:"equity-current",occurredAt:now,equityUsdt:110,sourceRef:"account:current"});
@@ -67,6 +69,7 @@ test("append-only Demo strategy ledger computes VN daily/weekly realized loss an
   assert.equal(metrics.strategyDrawdownUsdt,10);
   assert.equal(metrics.currentDrawdownUsdt,10);
   assert.equal(metrics.currentEquityUsdt,110);
+  assert.equal(metrics.initialEquityUsdt,100);
   assert.equal(metrics.equitySnapshotAt,now);
   assert.equal(metrics.accountingTimeZone,"Asia/Ho_Chi_Minh");
   assert.equal(metrics.source,"OKX_DEMO_DURABLE_STRATEGY_LEDGER");
@@ -91,11 +94,27 @@ test("strategy ledger is idempotent for repeated PnL pages and rejects conflicti
  }finally{db.close();}
 });
 
+
+test("drawdown metrics require an explicit immutable private-account equity baseline",()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=Date.now();
+  for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
+  ledger.appendEquitySnapshot({eventId:"equity-current",occurredAt:now,equityUsdt:45,sourceRef:"account:current"});
+  assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_EQUITY_BASELINE_REQUIRED/);
+  ledger.recordInitialEquityBaseline({baselineId:"baseline-50",occurredAt:now-1000,equityUsdt:50,sourceRef:"account:baseline"});
+  assert.equal(ledger.getRiskMetrics({now}).strategyDrawdownUsdt,5);
+  assert.throws(()=>ledger.recordInitialEquityBaseline({baselineId:"baseline-rewrite",occurredAt:now-1000,equityUsdt:500,sourceRef:"account:other"}),/STRATEGY_EQUITY_BASELINE_ALREADY_SET/);
+  assert.throws(()=>db.prepare("DELETE FROM okx_demo_strategy_equity_baseline").run(),/immutable/);
+ }finally{db.close();}
+});
+
 test("strategy equity snapshots must be fresh and positive",()=>{
  const {ledger,db}=makeLedger();
  try{
   const now=Date.now();
   assert.throws(()=>ledger.appendEquitySnapshot({eventId:"bad",occurredAt:now,equityUsdt:0,sourceRef:"bad"}),/INVALID_STRATEGY_EQUITY_SNAPSHOT/);
+  ledger.recordInitialEquityBaseline({baselineId:"baseline-stale",occurredAt:now-120000,equityUsdt:100,sourceRef:"account:baseline"});
   ledger.appendEquitySnapshot({eventId:"equity-old",occurredAt:now-60000,equityUsdt:100,sourceRef:"account:old"});
   for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
   assert.throws(()=>ledger.getRiskMetrics({now,maxSnapshotAgeMs:1000}),/EQUITY_SNAPSHOT_STALE/);
