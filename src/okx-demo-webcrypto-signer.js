@@ -43,7 +43,7 @@ function allowedHistoryPath(value,path,fixedKeys){
   const limit=params.get("limit");
   if(!limit||!/^(?:[1-9]|[1-9][0-9]|100)$/.test(limit))return false;
   const after=params.get("after");
-  return after===null||/^\\d{1,24}$/.test(after);
+  return after===null||/^\d{1,24}$/.test(after);
 }
 
 function toBase64(bytes) {
