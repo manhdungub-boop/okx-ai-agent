@@ -289,6 +289,30 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
 });
 
 
+test("continues monitoring a terminal filled order until its position is flat",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger,{notionalUsdt:20});
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
+  const open=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,
+   protectionVerified:true,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(open.reservedNotionalUsdt,0);
+  assert.ok(ledger.listReconciliationCandidates({now:now+5000}).some(item=>item.intentId==="intent-1"));
+  ledger.recordReconciliation({intentId:"intent-1",now:now+6000,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+6000,exchangeOrderUpdatedAt:now+6000,accountSnapshotAt:now+6000,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:20,
+   protectionVerified:false,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(ledger.listReconciliationCandidates({now:now+7000}).some(item=>item.intentId==="intent-1"),false);
+  assert.equal(ledger.getNextReconciliationAt(),null);
+ } finally {db.close();}
+});
+
 test("fill observed before position snapshot remains fully reserved and is not undercounted",async()=>{
  const {db,ledger,authority}=fixture();
  try {
