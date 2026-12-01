@@ -32,6 +32,16 @@ test("rejects missing principal or missing reviewer role before ledger mutation"
  }
 });
 
+test("requires the signed Cloudflare Access JWT for the Durable Object to re-verify",async()=>{
+ const {gate,calls}=fixture({subject:"google-oauth-subject-789",roles:["reviewer"]});
+ const requestWithoutToken={marker:"trusted-request",headers:{get:()=>null}};
+ await assert.rejects(()=>gate.approve({
+  request:requestWithoutToken,intentId:"intent-no-access-token",fingerprint,
+  confirmationPhrase:"APPROVE intent-no-access-token"
+ }),/REVIEWER_ACCESS_TOKEN_REQUIRED/);
+ assert.equal(calls.length,0);
+});
+
 test("only verified reviewer principal can reject and release a pending intent",async()=>{
  const {gate,calls}=fixture({subject:"google-oauth-subject-456",roles:["reviewer"]});
  const result=await gate.reject({request:approvalRequest(),intentId:"intent-2",fingerprint,confirmationPhrase:"REJECT intent-2"});
