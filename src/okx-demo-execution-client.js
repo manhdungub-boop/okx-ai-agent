@@ -90,8 +90,11 @@ export function createOkxDemoExecutionClient({
         fail("SIGNED_DEMO_REQUEST_INVARIANT_FAILED");
       }
     } catch {
-      await ledger.recordSubmissionOutcome({intentId,outcome:"REJECTED",now:clock()});
-      return Object.freeze({submitted:false,status:"LOCAL_SIGNING_REJECTED"});
+      // The durable claim already exists. Keep its reservation and resolve it
+      // through the same read-only clOrdId path rather than inventing a
+      // terminal rejection state that the exchange has not independently proved.
+      await ledger.recordSubmissionOutcome({intentId,outcome:"UNKNOWN",now:clock()});
+      return Object.freeze({submitted:false,status:"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION",intentId});
     }
 
     const controller = new AbortController();
