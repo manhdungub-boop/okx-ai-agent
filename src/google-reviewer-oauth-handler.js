@@ -218,14 +218,21 @@ export function createGoogleReviewerOAuthHandler({
       return json(403, "SAME_ORIGIN_REQUIRED");
     }
     if (new URL(request.url).search || new URL(request.url).hash) return json(400, "LOGOUT_REQUEST_INVALID");
-    const body = await request.arrayBuffer();
-    if (body.byteLength !== 0) return json(400, "LOGOUT_BODY_INVALID");
+    // Logout is a bodyless command. Reject any supplied stream without buffering
+    // attacker-controlled bytes into Worker memory.
+    if (request.body !== null) return json(400, "LOGOUT_BODY_INVALID");
     const sessionSecret = readCookie(request, SESSION_COOKIE);
     if (!sessionSecret) {
       return empty(204, [clearCookie(SESSION_COOKIE, "Lax"), clearCookie(CSRF_COOKIE, "Strict", false)]);
     }
-    const csrfCookie = request.headers.get("cookie")?.split(";")
-      .map(part => part.trim()).find(part => part.startsWith(CSRF_COOKIE + "="))?.slice(CSRF_COOKIE.length + 1) || "";
+    const cookieHeader = request.headers.get("cookie") || "";
+    const csrfMatches = cookieHeader.length <= 8192
+      ? cookieHeader.split(";").map(part => part.trim()).filter(part => part.startsWith(CSRF_COOKIE + "="))
+      : [];
+    // Reject duplicate CSRF cookie names instead of silently selecting one.
+    const csrfCookie = csrfMatches.length === 1
+      ? csrfMatches[0].slice(CSRF_COOKIE.length + 1)
+      : "";
     const csrfHeader = request.headers.get("x-csrf-token") || "";
     const expectedCsrf = await hashHex(cryptoProvider, "okx-google-reviewer-csrf", sessionSecret);
     if (!/^[a-f0-9]{64}$/.test(csrfCookie) || !sameSecret(csrfCookie, csrfHeader) ||
