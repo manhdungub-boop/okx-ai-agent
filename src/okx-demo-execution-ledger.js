@@ -314,6 +314,10 @@ export class OkxDemoExecutionLedger {
       const row = this.#intent(sql,intentId);
       const reconcilable = ["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","FILLED","CANCELED","REJECTED"];
       if (!row || !reconcilable.includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+      const reconciliationPolicy = JSON.parse(row.risk_policy_json);
+      const maxObservationAgeMs = reconciliationPolicy.maxSnapshotAgeMs ?? 15000;
+      if (!Number.isSafeInteger(maxObservationAgeMs) || maxObservationAgeMs < 1 ||
+          now - observation.observedAt > maxObservationAgeMs) fail("RECONCILIATION_OBSERVATION_STALE");
       if (observation.clOrdId !== row.client_order_id) fail("RECONCILIATION_CLIENT_ID_MISMATCH");
       const transitions = {
         UNKNOWN: allowedStates,
@@ -341,6 +345,13 @@ export class OkxDemoExecutionLedger {
       if (["FILLED","CANCELED","REJECTED"].includes(next) && observation.parentTerminal !== true) {
         fail("TERMINAL_PARENT_NOT_VERIFIED");
       }
+      if (!["FILLED","CANCELED","REJECTED"].includes(next) && observation.parentTerminal === true) {
+        fail("NONTERMINAL_STATE_HAS_TERMINAL_PARENT");
+      }
+      if (["FILLED","CANCELED","REJECTED"].includes(next) && remainingUnits !== 0) {
+        fail("TERMINAL_ORDER_HAS_REMAINING_NOTIONAL");
+      }
+      if (next === "FILLED" && cumulativeUnits === 0) fail("FILLED_ORDER_HAS_ZERO_FILL");
       if (next === "REJECTED" && hasExposure) fail("REJECTED_ORDER_HAS_FILLED_EXPOSURE");
       if (next === "PARTIALLY_FILLED" && observation.protectionVerified !== true) {
         next = "PARTIALLY_FILLED_UNPROTECTED";
