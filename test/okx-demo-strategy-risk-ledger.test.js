@@ -52,7 +52,7 @@ test("strategy risk metrics fail closed until all four initial PnL import stream
 test("append-only Demo strategy ledger computes VN daily/weekly realized loss and equity drawdown",()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now(),day=86400000;
+  const now=NOW,day=86400000;
   ledger.recordInitialEquityBaseline({baselineId:"baseline-main",occurredAt:now-3*day,equityUsdt:100,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"equity-opening",occurredAt:now-2*day,equityUsdt:100,sourceRef:"account:opening"});
   appendEquity(ledger,{eventId:"equity-peak",occurredAt:now-day,equityUsdt:120,sourceRef:"account:peak"});
@@ -148,7 +148,7 @@ test("existing bounded Demo history importer writes all four streams into the Du
   ledger.recordInitialEquityBaseline({baselineId:"import-baseline",occurredAt:now-3000,equityUsdt:50,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"import-equity",occurredAt:now,equityUsdt:50,sourceRef:"account:current"});
   const metrics=ledger.getRiskMetrics({now});
-  const imported=ledger.getStrategyImportStreams();\n  assert.equal(imported.length,4);\n  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);\n  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);\n  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
+  const imported=ledger.getStrategyImportStreams();\n  assert.equal(imported.length,4);\n  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);\n  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);\n  const imported=ledger.getStrategyImportStreams();\n  assert.equal(imported.length,4);\n  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);\n  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);\n  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
   assert.equal(metrics.weeklyRealizedLossUsdt,2.3);
  }finally{db.close();}
 });
