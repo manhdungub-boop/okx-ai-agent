@@ -28,7 +28,8 @@ function appendEquity(ledger,{eventId,occurredAt,equityUsdt,sourceRef}){
   accountingField:"balData.USDT.eq",totalEqIgnored:true
  }});
 }
-const NOW=Date.UTC(2026,5,15,12,0,0);\nconst streams=[
+const NOW=Date.UTC(2026,5,15,12,0,0);
+const streams=[
  "okx_demo_fills:BTC-USDT-SWAP",
  "okx_demo_fills:ETH-USDT-SWAP",
  "okx_demo_funding:BTC-USDT-SWAP",
@@ -92,7 +93,7 @@ test("append-only Demo strategy ledger computes VN daily/weekly realized loss an
 test("strategy ledger is idempotent for repeated PnL pages and rejects conflicting source references",()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now(),event={eventId:"fill-one",occurredAt:now-1,pnlUsdt:-2,source:"okx_demo_fills",
+  const now=NOW,event={eventId:"fill-one",occurredAt:now-1,pnlUsdt:-2,source:"okx_demo_fills",
    sourceRef:"BTC-USDT-SWAP:900",details:{instrumentId:"BTC-USDT-SWAP"}};
   const first={streamKey:streams[0],events:[event],cursorBillId:"900",complete:false,committedAt:now};
   const second={...first,cursorBillId:"899",complete:false};
@@ -113,7 +114,7 @@ test("strategy ledger is idempotent for repeated PnL pages and rejects conflicti
 test("strategy PnL import rejects future-dated events and preserves cursor on terminal empty page",()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now(),event={eventId:"future-fill",occurredAt:now+1000,pnlUsdt:-1,source:"okx_demo_fills",
+  const now=NOW,event={eventId:"future-fill",occurredAt:now+1000,pnlUsdt:-1,source:"okx_demo_fills",
    sourceRef:"BTC-USDT-SWAP:future",details:{instrumentId:"BTC-USDT-SWAP"}};
   assert.throws(()=>ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[event],cursorBillId:"100",complete:false,committedAt:now}),/STRATEGY_IMPORT_EVENT_INVALID/);
   ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:"100",complete:false,committedAt:now});
@@ -126,7 +127,7 @@ test("strategy PnL import rejects future-dated events and preserves cursor on te
 test("existing bounded Demo history importer writes all four streams into the Durable Object strategy ledger",async()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now();
+  const now=NOW;
   const fillRows={
    "BTC-USDT-SWAP":[{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"9001",tradeId:"trade-btc",feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"-2",fee:"-0.1",fillTime:String(now-2000)}],
    "ETH-USDT-SWAP":[{instType:"SWAP",instId:"ETH-USDT-SWAP",billId:"8001",tradeId:"trade-eth",feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"1",fee:"-0.1",fillTime:String(now-1900)}]
@@ -148,7 +149,15 @@ test("existing bounded Demo history importer writes all four streams into the Du
   ledger.recordInitialEquityBaseline({baselineId:"import-baseline",occurredAt:now-3000,equityUsdt:50,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"import-equity",occurredAt:now,equityUsdt:50,sourceRef:"account:current"});
   const metrics=ledger.getRiskMetrics({now});
-  const imported=ledger.getStrategyImportStreams();\n  assert.equal(imported.length,4);\n  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);\n  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);\n  const imported=ledger.getStrategyImportStreams();\n  assert.equal(imported.length,4);\n  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);\n  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);\n  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
+  const imported=ledger.getStrategyImportStreams();
+  assert.equal(imported.length,4);
+  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);
+  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
+  const imported=ledger.getStrategyImportStreams();
+  assert.equal(imported.length,4);
+  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);
+  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
+  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
   assert.equal(metrics.weeklyRealizedLossUsdt,2.3);
  }finally{db.close();}
 });
@@ -156,7 +165,7 @@ test("existing bounded Demo history importer writes all four streams into the Du
 test("drawdown metrics require an explicit immutable private-account equity baseline",()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now();
+  const now=NOW;
   for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
   appendEquity(ledger,{eventId:"equity-current",occurredAt:now,equityUsdt:45,sourceRef:"account:current"});
   assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_EQUITY_BASELINE_REQUIRED/);
@@ -170,7 +179,7 @@ test("drawdown metrics require an explicit immutable private-account equity base
 test("strategy equity snapshots must be fresh and positive",()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now();
+  const now=NOW;
   assert.throws(()=>ledger.appendEquitySnapshot({eventId:"bad",occurredAt:now,equityUsdt:0,sourceRef:"bad"}),/INVALID_STRATEGY_EQUITY_SNAPSHOT/);
   ledger.recordInitialEquityBaseline({baselineId:"baseline-stale",occurredAt:now-120000,equityUsdt:100,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"equity-old",occurredAt:now-60000,equityUsdt:100,sourceRef:"account:old"});
@@ -178,4 +187,16 @@ test("strategy equity snapshots must be fresh and positive",()=>{
   assert.throws(()=>ledger.getRiskMetrics({now,maxSnapshotAgeMs:1000}),/EQUITY_SNAPSHOT_STALE/);
  }finally{db.close();}
 });
-\n\ntest("strategy risk metrics fail closed when completed PnL history is stale",()=>{\n const {ledger,db}=makeLedger();\n try{\n  const now=NOW,staleAt=now-300001;\n  ledger.recordInitialEquityBaseline({baselineId:"baseline-pnl-stale",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});\n  appendEquity(ledger,{eventId:"equity-pnl-stale",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});\n  for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:staleAt});\n  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:300000}),/STRATEGY_PNL_IMPORT_STALE/);\n  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:0}),/INVALID_STRATEGY_RISK_WINDOW/);\n }finally{db.close();}\n});\n
+
+
+test("strategy risk metrics fail closed when completed PnL history is stale",()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=NOW,staleAt=now-300001;
+  ledger.recordInitialEquityBaseline({baselineId:"baseline-pnl-stale",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});
+  appendEquity(ledger,{eventId:"equity-pnl-stale",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});
+  for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:staleAt});
+  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:300000}),/STRATEGY_PNL_IMPORT_STALE/);
+  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:0}),/INVALID_STRATEGY_RISK_WINDOW/);
+ }finally{db.close();}
+});
