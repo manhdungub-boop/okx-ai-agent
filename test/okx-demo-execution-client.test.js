@@ -15,6 +15,7 @@ const headers={
  "x-simulated-trading":"1","content-type":"application/json"
 };
 const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAgeMs:5000,maxMarketDataAgeMs:5000,maxPositionNotionalUsdt:25};
+const signerAuthority=Object.freeze({trustedExecutionClient:true});
 const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",ctVal:"0.0001",
  ctValCcy:"BTC",settleCcy:"USDT",lotSz:"1",minSz:"1",tickSz:"0.1"};
 function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
@@ -32,7 +33,7 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const signer=signerOverride||{mode:"demo",writeEnabled:true,async signOrder(input){
   assert.equal(input.method,"POST");assert.equal(input.path,"/api/v5/trade/order");assert.equal(input.body,body);
   assert.equal(input.proposal.instrumentId,"BTC-USDT-SWAP");assert.equal(input.instrument.lotSz,"1");
-  assert.equal(input.positionMode,"net_mode");assert.equal(input.maxNotionalUsdt,25);
+  assert.equal(input.positionMode,"net_mode");assert.equal(input.maxNotionalUsdt,25);assert.equal(input.authority,signerAuthority);
   return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers};
  }};
  const client=createOkxDemoExecutionClient({
