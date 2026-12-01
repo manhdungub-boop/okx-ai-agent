@@ -92,7 +92,12 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b"};
  const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
  const instance=new Rpc(ctx,env);
- assert.deepEqual(calls.slice(0,2),[["base",ctx,env],["ledger",ctx,{scopeId:"scope-b",cryptoProvider:globalThis.crypto}]]);
+ assert.deepEqual(calls[0],["base",ctx,env]);
+ assert.equal(calls[1][0],"ledger");
+ assert.equal(calls[1][1],ctx);
+ assert.equal(calls[1][2].scopeId,"scope-b");
+ assert.equal(calls[1][2].cryptoProvider,globalThis.crypto);
+ assert.equal(calls[1][2].approvalAuthority.capability,"trusted-reviewer-boundary");
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
  assert.deepEqual(await instance.approveIntent({intentId:"i"}),{approved:true});
  assert.deepEqual(await instance.rejectIntent({intentId:"i"}),{rejected:true});
