@@ -79,7 +79,7 @@ test("exchange error response remains UNKNOWN until independent order lookup",as
   async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"1",msg:"exchange rejected",data:[{sCode:"51000",sMsg:"invalid"}]})).buffer;}
  })});
  const result=await client.submitApprovedIntent({intentId:"intent-exchange-error",fingerprint:"a".repeat(64)});
- assert.equal(result.status,"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION");
+ assert.equal(result.status,"EXCHANGE_REJECTION_REQUIRES_READ_ONLY_RECONCILIATION");
  assert.equal(calls.requests.length,1);
  assert.equal(calls.outcomes.at(-1).outcome,"UNKNOWN");
 });
