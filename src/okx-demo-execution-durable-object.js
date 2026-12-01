@@ -16,13 +16,16 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     fail("INVALID_EXECUTION_DURABLE_OBJECT_CONFIGURATION");
   }
   return class OkxDemoExecutionLedgerRpc extends DurableObjectBase {
+    #approvalAuthority;
+
     constructor(ctx, env) {
       super(ctx, env);
       const scopeId = env?.OKX_DEMO_EXECUTION_SCOPE_ID;
       if (!validScope(scopeId)) fail("INVALID_EXECUTION_SCOPE");
       this.ctx = ctx;
       this.env = env;
-      this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto });
+      this.#approvalAuthority = Object.freeze({ capability: "trusted-reviewer-boundary" });
+      this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority });
     }
     async #scheduleAlarm() {
       if (typeof this.ledger.getNextReconciliationAt !== "function" ||
@@ -52,8 +55,9 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       await this.#scheduleAlarm();
     }
     async createIntent(input) { return this.ledger.createIntent(input); }
-    async approveIntent(input) { return this.ledger.approveIntent(input); }
-    async rejectIntent(input) { return this.ledger.rejectIntent(input); }
+    // The Worker coordinator must validate Cloudflare Access/OIDC and derive reviewer before invoking these internal RPC methods.
+    async approveIntent(input) { return this.ledger.approveIntent({ ...input, authority:this.#approvalAuthority }); }
+    async rejectIntent(input) { return this.ledger.rejectIntent({ ...input, authority:this.#approvalAuthority }); }
     async claimSubmission(input) { const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
     async recordSubmissionOutcome(input) { const result=await this.ledger.recordSubmissionOutcome(input); await this.#scheduleAlarm(); return result; }
     async recordReconciliation(input) { const result=await this.ledger.recordReconciliation(input); await this.#scheduleAlarm(); return result; }
