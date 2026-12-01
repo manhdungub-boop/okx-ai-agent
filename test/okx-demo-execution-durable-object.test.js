@@ -143,7 +143,7 @@ test("Durable Object alarm freezes and retries a due intent using the real SQLit
  const storage={
   sql:{exec(query,...bindings){
    const statement=db.prepare(query);
-   if(/^\\s*(SELECT|PRAGMA|WITH)\\b/i.test(query)) return {toArray:()=>statement.all(...bindings)};
+   if(/^\s*(SELECT|PRAGMA|WITH)\b/i.test(query)) return {toArray:()=>statement.all(...bindings)};
    statement.run(...bindings);
    return {toArray:()=>[]};
   }},
