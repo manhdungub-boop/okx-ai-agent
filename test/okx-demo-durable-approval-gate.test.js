@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createOkxDemoDurableApprovalGate } from "../src/okx-demo-durable-approval-gate.js";
 
-const request=()=>new Request("https://preview.example.test/api/approve");
+const accessToken="test-access-jwt";
+const request=()=>new Request("https://preview.example.test/api/approve",{headers:{"Cf-Access-Jwt-Assertion":accessToken}});
 const intentId="intent-1",fingerprint="a".repeat(64);
 function fixture({principal={subject:"google-sub",reviewer:"manhdungub@gmail.com"},authenticateRequest}={}){
  const calls=[];
@@ -19,7 +20,7 @@ test("derives reviewer only from verified Access principal and ignores caller re
  const result=await gate.approve({request:request(),intentId,fingerprint,
   confirmationPhrase:"APPROVE intent-1",reviewer:"attacker@example.test"});
  assert.deepEqual(result,{approved:true,reviewer:"manhdungub@gmail.com"});
- assert.deepEqual(calls,[["approve",{intentId,fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"manhdungub@gmail.com"}]]);
+ assert.deepEqual(calls,[["approve",{intentId,fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"manhdungub@gmail.com",accessToken}]]);
 });
 
 test("requires a verified principal for both approval and rejection",async()=>{
