@@ -20,9 +20,14 @@ let tempDirectory;
 function safeFail(error) {
   const rawCode = String(error?.message ?? "");
   const failureCode = /^[A-Z0-9_]{1,96}$/.test(rawCode) ? rawCode : "UNCLASSIFIED_FAILURE";
+  const httpStatus = Number.isInteger(error?.statusCode) ? error.statusCode : null;
+  const apiCode = typeof error?.apiCode === "string" && /^\\d{1,8}$/.test(error.apiCode)
+    ? error.apiCode : null;
   console.error(JSON.stringify({
     status: "failed",
     failureCode,
+    httpStatus,
+    apiCode,
     credentialsPrinted: false
   }));
   process.exitCode = 1;
