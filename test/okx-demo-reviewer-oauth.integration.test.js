@@ -168,6 +168,21 @@ test("real Worker router forwards only a valid session to the DO, which independ
   h.db.close();
 });
 
+test("real Worker router fails closed when the Durable Object session lookup fails", async () => {
+  const h = await harness();
+  const csrf = await seedSession(h);
+  h.durableObject.resolveReviewerSession = async () => { throw new Error("storage failure"); };
+  const response = await callWorker(h, apiRequest(
+    "/api/demo/execution/intents/intent-integration/approve",
+    { session: true, csrf }
+  ));
+  assert.equal(response.status, 401);
+  assert.equal(h.durableObject.ledger.approvals.length, 0);
+  assert.equal(h.exchangeOrderPosts, 0);
+  assert.equal(h.networkCalls, 0);
+  h.db.close();
+});
+
 test("real Worker router rejects unauthenticated submit before coordinator or exchange client", async () => {
   const h = await harness();
   const response = await callWorker(h, apiRequest(
