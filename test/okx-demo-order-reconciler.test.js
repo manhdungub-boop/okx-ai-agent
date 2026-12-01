@@ -110,7 +110,7 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
  assert.equal(observation.accountSnapshotAt,now-1500);
 });
 
-test("terminal flat position is reconciled from matching read-only position history",async()=>{
+test("unattributed full-close history cannot prove this intent's position is flat",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
  const history=[{instId:proposal.instrumentId,instType:"SWAP",posSide:"net",direction:"long",mgnMode:"isolated",
@@ -121,10 +121,10 @@ test("terminal flat position is reconciled from matching read-only position hist
  const observation=calls.recorded[0].observation;
  assert.equal(observation.state,"CANCELED");
  assert.equal(observation.positionNotionalUsdt,0);
- assert.equal(observation.positionReconciled,true);
- assert.equal(observation.reconciledFilledNotionalUsdt,5);
+ assert.equal(observation.positionReconciled,false);
+ assert.equal(observation.reconciledFilledNotionalUsdt,0);
  assert.equal(observation.protectionVerified,false);
- assert.equal(calls.historyLookups,1);
+ assert.equal(calls.historyLookups,0);
  assert.equal(calls.frozen.length,0);
 });
 
