@@ -73,6 +73,18 @@ export function createOkxDemoHistoryRecoveryService({
     )};
   }
 
+  function prepareTicketEvidence(ticket,manifest,evidenceBytes) {
+    if(!ticket||!ticket.expectedState) fail("RECOVERY_TICKET_NOT_FOUND");
+    const prepared=prepareHistoryRecoveryApproval({
+      manifest,evidenceBytes,trustedKeys,trustedSources,expectedAccountScope,
+      refreshState:ticket.expectedState
+    });
+    return {
+      streamKey:prepared.approvalPayload.streamKey,
+      payloadFingerprint:fingerprint(manifest,evidenceBytes,prepared.approvalPayload)
+    };
+  }
+
   function replayRecovery(prior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal}={}) {
     const ticket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
     if(!ticket||prior.ticketId!==ticketId||
@@ -136,6 +148,22 @@ export function createOkxDemoHistoryRecoveryService({
       const manifest=manifestInput&&typeof manifestInput==="object"?structuredClone(manifestInput):manifestInput;
       const evidenceBytes=Buffer.isBuffer(evidenceInput)||evidenceInput instanceof Uint8Array?Buffer.from(evidenceInput):evidenceInput;
       const principal=await verifiedPrincipal(request);
+      const ticket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
+      if(ticket?.approvedAt!==null&&ticket?.approvedAt!==undefined) {
+        if(ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+           ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
+           ticket.approvedBy!==principal.subject||ticket.consumedAt!==null)
+          fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        const replayValue=prepareTicketEvidence(ticket,manifest,evidenceBytes);
+        if(replayValue.payloadFingerprint!==ticket.payloadFingerprint)
+          fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        const replayAt=clock();
+        if(!Number.isSafeInteger(replayAt)||replayAt<0) fail("RECOVERY_CLOCK_INVALID");
+        return ledger.approveHistoryRecoveryTicket({
+          authority:recoveryAuthority,ticketId,payloadFingerprint:replayValue.payloadFingerprint,principal,
+          confirmationPhrase,approvalIdempotencyKey,approvedAt:replayAt
+        });
+      }
       let value;
       try {
         value=prepareEvidence({manifest,evidenceBytes});
