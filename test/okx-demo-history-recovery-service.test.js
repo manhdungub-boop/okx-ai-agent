@@ -139,6 +139,37 @@ test("exact approval replay remains available for a second approved ticket after
  }finally{f.close();}
 });
 
+test("exact approval replay uses persisted ticket evidence when live gap state is unavailable",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  const first=await f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  assert.equal(first.duplicate,false);
+  f.ledger.getIncrementalRefreshState=()=>{throw new Error("RECOVERY_STATE_UNAVAILABLE");};
+  const replay=await f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  assert.deepEqual(replay,{ticketId:ticket.ticketId,approved:true,duplicate:true});
+ }finally{f.close();}
+});
+
+test("approved ticket replay rejects a mismatched persisted key before live state lookup",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const original=f.ledger.getHistoryRecoveryApprovalTicket.bind(f.ledger);
+  f.ledger.getHistoryRecoveryApprovalTicket=key=>({
+   ...original(key),approvalIdempotencyKey:"different-persisted-key"
+  });
+  f.ledger.getIncrementalRefreshState=()=>{throw new Error("RECOVERY_STATE_UNAVAILABLE");};
+  await assert.rejects(()=>f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"}),/RECOVERY_APPROVAL_REPLAY_NOT_ALLOWED/);
+ }finally{f.close();}
+});
+
 test("approval replay rejects a ticket whose persisted approval key differs",async()=>{
  const f=fixture();try{
   const first=f.service.prepare({manifest,evidenceBytes});

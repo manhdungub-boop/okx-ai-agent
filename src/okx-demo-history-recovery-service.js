@@ -73,6 +73,20 @@ export function createOkxDemoHistoryRecoveryService({
     )};
   }
 
+  function prepareTicketEvidence(ticket,manifest,evidenceBytes) {
+    if(!ticket||!ticket.expectedState) fail("RECOVERY_TICKET_NOT_FOUND");
+    const prepared=prepareHistoryRecoveryApproval({
+      manifest,evidenceBytes,trustedKeys,trustedSources,
+      expectedAccountScope,refreshState:ticket.expectedState
+    });
+    const validation=validateHistoryRecoveryEvidence({manifest,evidenceBytes,trustedKeys,trustedSources});
+    return {
+      streamKey:prepared.approvalPayload.streamKey,
+      payloadFingerprint:fingerprint(manifest,evidenceBytes,prepared.approvalPayload),
+      validation
+    };
+  }
+
   function replayRecovery(prior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal}={}) {
     const ticket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
     if(!ticket||prior.ticketId!==ticketId||
@@ -136,6 +150,22 @@ export function createOkxDemoHistoryRecoveryService({
       const manifest=manifestInput&&typeof manifestInput==="object"?structuredClone(manifestInput):manifestInput;
       const evidenceBytes=Buffer.isBuffer(evidenceInput)||evidenceInput instanceof Uint8Array?Buffer.from(evidenceInput):evidenceInput;
       const principal=await verifiedPrincipal(request);
+      const existingTicket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
+      if(existingTicket?.approvedAt!==null&&existingTicket?.approvedAt!==undefined) {
+        if(existingTicket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+           existingTicket.approvalIdempotencyKey!==approvalIdempotencyKey||
+           existingTicket.approvedBy!==principal.subject||existingTicket.consumedAt!==null)
+          fail("RECOVERY_APPROVAL_REPLAY_NOT_ALLOWED");
+        const replayValue=prepareTicketEvidence(existingTicket,manifest,evidenceBytes);
+        if(replayValue.payloadFingerprint!==existingTicket.payloadFingerprint)
+          fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        const replayAt=clock();
+        if(!Number.isSafeInteger(replayAt)||replayAt<0) fail("RECOVERY_CLOCK_INVALID");
+        return ledger.approveHistoryRecoveryTicket({
+          authority:recoveryAuthority,ticketId,payloadFingerprint:replayValue.payloadFingerprint,principal,
+          confirmationPhrase,approvalIdempotencyKey,approvedAt:replayAt
+        });
+      }
       let value;
       try {
         value=prepareEvidence({manifest,evidenceBytes});
