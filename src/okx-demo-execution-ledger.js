@@ -706,7 +706,7 @@ export class OkxDemoExecutionLedger {
       // The original scan completed down to cursorBillId. Replaying from that
       // oldest scanned bill is conservative and idempotent; never guess a newer head.
       const baseline=checkpoint.cursor_bill_id??"0";
-      if(!/^\\d{1,24}$/.test(baseline)) fail("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
+      if(!/^\d{1,24}$/.test(baseline)) fail("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
       sql.exec("UPDATE okx_demo_strategy_import_streams SET baseline_high_water_bill_id=? WHERE scope_id=? AND stream_key=? AND baseline_high_water_bill_id IS NULL",baseline,this.scopeId,streamKey);
       return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
     });
