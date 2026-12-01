@@ -60,6 +60,18 @@ test("reconciles a filled order and verifies protection against a fresh position
  assert.equal(calls.frozen.length,0);
 });
 
+test("matches equivalent TP SL decimal representations returned by OKX",async()=>{
+ const algo={...liveAlgo,tpTriggerPx:"52000.0",slTriggerPx:"49000.0"};
+ const {reconciler,calls}=setup({order:filledOrder,algo:[algo],state:riskState({
+  openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:5,marginUsdt:2.5}],
+  positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:1}]
+ })});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ assert.equal(calls.recorded[0].observation.protectionVerified,true);
+ assert.equal(calls.frozen.length,0);
+});
+
 test("acknowledged unfilled parent remains reserved without false TP/SL failure",async()=>{
  const {reconciler,calls}=setup({order:liveOrder,algo:[]});
  const result=await reconciler.reconcileIntent("intent-1");
