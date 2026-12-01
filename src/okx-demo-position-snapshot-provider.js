@@ -70,10 +70,18 @@ export function createOkxDemoPositionSnapshotProvider({
    instruments[instId]=instrument;
    marketSnapshots[instId]=marketSnapshot;
   }));
+  // Market timestamps are produced during the asynchronous reads. Validate them
+  // against a clock sampled after those reads, and recheck account freshness too.
+  const marketReadsCompletedAt=clock();
+  if(!Number.isSafeInteger(marketReadsCompletedAt)||marketReadsCompletedAt<=0||
+      snapshotTimestamp>marketReadsCompletedAt||
+      marketReadsCompletedAt-snapshotTimestamp>maxAccountSnapshotAgeMs) {
+   fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
+  }
   const balance=Object.freeze({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{details:snapshot.balData}]});
   const state=buildOkxDemoFuturesRiskState({
    mode,balance,positions:detailedPositions,accountConfig,instruments,marketSnapshots,
-   now,maxMarketDataAgeMs,maxLeverage
+   now:marketReadsCompletedAt,maxMarketDataAgeMs,maxLeverage
   });
   return Object.freeze({
    ...state,accountSnapshotTimestamp:snapshotTimestamp,
