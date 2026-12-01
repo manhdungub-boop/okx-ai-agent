@@ -75,8 +75,8 @@ export class OkxDemoExecutionLedger {
     const schema = [
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
-      "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,occurred_at,event_id)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,event_seq)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_update BEFORE UPDATE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_delete BEFORE DELETE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)"
@@ -125,6 +125,7 @@ export class OkxDemoExecutionLedger {
       const open = snapshot.openPositions;
       let exposure = 0;
       const instruments = new Set();
+      const reservedInstruments = new Set();
       for (const p of open) {
         if (!p || !text(p.instrumentId) || !positive(p.notionalUsdt)) fail("INVALID_RECONCILED_POSITION");
         if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
@@ -136,9 +137,9 @@ export class OkxDemoExecutionLedger {
       ));
       for (const r of active) {
         if (instruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
-        instruments.add(r.instrument_id); exposure += r.notional_usdt;
+        instruments.add(r.instrument_id); reservedInstruments.add(r.instrument_id); exposure += r.notional_usdt;
       }
-      if (instruments.has(canonical.instrumentId)) fail("DUPLICATE_OPEN_INSTRUMENT");
+      if (instruments.has(canonical.instrumentId)) fail(reservedInstruments.has(canonical.instrumentId) ? "DUPLICATE_RESERVED_INSTRUMENT" : "DUPLICATE_OPEN_INSTRUMENT");
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
       if (exposure + canonical.notionalUsdt > policy.maxAggregateExposureUsdt) fail("AGGREGATE_EXPOSURE_LIMIT");
       sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,risk_snapshot_json,risk_policy_json,instrument_id,notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -270,7 +271,7 @@ export class OkxDemoExecutionLedger {
   }
   getEvents(intentId) {
     if (!text(intentId)) fail("INVALID_INTENT_ID");
-    return rows(this.ctx.storage.sql.exec("SELECT event_id,intent_id,event_type,occurred_at,actor,fingerprint,details_json FROM okx_demo_execution_events WHERE scope_id=? AND intent_id=? ORDER BY occurred_at,event_id",
+    return rows(this.ctx.storage.sql.exec("SELECT event_id,intent_id,event_type,occurred_at,actor,fingerprint,details_json FROM okx_demo_execution_events WHERE scope_id=? AND intent_id=? ORDER BY event_seq",
       this.scopeId,intentId)).map(r=>({...r,details:JSON.parse(r.details_json),details_json:undefined}));
   }
   getFreeze() {
