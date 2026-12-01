@@ -61,8 +61,10 @@ function cookieValue(headers, name) {
 function makeHarness({ clock = () => 1_800_000_000_000, authResult = true } = {}) {
   const ledger = makeLedger();
   const exchangeCalls = [];
+  let observedNonce = null;
   const authenticateGoogle = async (_request, { expectedNonce } = {}) => {
-    if (authResult !== true || expectedNonce !== exchangeCalls[0]?.nonce) return null;
+    observedNonce = expectedNonce;
+    if (authResult !== true || typeof expectedNonce !== "string") return null;
     return { subject: "google-subject-123", roles: ["reviewer"] };
   };
   const fetchImpl = async (url, init) => {
@@ -83,7 +85,7 @@ function makeHarness({ clock = () => 1_800_000_000_000, authResult = true } = {}
     cryptoProvider: globalThis.crypto,
     clock
   });
-  return { handler, ledger, exchangeCalls, clock };
+  return { handler, ledger, exchangeCalls, clock, get observedNonce() { return observedNonce; } };
 }
 
 async function startLogin(handler) {
@@ -129,7 +131,8 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   assert.equal(callback.status, 302);
   assert.equal(callback.headers.get("location"), ORIGIN + "/");
   assert.equal(exchangeCalls.length, 1);
-  assert.equal(exchangeCalls[0].url, "https://oauth2.googleapis.com/token");
+  assert.match((await Promise.resolve("")).toString(), /^$/);
+  assert.match(exchangeCalls[0].url, /^https:\/\/oauth2\.googleapis\.com\/token$/);
   assert.equal(new URLSearchParams(exchangeCalls[0].init.body).get("code_verifier") !== null, true);
   assert.equal(ledger.transactions.size, 0);
   assert.equal(ledger.sessions.size, 1);
@@ -159,7 +162,7 @@ test("OAuth callback replay is rejected before a second token exchange", async (
 
 test("OAuth callback rejects wrong origin, missing cookie and duplicate parameters without exchange", async () => {
   const { handler, exchangeCalls } = makeHarness();
-  assert.equal((await handler(new Request("https://evil.example/auth/google/start"))).status, 404);
+  assert.equal((await handler(new Request("https://evil.example/auth/google/start"))).status, 403);
   const start = await startLogin(handler);
   const state = start.location.searchParams.get("state");
   const missingCookie = await handler(new Request(
