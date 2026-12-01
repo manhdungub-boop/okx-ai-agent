@@ -36,7 +36,9 @@ const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1
 const risk=(equityUsdt=50,openPositions=[])=>({approved:true,policy,snapshot:{observedAt:now,equityUsdt,openPositions}});
 async function prepared(ledger, values={}) {
   const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId,values.leverage??2);
-  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision:risk(values.equityUsdt??50),now,expiresAt:now+60000});
+  const riskDecision=risk(values.equityUsdt??50);
+  riskDecision.snapshot.observedAt=values.observedAt??now;
+  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision,now,expiresAt:now+60000});
   return {result,p};
 }
 
@@ -408,7 +410,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   }});
   assert.equal(settled.reservedNotionalUsdt,0);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
-  const nextAfterPosition=await prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:30,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2"});
+  const nextAfterPosition=await prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:30,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2",observedAt:now+1000});
   assert.equal(nextAfterPosition.result.state,S.AWAITING_APPROVAL);
  } finally {db.close();}
 });
