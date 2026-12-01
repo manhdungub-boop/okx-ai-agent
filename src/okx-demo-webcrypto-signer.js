@@ -37,7 +37,7 @@ function allowedHistoryPath(value,path,fixedKeys){
   if(!query||params.toString()!==query)return false;
   const entries=[...params.entries()],seen=new Set();
   for(const [key] of entries){if(seen.has(key))return false;seen.add(key);}
-  const allowed=new Set([...Object.keys(fixedKeys),"limit","after"]);
+  const allowed=new Set([...Object.keys(fixedKeys),"instId","limit","after"]);
   if(entries.some(([key])=>!allowed.has(key)))return false;
   for(const [key,expected] of Object.entries(fixedKeys))if(params.get(key)!==expected)return false;
   const limit=params.get("limit");
