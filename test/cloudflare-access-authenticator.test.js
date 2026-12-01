@@ -74,6 +74,17 @@ test("rejects altered signatures and token-controlled key URLs",async()=>{
  assert.equal(await auth(request(await token(pair,{}, {alg:"none"}))),null);
 });
 
+
+test("rejects a JWKS entry containing private RSA key material",async()=>{
+ const {pair,jwk}=await keys();
+ const jwt=await token(pair);
+ const auth=createCloudflareAccessAuthenticator({
+  teamDomain:"demo-team.cloudflareaccess.com",audience,allowedEmails:[email],
+  fetchImpl:async()=>response({keys:[{...jwk,d:"private-component"}]}),clock:()=>now
+ });
+ assert.equal(await auth(request(jwt)),null);
+});
+
 test("fails closed when the pinned JWKS endpoint is unavailable or malformed",async()=>{
  const {pair}=await fixture();
  const jwt=await token(pair);
