@@ -75,3 +75,16 @@ test("same exchange timestamp creates distinct receipt observations",async()=>{
   assert.notEqual(events[0].sourceRef,events[1].sourceRef);
   assert.equal(events[0].details.accountSnapshotTimestamp,events[1].details.accountSnapshotTimestamp);
 });
+
+
+test("rejects old exchange account data even when received just now",async()=>{
+ let writes=0;
+ await assert.rejects(()=>syncOkxDemoEquitySnapshot({
+  mode:"demo",
+  accountClient:{getAccountPositionRisk:async()=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,
+   data:[{ts:String(now-30001),balData:[{ccy:"USDT",eq:"50"}],posData:[]}]})},
+  ledger:{getInitialEquityBaseline:()=>null,recordInitialEquityBaseline(){writes++;},appendEquitySnapshot(){writes++;}},
+  clock:()=>now,maxExchangeSnapshotAgeMs:30000
+ }),/EQUITY_SNAPSHOT_EXCHANGE_DATA_STALE/);
+ assert.equal(writes,0);
+});
