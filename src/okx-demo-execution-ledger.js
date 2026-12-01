@@ -301,9 +301,9 @@ export class OkxDemoExecutionLedger {
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
       const approvedPolicy = JSON.parse(row.risk_policy_json);
-      if (policy.maxAggregateExposureUsdt > approvedPolicy.maxAggregateExposureUsdt ||
-          policy.maxConcurrentPositions > approvedPolicy.maxConcurrentPositions ||
-          policy.maxSnapshotAgeMs > approvedPolicy.maxSnapshotAgeMs) fail("RISK_POLICY_LOOSENED");
+      if (JSON.stringify(canonicalize(policy)) !== JSON.stringify(approvedPolicy)) {
+        fail("RISK_POLICY_CHANGED_AFTER_APPROVAL");
+      }
       let exposureUnits = 0;
       const instruments = new Set();
       for (const p of reconciledState.openPositions) {
