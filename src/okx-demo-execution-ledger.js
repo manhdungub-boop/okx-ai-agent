@@ -113,12 +113,18 @@ export class OkxDemoExecutionLedger {
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_strategy_risk_events_time ON okx_demo_strategy_risk_events(scope_id,event_type,occurred_at)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_update BEFORE UPDATE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_delete BEFORE DELETE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
-      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, pages_committed INTEGER NOT NULL DEFAULT 0, rows_committed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope_id,stream_key))",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, pages_committed INTEGER NOT NULL DEFAULT 0, rows_committed INTEGER NOT NULL DEFAULT 0, baseline_high_water_bill_id TEXT, PRIMARY KEY(scope_id,stream_key))",
       "CREATE TABLE IF NOT EXISTS okx_demo_strategy_equity_baseline (scope_id TEXT PRIMARY KEY, baseline_id TEXT NOT NULL UNIQUE, occurred_at INTEGER NOT NULL, equity_usdt REAL NOT NULL CHECK(equity_usdt>0), source TEXT NOT NULL CHECK(source='OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_update BEFORE UPDATE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_delete BEFORE DELETE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END"
     ];
     for (const statement of schema) sql.exec(statement);
+    const importColumns=rows(sql.exec("PRAGMA table_info(okx_demo_strategy_import_streams)"));
+    if(!importColumns.some(column=>column.name==="baseline_high_water_bill_id")) sql.exec("ALTER TABLE okx_demo_strategy_import_streams ADD COLUMN baseline_high_water_bill_id TEXT");
+    sql.exec("CREATE TABLE IF NOT EXISTS okx_demo_incremental_refresh_state (scope_id TEXT NOT NULL,stream_key TEXT NOT NULL,last_successful_high_water_bill_id TEXT NOT NULL,target_high_water_bill_id TEXT,in_progress_after_bill_id TEXT,cycle_max_bill_id TEXT,status TEXT NOT NULL CHECK(status IN ('RUNNING','COMPLETE','HISTORY_GAP')),cycle_started_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,pages_committed INTEGER NOT NULL DEFAULT 0,rows_committed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope_id,stream_key))");
+    sql.exec("CREATE TABLE IF NOT EXISTS okx_demo_incremental_refresh_audit (audit_id INTEGER PRIMARY KEY AUTOINCREMENT,scope_id TEXT NOT NULL,stream_key TEXT NOT NULL,cursor_bill_id TEXT,target_high_water_bill_id TEXT NOT NULL,status TEXT NOT NULL,committed_at INTEGER NOT NULL,page_rows INTEGER NOT NULL,pages_committed INTEGER NOT NULL,rows_committed INTEGER NOT NULL)");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS okx_demo_incremental_refresh_audit_no_update BEFORE UPDATE ON okx_demo_incremental_refresh_audit BEGIN SELECT RAISE(ABORT,'incremental refresh audit is append-only'); END");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS okx_demo_incremental_refresh_audit_no_delete BEFORE DELETE ON okx_demo_incremental_refresh_audit BEGIN SELECT RAISE(ABORT,'incremental refresh audit is append-only'); END");
     // Upgrade legacy frozen scopes conservatively: preserve an owner for each
     // unresolved intent until a fresh read-only reconciliation proves it safe.
     sql.exec("INSERT OR IGNORE INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) SELECT i.scope_id,i.intent_id,'LEGACY_SCOPE_FREEZE',COALESCE(i.last_reconciled_at,i.created_at) FROM okx_demo_execution_intents i JOIN okx_demo_execution_freeze f ON f.scope_id=i.scope_id WHERE i.scope_id=? AND f.frozen=1 AND i.submission_claimed_at IS NOT NULL AND i.state IN (?,?,?,?,?,?,?,?,?)",
@@ -601,12 +607,12 @@ export class OkxDemoExecutionLedger {
    * their rows commit atomically; Risk Engine refuses metrics until all four
    * OKX Demo fills/funding streams have completed their initial bounded scan.
    */
-  commitRealizedPnlImportPage({streamKey,events,cursorBillId,complete,committedAt}={}) {
+  commitRealizedPnlImportPage({streamKey,events,cursorBillId,complete,committedAt,baselineHighWaterBillId}={}) {
     const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
     if(!match||!Array.isArray(events)||events.length>100||!integer(committedAt)||
       typeof complete!=="boolean"||
       (cursorBillId!==null&&cursorBillId!==undefined&&(typeof cursorBillId!=="string"||!/^\d{1,24}$/.test(cursorBillId)))||
-      (events.length>0&&!cursorBillId)) fail("INVALID_STRATEGY_IMPORT_PAGE");
+      (events.length>0&&!cursorBillId)||(baselineHighWaterBillId!==undefined&&(typeof baselineHighWaterBillId!=="string"||!/^\d{1,24}$/.test(baselineHighWaterBillId)))) fail("INVALID_STRATEGY_IMPORT_PAGE");
     const kind=match[1],instrumentId=match[2]+"-USDT-SWAP";
     const normalized=events.map(event=>{
       if(!event||event.source!==(kind==="fills"?"okx_demo_fills":"okx_demo_funding")||
@@ -622,6 +628,8 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const prior=rows(sql.exec("SELECT * FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(prior?.complete===1) fail("STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE");
+      if(prior?.baseline_high_water_bill_id&&baselineHighWaterBillId!==undefined&&prior.baseline_high_water_bill_id!==baselineHighWaterBillId) fail("STRATEGY_IMPORT_BASELINE_HIGH_WATER_IMMUTABLE");
+      if(!prior&&complete&&baselineHighWaterBillId===undefined) fail("STRATEGY_IMPORT_BASELINE_HIGH_WATER_REQUIRED");
       if(prior?.cursor_bill_id&&cursorBillId&&BigInt(cursorBillId)>=BigInt(prior.cursor_bill_id)) fail("STRATEGY_IMPORT_CURSOR_NOT_ADVANCING");
       if(prior?.cursor_bill_id&&cursorBillId===null&&!complete) fail("STRATEGY_IMPORT_CURSOR_REQUIRED");
       let appended=0,duplicates=0;
@@ -640,8 +648,8 @@ export class OkxDemoExecutionLedger {
       const effectiveCursorBillId=cursorBillId??prior?.cursor_bill_id??null;
       const pagesCommitted=(prior?.pages_committed??0)+1;
       const rowsCommitted=(prior?.rows_committed??0)+appended;
-      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed) VALUES(?,?,?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed",
-        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted);
+      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed,baseline_high_water_bill_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed,baseline_high_water_bill_id=COALESCE(okx_demo_strategy_import_streams.baseline_high_water_bill_id,excluded.baseline_high_water_bill_id)",
+        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted,baselineHighWaterBillId??prior?.baseline_high_water_bill_id??null);
       return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:effectiveCursorBillId,pagesCommitted,rowsCommitted});
     });
   }
@@ -682,8 +690,8 @@ export class OkxDemoExecutionLedger {
 
   getImportCheckpoint(streamKey) {
     if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) fail("INVALID_STRATEGY_IMPORT_STREAM_KEY");
-    const row=rows(this.ctx.storage.sql.exec("SELECT cursor_bill_id,complete,pages_committed,rows_committed FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
-    return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}):null;
+    const row=rows(this.ctx.storage.sql.exec("SELECT cursor_bill_id,complete,pages_committed,rows_committed,baseline_high_water_bill_id FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+    return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed,baselineHighWaterBillId:row.baseline_high_water_bill_id??null}):null;
   }
 
   getLatestEquitySnapshotAt() {
