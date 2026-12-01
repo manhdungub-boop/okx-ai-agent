@@ -4,7 +4,7 @@ import { createOkxDemoHumanApprovalGate } from "../src/okx-demo-human-approval-g
 
 const fingerprint="a".repeat(64);
 function approvalRequest(){
- return {marker:"trusted-request",headers:{get:name=>name==="Cf-Access-Jwt-Assertion"?"signed-access-token":null}};
+ return {marker:"trusted-request",headers:{get:name=>name==="Authorization"?"Bearer signed-google-id-token":null}};
 }
 function fixture(principal){
  const calls=[];
@@ -21,7 +21,7 @@ test("only verified reviewer principal can consume durable approval",async()=>{
  assert.equal(result.approved,true);
  assert.deepEqual(calls,[{
   intentId:"intent-1",fingerprint,confirmationPhrase:"APPROVE intent-1",
-  reviewer:"google-oauth-subject-123",accessToken:"signed-access-token",now:1800000000000
+  reviewer:"google-oauth-subject-123",idToken:"signed-google-id-token",now:1800000000000
  }]);
 });
 test("rejects missing principal or missing reviewer role before ledger mutation",async()=>{
@@ -32,13 +32,13 @@ test("rejects missing principal or missing reviewer role before ledger mutation"
  }
 });
 
-test("requires the signed Cloudflare Access JWT for the Durable Object to re-verify",async()=>{
+test("requires the signed Google ID token for the Durable Object to re-verify",async()=>{
  const {gate,calls}=fixture({subject:"google-oauth-subject-789",roles:["reviewer"]});
  const requestWithoutToken={marker:"trusted-request",headers:{get:()=>null}};
  await assert.rejects(()=>gate.approve({
   request:requestWithoutToken,intentId:"intent-no-access-token",fingerprint,
   confirmationPhrase:"APPROVE intent-no-access-token"
- }),/REVIEWER_ACCESS_TOKEN_REQUIRED/);
+ }),/REVIEWER_ID_TOKEN_REQUIRED/);
  assert.equal(calls.length,0);
 });
 
@@ -48,7 +48,7 @@ test("only verified reviewer principal can reject and release a pending intent",
  assert.equal(result.rejected,true);
  assert.deepEqual(calls,[{
   intentId:"intent-2",fingerprint,confirmationPhrase:"REJECT intent-2",
-  reviewer:"google-oauth-subject-456",accessToken:"signed-access-token",now:1800000000000
+  reviewer:"google-oauth-subject-456",idToken:"signed-google-id-token",now:1800000000000
  }]);
 });
 
