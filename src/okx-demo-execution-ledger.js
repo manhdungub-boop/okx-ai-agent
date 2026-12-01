@@ -97,7 +97,7 @@ export class OkxDemoExecutionLedger {
     this.#approvalAuthority = approvalAuthority;
     const sql = ctx.storage.sql;
     const schema = [
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER, position_monitoring INTEGER NOT NULL DEFAULT 0 CHECK(position_monitoring IN (0,1)))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,event_seq)",
@@ -110,6 +110,10 @@ export class OkxDemoExecutionLedger {
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)"
     ];
     for (const statement of schema) sql.exec(statement);
+    const intentColumns=rows(sql.exec("PRAGMA table_info(okx_demo_execution_intents)"));
+    if(!intentColumns.some(column=>column.name==="position_monitoring")) {
+      sql.exec("ALTER TABLE okx_demo_execution_intents ADD COLUMN position_monitoring INTEGER NOT NULL DEFAULT 0 CHECK(position_monitoring IN (0,1))");
+    }
   }
 
   #tx(operation) {
@@ -159,7 +163,7 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
         "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
       )).map(row=>Object.freeze({
@@ -475,10 +479,12 @@ export class OkxDemoExecutionLedger {
         (positionNotional === 0 || observation.protectionVerified === true);
       const unreflectedUnits = Math.max(0, cumulativeUnits - reconciledFilledUnits);
       const reservation = (remainingUnits + unreflectedUnits) / 100000000;
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=?,next_reconcile_at=? WHERE intent_id=?",
+      const positionMonitoring = positionNotional > 0 ? 1 : 0;
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=?,next_reconcile_at=?,position_monitoring=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
         observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,
-        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || this.#frozen(sql)?.frozen===1) ? now+5000 : null,intentId);
+        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || positionMonitoring===1 || this.#frozen(sql)?.frozen===1) ? now+5000 : null,
+        positionMonitoring,intentId);
       if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) ||
           !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
