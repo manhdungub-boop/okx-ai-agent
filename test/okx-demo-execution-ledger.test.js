@@ -281,6 +281,35 @@ test("rejects stale position snapshots and regressing cumulative fills",async()=
  } finally {db.close();}
 });
 
+
+test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only reconciliation",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  assert.deepEqual(ledger.listReconciliationCandidates({now:now+1000}),[]);
+  const due=ledger.listReconciliationCandidates({now:now+16000,submissionTimeoutMs:15000});
+  assert.equal(ledger.getIntent("intent-1").state,S.UNKNOWN);
+  assert.equal(due.length,1);
+  assert.equal(due[0].intentId,"intent-1");
+  assert.equal(due[0].state,S.UNKNOWN);
+  assert.equal(due[0].nextReconcileAt,now+16000);
+  assert.equal(ledger.getEvents("intent-1").some(e=>e.event_type==="SUBMISSION_RECOVERED_AS_UNKNOWN"),true);
+ } finally {db.close();}
+});
+
+test("expired approvals are excluded from reconciliation and release reservations",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  await prepared(ledger,{notionalUsdt:40});
+  assert.deepEqual(ledger.listReconciliationCandidates({now:now+60000}),[]);
+  assert.equal(ledger.getIntent("intent-1").state,S.EXPIRED);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  assert.equal(ledger.getIntent("intent-1").next_reconcile_at,null);
+ } finally {db.close();}
+});
+
 test("append-only event history rejects update and delete",async()=>{
  const {db,ledger}=fixture();
  try {
