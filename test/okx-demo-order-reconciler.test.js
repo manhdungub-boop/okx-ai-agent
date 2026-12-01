@@ -34,7 +34,8 @@ function setup({order,algo=[],history=[],state=riskState(),orderRows=[order]}={}
  return {reconciler,calls};
 }
 const liveOrder={instId:proposal.instrumentId,clOrdId:proposal.clientOrderId,ordId:"ord-1",
- side:"buy",tdMode:"isolated",ordType:"limit",sz:"1",px:"50000",accFillSz:"0",avgPx:"0",state:"live"};
+ side:"buy",tdMode:"isolated",ordType:"limit",sz:"1",px:"50000",accFillSz:"0",avgPx:"0",state:"live",
+ cTime:String(now-2000),uTime:String(now-1000)};
 const filledOrder={...liveOrder,accFillSz:"1",avgPx:"50000",state:"filled"};
 const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"effective",
  sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
