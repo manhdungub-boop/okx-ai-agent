@@ -43,6 +43,8 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     async recordSubmissionOutcome(input) { return this.ledger.recordSubmissionOutcome(input); }
     async recordReconciliation(input) { return this.ledger.recordReconciliation(input); }
     async freezeScope(input) { return this.ledger.freezeScope(input); }
+    async recoverAbandonedSubmissions(input) { return this.ledger.recoverAbandonedSubmissions(input); }
+    async listReconciliationCandidates(input) { return this.ledger.listReconciliationCandidates(input); }
     async getIntent(intentId) { return this.ledger.getIntent(intentId); }
     async getEvents(intentId) { return this.ledger.getEvents(intentId); }
     async getReconciliations(intentId) { return this.ledger.getReconciliations(intentId); }
