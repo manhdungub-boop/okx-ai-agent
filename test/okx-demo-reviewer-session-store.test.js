@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { createOkxDemoExecutionLedgerRpcClass } from "../src/okx-demo-execution-durable-object.js";
 
 const STATE_HASH = "a".repeat(64);
@@ -7,31 +8,35 @@ const COOKIE_HASH = "b".repeat(64);
 const SESSION_HASH = "c".repeat(64);
 
 function createHarness({ failTransactions = false } = {}) {
-  const records = new Map();
-  let tail = Promise.resolve();
+  const db = new DatabaseSync(":memory:");
   const storage = {
-    async transaction(callback) {
+    sql: {
+      exec(query, ...bindings) {
+        const statement = db.prepare(query);
+        if (/^\\s*(SELECT|PRAGMA|WITH)\\b/i.test(query)) {
+          return { toArray: () => statement.all(...bindings) };
+        }
+        statement.run(...bindings);
+        return { toArray: () => [] };
+      }
+    },
+    transactionSync(callback) {
       if (failTransactions) throw new Error("storage unavailable");
-      const run = tail.then(async () => {
-        const staged = new Map(records);
-        const txn = {
-          async get(key) { return staged.get(key); },
-          async put(key, value) { staged.set(key, structuredClone(value)); },
-          async delete(key) { return staged.delete(key); }
-        };
-        const result = await callback(txn);
-        records.clear();
-        for (const [key, value] of staged) records.set(key, value);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = callback();
+        db.exec("COMMIT");
         return result;
-      });
-      tail = run.catch(() => {});
-      return run;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     }
   };
   class Base { constructor() {} }
   const Rpc = createOkxDemoExecutionLedgerRpcClass(Base);
   const instance = new Rpc({ storage }, { OKX_DEMO_EXECUTION_SCOPE_ID: "oauth-test-scope" });
-  return { instance, records };
+  return { instance, db };
 }
 
 const transaction = overrides => ({
