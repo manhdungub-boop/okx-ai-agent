@@ -97,7 +97,7 @@ export function createOkxDemoWorkerAccountClient({
   function validateHistoryQuery({instId,after,limit}) {
     if(!ALLOWED_INSTRUMENTS.has(instId))fail("INSTRUMENT_NOT_ALLOWED");
     if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
-    if(after!==undefined&&(typeof after!=="string"||!/^\\d{1,24}$/.test(after)))fail("INVALID_HISTORY_CURSOR");
+    if(after!==undefined&&(typeof after!=="string"||!/^\d{1,24}$/.test(after)))fail("INVALID_HISTORY_CURSOR");
   }
   async function getFillsHistory({instId,after,limit=100}={}) {
     validateHistoryQuery({instId,after,limit});
@@ -106,7 +106,7 @@ export function createOkxDemoWorkerAccountClient({
     const data=await get("/api/v5/trade/fills-history?"+params);
     for(const row of data) {
       if(!row||row.instType!=="SWAP"||row.instId!==instId||
-        typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||
+        typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||
         typeof row.tradeId!=="string"||!row.tradeId||
         typeof row.fillTime!=="string"||!/^\\d{13}$/.test(row.fillTime)||
         typeof row.fillPnl!=="string"||!row.fillPnl.trim()||!Number.isFinite(Number(row.fillPnl))||
@@ -123,7 +123,7 @@ export function createOkxDemoWorkerAccountClient({
     const data=await get("/api/v5/account/bills-archive?"+params);
     for(const row of data) {
       if(!row||row.instType!=="SWAP"||row.instId!==instId||
-        typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||
+        typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||
         row.type!=="8"||typeof row.subType!=="string"||!/^\\d+$/.test(row.subType))fail("OKX_DEMO_FUNDING_HISTORY_INVALID");
       if(!["173","174"].includes(row.subType))continue;
       if(row.ccy!=="USDT"||row.mgnMode!=="isolated"||
