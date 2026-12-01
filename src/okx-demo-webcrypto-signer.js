@@ -8,8 +8,8 @@ function fail(code) { throw new Error(code); }
 function allowedGetPath(value) {
   if (ALLOWED_GET_PATHS.has(value)) return true;
   if (typeof value !== "string") return false;
-  return /^\\/api\\/v5\\/trade\\/order\\?instId=(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value) ||
-    /^\\/api\\/v5\\/trade\\/order-algo\\?algoClOrdId=[A-Za-z0-9]{1,32}$/.test(value);
+  return /^\/api\/v5\/trade\/order\\?instId=(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value) ||
+    /^\/api\/v5\/trade\/order-algo\\?algoClOrdId=[A-Za-z0-9]{1,32}$/.test(value);
 }
 function validSecret(value) { return typeof value === "string" && value.trim().length > 0; }
 
@@ -21,8 +21,7 @@ function toBase64(bytes) {
 
 /**
  * Workers-Web-Crypto implementation of OKX Demo GET request signing.
- * This deliberately signs only the two account snapshot endpoints needed by
- * the Preview snapshot runtime. It has no order/write signing surface.
+ * This signs two account snapshot endpoints plus fixed, parameter-validated read-only parent/algo order lookups. It has no order/write signing surface.
  */
 export function createOkxDemoWebCryptoSigner({
   mode, readOnly, apiKey, secretKey, passphrase,
