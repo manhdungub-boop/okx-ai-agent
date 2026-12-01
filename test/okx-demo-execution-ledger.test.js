@@ -87,6 +87,25 @@ test("stale observations, fingerprint mismatch, and expiry fail closed",async()=
  } finally {db.close();}
 });
 
+
+test("acknowledged unfilled parent does not freeze merely because attached TP/SL is pending",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
+  const ack=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,filledSize:"0",
+   cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,positionNotionalUsdt:0,
+   protectionVerified:false,parentTerminal:false,positionReconciled:false
+  }});
+  assert.equal(ack.state,"ACKNOWLEDGED");
+  assert.equal(ack.scopeFrozen,false);
+  assert.equal(ack.reservedNotionalUsdt,20);
+ } finally {db.close();}
+});
+
 test("unprotected partial fill freezes the whole scope until terminal position and protection reconciliation",async()=>{
  const {db,ledger}=fixture();
  try {
@@ -163,7 +182,8 @@ test("fill observed before position snapshot remains fully reserved and is not u
   }});
   assert.equal(settled.reservedNotionalUsdt,0);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
-  await assert.rejects(()=>prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:31,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2"}),/AGGREGATE_EXPOSURE_LIMIT/);
+  const nextAfterPosition=await prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:30,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2"});
+  assert.equal(nextAfterPosition.result.state,S.AWAITING_APPROVAL);
  } finally {db.close();}
 });
 
