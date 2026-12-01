@@ -163,7 +163,7 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
   positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:1}]
  })});
  const result=await reconciler.reconcileIntent("intent-1");
- assert.equal(result.status,"RECONCILED");
+ assert.equal(result.status,"ATTENTION_REQUIRED");
  const observation=calls.recorded[0].observation;
  assert.equal(observation.positionReconciled,false);
  assert.equal(observation.reconciledFilledNotionalUsdt,0);
