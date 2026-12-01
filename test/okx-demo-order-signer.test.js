@@ -126,15 +126,11 @@ test("rejects zero-valued order and protection prices while preserving tiny posi
       await assert.rejects(sign({ ...order, attachAlgoOrds: [algo] }), /PROTECTION_INVALID/);
     }
   }
-  await assert.doesNotReject(sign({ ...order, px: "0.00000001" }));
-  await assert.doesNotReject(sign({
-    ...order,
-    attachAlgoOrds: [{
-      ...order.attachAlgoOrds[0],
-      tpTriggerPx: "0.00000001",
-      slTriggerPx: "0.00000002"
-    }]
-  }));
+  const tinyOrder={
+    ...order,px:"0.00000003",
+    attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"0.00000004",slTriggerPx:"0.00000002"}]
+  };
+  await assert.doesNotReject(sign(tinyOrder,{...instrument,ctVal:"1",tickSz:"0.00000001"}));
 });
 
 
