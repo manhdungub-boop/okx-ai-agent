@@ -1133,9 +1133,9 @@ export class SqliteStrategyLedger {
         .run(committedAt,ticketId);
       this.#db.prepare("INSERT INTO demo_history_recovery_approval_audit (event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES (?,?, 'consumed', ?,?,?,?,'{}')")
         .run("consumed:"+ticketId,ticketId,committedAt,subject,payloadFingerprint,"consumed:"+approvalIdempotencyKey);
-      this.#db.prepare("INSERT INTO demo_history_recovery_attestations (attestation_id,ticket_id,stream_key,account_scope,payload_fingerprint,evidence_sha256,from_bill_id_exclusive,to_bill_id_inclusive,row_count,reviewer_subject,committed_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      this.#db.prepare("INSERT INTO demo_history_recovery_attestations (attestation_id,ticket_id,stream_key,account_scope,payload_fingerprint,evidence_sha256,from_bill_id_exclusive,to_bill_id_inclusive,row_count,reviewer_subject,committed_at,idempotency_key,recovered_rows) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(attestationId,ticketId,state.streamKey,accountScope,payloadFingerprint,evidenceSha256,
-          fromBillIdExclusive,toBillIdInclusive,records.length,subject,committedAt,approvalIdempotencyKey);
+          fromBillIdExclusive,toBillIdInclusive,records.length,subject,committedAt,approvalIdempotencyKey,recoveredRows);
       return Object.freeze({attestationId,duplicate:false,status:"COMPLETE",streamKey:state.streamKey,
         recoveredRows,evidenceRows:records.length,reviewerSubject:subject,committedAt});
     });
@@ -1149,7 +1149,8 @@ export class SqliteStrategyLedger {
       accountScope:row.account_scope,payloadFingerprint:row.payload_fingerprint,
       evidenceSha256:row.evidence_sha256,fromBillIdExclusive:row.from_bill_id_exclusive,
       toBillIdInclusive:row.to_bill_id_inclusive,rowCount:row.row_count,
-      reviewerSubject:row.reviewer_subject,committedAt:row.committed_at,idempotencyKey:row.idempotency_key
+      reviewerSubject:row.reviewer_subject,committedAt:row.committed_at,idempotencyKey:row.idempotency_key,
+      recoveredRows:row.recovered_rows
     }) : null;
   }
 
