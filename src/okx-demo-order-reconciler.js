@@ -167,12 +167,20 @@ export function createOkxDemoOrderReconciler({
       const algo=algoResult?.data[0]||null;
       const protectionVerified=hasFills && positionReconciled &&
         protectionMatches(algo,proposal,positionContracts);
+      // Position history may be fetched after the initial freshness check. Do not
+      // let that await silently age the account snapshot past the ledger limit.
+      const observedAt=clock();
+      if(!Number.isSafeInteger(observedAt)||observedAt<=0||
+          riskState.accountSnapshotTimestamp>observedAt||
+          observedAt-riskState.accountSnapshotTimestamp>maxSnapshotAgeMs) {
+        fail("FRESH_RECONCILED_POSITION_STATE_REQUIRED");
+      }
       const observation={
-        verified:true,state,clOrdId:proposal.clientOrderId,observedAt:now,exchangeOrderUpdatedAt:orderUpdatedAt,accountSnapshotAt:riskState.accountSnapshotTimestamp,
+        verified:true,state,clOrdId:proposal.clientOrderId,observedAt,exchangeOrderUpdatedAt:orderUpdatedAt,accountSnapshotAt:riskState.accountSnapshotTimestamp,
         filledSize,cumulativeFilledNotionalUsdt,remainingOrderNotionalUsdt,positionNotionalUsdt,
         reconciledFilledNotionalUsdt,positionReconciled,protectionVerified,parentTerminal:terminal
       };
-      const recorded=await ledger.recordReconciliation({intentId,observation,now});
+      const recorded=await ledger.recordReconciliation({intentId,observation,now:observedAt});
       return Object.freeze({status:"RECONCILED",intentId,...recorded});
     } catch (error) {
       await ledger.freezeScope({intentId,reason:"RECONCILIATION_FAILED",now:clock()});
