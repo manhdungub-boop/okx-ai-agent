@@ -718,8 +718,9 @@ export class OkxDemoExecutionLedger {
     if(!snapshots.length) fail("EQUITY_SNAPSHOT_REQUIRED");
     let peak=baseline.equity_usdt,maxDrawdown=0;
     for(const item of snapshots){peak=Math.max(peak,item.equity_usdt);maxDrawdown=Math.max(maxDrawdown,peak-item.equity_usdt);}
-    return Object.freeze({dailyRealizedLossUsdt:pnl.daily_loss,weeklyRealizedLossUsdt:pnl.weekly_loss,
-      strategyDrawdownUsdt:maxDrawdown,currentDrawdownUsdt:Math.max(0,peak-latest.equity_usdt),
+    const roundUsdt=value=>Math.round(value*1e8)/1e8;
+    return Object.freeze({dailyRealizedLossUsdt:roundUsdt(pnl.daily_loss),weeklyRealizedLossUsdt:roundUsdt(pnl.weekly_loss),
+      strategyDrawdownUsdt:roundUsdt(maxDrawdown),currentDrawdownUsdt:roundUsdt(Math.max(0,peak-latest.equity_usdt)),
       currentEquityUsdt:latest.equity_usdt,equitySnapshotAt:latest.occurred_at,
       initialEquityUsdt:baseline.equity_usdt,initialEquityAt:baseline.occurred_at,
       accountingTimeZone:"Asia/Ho_Chi_Minh",source:"OKX_DEMO_DURABLE_STRATEGY_LEDGER",readOnly:true});
