@@ -292,7 +292,7 @@ test("rejects stale position snapshots and regressing cumulative fills",async()=
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,accountSnapshotAt:now-20000,
    filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,
-   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:true,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:false,
    protectionVerified:false,parentTerminal:false
   }}),/RECONCILIATION_OBSERVATION_STALE/);
   ledger.recordReconciliation({intentId:"intent-1",now,observation:{
