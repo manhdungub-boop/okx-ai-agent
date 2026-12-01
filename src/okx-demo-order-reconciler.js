@@ -153,11 +153,16 @@ export function createOkxDemoOrderReconciler({
         const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
         if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
         const closedMatches=historyResult.data.filter(row=>{
-          const rawPos=String(row.pos);
-          const absPos=rawPos.startsWith("-")?rawPos.slice(1):rawPos;
-          const historySide=row.posSide==="net"?(rawPos.startsWith("-")?"short":"long"):row.posSide;
-          return row.instId===proposal.instrumentId&&row.mgnMode==="isolated"&&
-            historySide===proposal.direction&&compareDecimal(absPos,filledSize)===0&&
+          if(!row||row.instId!==proposal.instrumentId||row.instType!=="SWAP"||
+              row.mgnMode!=="isolated"||!["net","long","short"].includes(row.posSide)||
+              !["long","short"].includes(row.direction)||row.type!=="2"||
+              typeof row.openMaxPos!=="string"||typeof row.closeTotalPos!=="string"||
+              !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.openMaxPos)||
+              !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.closeTotalPos)) return false;
+          const historySide=row.posSide==="net"?row.direction:row.posSide;
+          return historySide===proposal.direction&&
+            compareDecimal(row.closeTotalPos,row.openMaxPos)===0&&
+            compareDecimal(row.closeTotalPos,filledSize)>=0&&
             Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt;
         });
         if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
