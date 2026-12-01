@@ -79,11 +79,11 @@ test("OAuth transaction rejects duplicate state, wrong cookie binding, and expir
   const { instance } = createHarness();
   await instance.createOAuthTransaction(transaction());
   await assert.rejects(
-    () => instance.createOAuthTransaction(transaction({ cookieHash: "other-cookie" })),
+    () => instance.createOAuthTransaction(transaction({ cookieHash: "e".repeat(64) })),
     /OAUTH_TRANSACTION_ALREADY_EXISTS/
   );
   assert.equal(await instance.consumeOAuthTransaction({
-    stateHash: STATE_HASH, cookieHash: "wrong-cookie", now: 1_001
+    stateHash: STATE_HASH, cookieHash: "f".repeat(64), now: 1_001
   }), null);
   assert.equal(await instance.consumeOAuthTransaction({
     stateHash: STATE_HASH, cookieHash: COOKIE_HASH, now: 2_000
