@@ -335,7 +335,7 @@ export class OkxDemoExecutionLedger {
       const reconciledFilledUnits = moneyUnits(observation.reconciledFilledNotionalUsdt);
       const approvedUnits = moneyUnits(row.notional_usdt);
       if (cumulativeUnits === null || remainingUnits === null || positionUnits === null || reconciledFilledUnits === null || approvedUnits === null ||
-          cumulativeUnits + remainingUnits > approvedUnits || positionUnits > cumulativeUnits ||
+          cumulativeUnits + remainingUnits > approvedUnits ||
           reconciledFilledUnits > cumulativeUnits ||
           observation.positionReconciled === true && reconciledFilledUnits !== cumulativeUnits) fail("RECONCILIATION_NOTIONAL_MISMATCH");
       const cumulativeFilled = cumulativeUnits / 100000000;
