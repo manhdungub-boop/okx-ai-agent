@@ -178,6 +178,7 @@ test("position reconciliation cannot use a snapshot taken before the fill observ
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  assert.equal(ledger.getNextReconciliationAt(),now+15000);
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now-1,
