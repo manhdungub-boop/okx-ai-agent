@@ -115,6 +115,33 @@ test("rejects non-string identifiers and decimal fields before regex validation"
   for (const value of invalid) await assert.rejects(sign(value));
 });
 
+
+test("rejects zero protective prices and any body that differs from the validated builder output",async()=>{
+ for(const value of [
+  {...order,px:"0"},
+  {...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"0"}]},
+  {...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],slTriggerPx:"0"}]}
+ ]) await assert.rejects(sign(value));
+ const mismatched=validationFor(order);
+ mismatched.proposal.entryPrice="51000.0";
+ await assert.rejects(signer().signOrder({
+  method:"POST",path:"/api/v5/trade/order",body,...mismatched
+ }),/ORDER_BUILDER_MISMATCH/);
+});
+
+test("signer independently enforces lot size, tick size, protective ordering and notional cap",async()=>{
+ await assert.rejects(sign(order,{...instrument,lotSz:"2",minSz:"2"}),/BELOW_MINIMUM_CONTRACT_SIZE|CONTRACT_SIZE_STEP_INVALID/);
+ await assert.rejects(sign(order,instrument,1),/NOTIONAL_LIMIT_EXCEEDED/);
+ await assert.rejects(sign({...order,px:"50000.1"}),/PRICE_TICK_INVALID|ORDER_BUILDER_MISMATCH/);
+ await assert.rejects(sign({...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"48000.0"}]}),/LONG_PROTECTIVE_PRICE_ORDER_INVALID|ORDER_BUILDER_MISMATCH/);
+});
+
+test("refuses to sign when validated builder context is omitted",async()=>{
+ await assert.rejects(signer().signOrder({
+  method:"POST",path:"/api/v5/trade/order",body
+ }),/BUILDER_CONTEXT_REQUIRED/);
+});
+
 test("rejects malformed attached protection and duplicate client identifiers", async () => {
   const badProtection = {
     ...order,
