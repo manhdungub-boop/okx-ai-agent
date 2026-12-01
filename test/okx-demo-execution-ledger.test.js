@@ -106,6 +106,9 @@ test("unprotected partial fill freezes the whole scope until terminal position a
   }});
   assert.equal(terminal.state,S.CANCELED);
   assert.equal(terminal.scopeFrozen,false);
+  assert.equal(ledger.getReconciliations("intent-1").length,2);
+  assert.throws(()=>db.prepare("UPDATE okx_demo_execution_reconciliations SET state='UNKNOWN'").run(),/append-only/);
+  assert.throws(()=>db.prepare("DELETE FROM okx_demo_execution_reconciliations").run(),/append-only/);
  } finally {db.close();}
 });
 
