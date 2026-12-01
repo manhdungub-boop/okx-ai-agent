@@ -57,6 +57,17 @@ test("persists immutable Demo intent, approval, and one-time submission claim",a
  } finally {db.close();}
 });
 
+test("rechecks approval expiry against the ledger clock after async fingerprinting",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  ledger.clock=()=>now+1000;
+  await assert.rejects(()=>ledger.createIntent({
+   intentId:"late-intent",proposal:proposal(),riskDecision:risk(),now,expiresAt:now+500
+  }),/EXECUTION_INTENT_EXPIRED/);
+  assert.equal(ledger.getIntent("late-intent"),null);
+ } finally {db.close();}
+});
+
 test("reserves aggregate exposure and instrument slots before approval",async()=>{
  const {db,ledger,authority}=fixture();
  try {
@@ -75,6 +86,34 @@ test("submission claim rechecks aggregate positions plus other active reservatio
   assert.throws(()=>ledger.claimSubmission({intentId:"first",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[{instrumentId:"SOL-USDT-SWAP",notionalUsdt:15}]},policy:{...policy,maxAggregateExposureUsdt:50},now}),/AGGREGATE_EXPOSURE_LIMIT/);
   assert.equal(ledger.getIntent("first").state,S.APPROVED);
   assert.equal(ledger.getIntent("second").state,S.AWAITING_APPROVAL);
+ } finally {db.close();}
+});
+
+test("submission claim rejects snapshots older than a committed position reconciliation",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const first=await prepared(ledger,{intentId:"first",instrumentId:"BTC-USDT-SWAP",clientOrderId:"cl-first",algoClientOrderId:"algo-first"});
+  const second=await prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-second",algoClientOrderId:"algo-second"});
+  ledger.approveIntent({intentId:"first",fingerprint:first.result.fingerprint,confirmationPhrase:"APPROVE first",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"first",fingerprint:first.result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"first",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-first",now:now+500});
+  ledger.recordReconciliation({intentId:"first",now:now+3000,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-first",observedAt:now+2000,
+   exchangeOrderUpdatedAt:now+2000,accountSnapshotAt:now+2000,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,
+   reconciledFilledNotionalUsdt:20,positionReconciled:true,protectionVerified:true,parentTerminal:true
+  }});
+  ledger.approveIntent({intentId:"second",fingerprint:second.result.fingerprint,confirmationPhrase:"APPROVE second",reviewer:"reviewer",authority,now:now+3000});
+  assert.throws(()=>ledger.claimSubmission({
+   intentId:"second",fingerprint:second.result.fingerprint,
+   reconciledState:{observedAt:now+1000,openPositions:[]},policy,now:now+3000
+  }),/RISK_SNAPSHOT_PRECEDES_LEDGER_RECONCILIATION/);
+  const fresh=ledger.claimSubmission({
+   intentId:"second",fingerprint:second.result.fingerprint,
+   reconciledState:{observedAt:now+3000,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:20}]},
+   policy,now:now+3000
+  });
+  assert.equal(fresh.claimed,true);
  } finally {db.close();}
 });
 
