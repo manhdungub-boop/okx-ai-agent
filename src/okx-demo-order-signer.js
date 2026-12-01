@@ -70,7 +70,7 @@ function toBase64(bytes) {
  * payload builder; returned body is the exact string covered by the signature.
  */
 export function createOkxDemoOrderSigner({
-  mode, writeEnabled, apiKey, secretKey, passphrase,
+  mode, writeEnabled, apiKey, secretKey, passphrase, signingAuthority,
   cryptoProvider = globalThis.crypto,
   clock = () => Date.now()
 } = {}) {

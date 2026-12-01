@@ -37,7 +37,7 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
   return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers};
  }};
  const client=createOkxDemoExecutionClient({
-  mode:"demo",writeEnabled:true,signer,ledger,
+  mode:"demo",writeEnabled:true,signer,signerAuthority,ledger,
   getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,openPositions:[]}),
   policy,
   fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):{

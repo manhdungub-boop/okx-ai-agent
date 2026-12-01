@@ -39,8 +39,10 @@ const validationFor = (value, instrumentMetadata=instrument, maxNotionalUsdt=25)
   },
   instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt
 });
+const signingAuthority = Object.freeze({});
 const config = {
   mode: "demo",
+  signingAuthority,
   writeEnabled: true,
   apiKey: "demo-api-key",
   secretKey: "demo-secret-key",
@@ -51,12 +53,13 @@ const config = {
 const signer = () => createOkxDemoOrderSigner(config);
 const sign = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => signer().signOrder({
   method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
-  ...validationFor(value,instrumentMetadata,maxNotionalUsdt)
+  ...validationFor(value,instrumentMetadata,maxNotionalUsdt),
+  authority: signingAuthority
 });
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
   const result = await signer().signOrder({
-    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)
+    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order),authority:signingAuthority
   });
   const timestamp = "2026-12-01T00:00:00.000Z";
   const expected = createHmac("sha256", config.secretKey)
@@ -80,9 +83,9 @@ test("fails closed when not explicitly configured for Demo writes", () => {
 
 test("rejects arbitrary paths, methods and non-canonical body bytes", async () => {
   const instance = signer();
-  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body }), /WRITE_PATH_NOT_ALLOWED/);
-  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body }), /WRITE_PATH_NOT_ALLOWED/);
-  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2) }), /BODY_NOT_CANONICAL/);
+  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body, authority:signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body, authority:signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2), authority:signingAuthority }), /BODY_NOT_CANONICAL/);
 });
 
 test("rejects unprotected, market, cross-margin, unknown-instrument and extra-field orders", async () => {
@@ -125,7 +128,7 @@ test("rejects zero protective prices and any body that differs from the validate
  const mismatched=validationFor(order);
  mismatched.proposal.entryPrice="51000.0";
  await assert.rejects(signer().signOrder({
-  method:"POST",path:"/api/v5/trade/order",body,...mismatched
+  method:"POST",path:"/api/v5/trade/order",body,...mismatched,authority:signingAuthority
  }),/ORDER_BUILDER_MISMATCH/);
 });
 
@@ -136,9 +139,17 @@ test("signer independently enforces lot size, tick size, protective ordering and
  await assert.rejects(sign({...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"48000.0"}]}),/LONG_PROTECTIVE_PRICE_ORDER_INVALID|ORDER_BUILDER_MISMATCH/);
 });
 
+test("signing capability is mandatory and cannot be forged",async()=>{
+ const instance=signer();
+ const valid={method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)};
+ await assert.rejects(instance.signOrder(valid),/SIGNING_AUTHORITY_REQUIRED/);
+ await assert.rejects(instance.signOrder({...valid,authority:{trustedExecutionClient:true}}),/SIGNING_AUTHORITY_REQUIRED/);
+ await assert.doesNotReject(instance.signOrder({...valid,authority:signingAuthority}));
+});
+
 test("refuses to sign when validated builder context is omitted",async()=>{
  await assert.rejects(signer().signOrder({
-  method:"POST",path:"/api/v5/trade/order",body
+  method:"POST",path:"/api/v5/trade/order",body,authority:signingAuthority
  }),/BUILDER_CONTEXT_REQUIRED/);
 });
 
