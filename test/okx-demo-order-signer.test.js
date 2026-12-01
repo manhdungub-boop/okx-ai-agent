@@ -97,6 +97,28 @@ test("rejects non-string identifiers and decimal fields before regex validation"
   for (const value of invalid) await assert.rejects(sign(value));
 });
 
+
+test("rejects zero-valued order and protection prices while preserving tiny positive decimals", async () => {
+  for (const px of ["0", "0.0", "0.000"]) {
+    await assert.rejects(sign({ ...order, px }), /BODY_NOT_ALLOWED/);
+  }
+  for (const field of ["tpTriggerPx", "slTriggerPx"]) {
+    for (const value of ["0", "0.0", "0.000"]) {
+      const algo = { ...order.attachAlgoOrds[0], [field]: value };
+      await assert.rejects(sign({ ...order, attachAlgoOrds: [algo] }), /PROTECTION_INVALID/);
+    }
+  }
+  await assert.doesNotReject(sign({ ...order, px: "0.00000001" }));
+  await assert.doesNotReject(sign({
+    ...order,
+    attachAlgoOrds: [{
+      ...order.attachAlgoOrds[0],
+      tpTriggerPx: "0.00000001",
+      slTriggerPx: "0.00000002"
+    }]
+  }));
+});
+
 test("rejects malformed attached protection and duplicate client identifiers", async () => {
   const badProtection = {
     ...order,
