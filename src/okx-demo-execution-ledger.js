@@ -401,6 +401,20 @@ export class OkxDemoExecutionLedger {
     });
   }
 
+  freezeScope({ intentId, reason, now = this.clock() } = {}) {
+    if (!text(intentId) || typeof reason !== "string" || !/^[A-Z0-9_]{1,64}$/.test(reason) || !integer(now)) {
+      fail("INVALID_SCOPE_FREEZE_REQUEST");
+    }
+    return this.#tx(sql => {
+      const row = this.#intent(sql,intentId);
+      if (!row) fail("INTENT_NOT_FOUND");
+      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+        this.scopeId,reason,now);
+      this.#event(sql,{intentId,type:"SCOPE_FROZEN",now,actor:"execution-monitor",fingerprint:row.fingerprint,details:{reason}});
+      return Object.freeze({frozen:true,reason});
+    });
+  }
+
   getIntent(intentId) {
     if (!text(intentId)) fail("INVALID_INTENT_ID");
     const row = this.#intent(this.ctx.storage.sql,intentId);
