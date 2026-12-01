@@ -97,6 +97,9 @@ export function createOkxDemoOrderReconciler({
       }
       if(orderResult.data.length!==1) fail("AMBIGUOUS_ORDER_LOOKUP");
       const order=orderResult.data[0];
+      const orderCreatedAt=Number(order.cTime),orderUpdatedAt=Number(order.uTime);
+      if(!Number.isSafeInteger(orderCreatedAt)||!Number.isSafeInteger(orderUpdatedAt)||
+          orderCreatedAt<=0||orderUpdatedAt<orderCreatedAt||orderUpdatedAt>clock()) fail("ORDER_TIMESTAMPS_INVALID");
       if(order.instId!==proposal.instrumentId||order.clOrdId!==proposal.clientOrderId||
           order.side!==(proposal.direction==="long"?"buy":"sell")||order.tdMode!=="isolated"||order.ordType!=="limit"||
           compareDecimal(order.sz,proposal.sz)!==0||compareDecimal(order.px,proposal.px)!==0||
@@ -142,15 +145,13 @@ export function createOkxDemoOrderReconciler({
       const positionNotionalUsdt=matchingPositions.length ? numericMoney(matchingPositions[0].notionalUsdt) : 0;
       if(positionRisk && positionRisk.side!==proposal.direction) fail("POSITION_SIDE_DOES_NOT_MATCH_ORDER");
       const positionContracts=positionRisk ? String(positionRisk.contracts) : "0";
-      let positionReconciled=hasFills
+      const snapshotIncludesOrderUpdate=riskState.accountSnapshotTimestamp>=orderUpdatedAt;
+      let positionReconciled=snapshotIncludesOrderUpdate && (hasFills
         ? !!positionRisk && compareDecimal(positionContracts,filledSize)===0
-        : !positionRisk && positionNotionalUsdt===0;
+        : !positionRisk && positionNotionalUsdt===0);
       if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
         const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
         if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
-        const orderCreatedAt=Number(order.cTime),orderUpdatedAt=Number(order.uTime);
-        if(!Number.isSafeInteger(orderCreatedAt)||!Number.isSafeInteger(orderUpdatedAt)||
-            orderCreatedAt<=0||orderUpdatedAt<orderCreatedAt) fail("ORDER_TIMESTAMPS_INVALID");
         const closedMatches=historyResult.data.filter(row=>{
           const rawPos=String(row.pos);
           const absPos=rawPos.startsWith("-")?rawPos.slice(1):rawPos;
@@ -160,14 +161,14 @@ export function createOkxDemoOrderReconciler({
             Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt;
         });
         if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
-        positionReconciled=closedMatches.length===1;
+        positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
       }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
       const algo=algoResult.data[0]||null;
       const protectionVerified=hasFills && positionReconciled &&
         protectionMatches(algo,proposal,positionContracts);
       const observation={
-        verified:true,state,clOrdId:proposal.clientOrderId,observedAt:now,accountSnapshotAt:riskState.accountSnapshotTimestamp,
+        verified:true,state,clOrdId:proposal.clientOrderId,observedAt:now,exchangeOrderUpdatedAt:orderUpdatedAt,accountSnapshotAt:riskState.accountSnapshotTimestamp,
         filledSize,cumulativeFilledNotionalUsdt,remainingOrderNotionalUsdt,positionNotionalUsdt,
         reconciledFilledNotionalUsdt,positionReconciled,protectionVerified,parentTerminal:terminal
       };
