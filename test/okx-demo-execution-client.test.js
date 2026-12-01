@@ -14,9 +14,9 @@ const headers={
  "OK-ACCESS-PASSPHRASE":"demo-passphrase",
  "x-simulated-trading":"1","content-type":"application/json"
 };
-function setup({fetchImpl,signerOverride}={}){
+function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const calls={claims:[],outcomes:[],requests:[]};
- const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",clientOrderId:"demoOrder0001",orderBodyJson:body};
+ const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",clientOrderId:"demoOrder0001",orderBodyJson:body,marketDataTimestamp};
  const ledger={
   async getIntent(id){return {intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal};},
   async claimSubmission(input){calls.claims.push(input);return {claimed:true,state:"SUBMITTING",clOrdId:"demoOrder0001"};},
@@ -26,7 +26,7 @@ function setup({fetchImpl,signerOverride}={}){
  const client=createOkxDemoExecutionClient({
   mode:"demo",writeEnabled:true,signer,ledger,
   getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,openPositions:[]}),
-  policy:{maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAgeMs:5000},
+  policy:{maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAgeMs:5000,maxMarketDataAgeMs:5000},
   fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):{
    status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
    async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data:[{sCode:"0",clOrdId:"demoOrder0001",ordId:"order-123"}]})).buffer;}
@@ -47,6 +47,15 @@ test("submits one exact signed Demo POST and durably records exchange acknowledg
  assert.equal(calls.claims.length,1);
  assert.equal(calls.outcomes[0].outcome,"ACKNOWLEDGED");
 });
+
+test("stale approved market data is rejected before the durable submission claim",async()=>{
+ const {client,calls}=setup({marketDataTimestamp:now-6000});
+ await assert.rejects(()=>client.submitApprovedIntent({intentId:"intent-stale",fingerprint:"a".repeat(64)}),/APPROVED_MARKET_DATA_STALE/);
+ assert.equal(calls.claims.length,0);
+ assert.equal(calls.requests.length,0);
+ assert.equal(calls.outcomes.length,0);
+});
+
 test("network failure after POST starts records UNKNOWN and never retries",async()=>{
  const {client,calls}=setup({fetchImpl:async()=>{throw new Error("connection reset");}});
  const result=await client.submitApprovedIntent({intentId:"intent-2",fingerprint:"a".repeat(64)});
