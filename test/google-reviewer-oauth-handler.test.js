@@ -116,6 +116,7 @@ test("OAuth start uses fixed origin/callback, PKCE S256 and a host-only transact
   assert.match(setCookie, /Path=\//);
   assert.doesNotMatch(setCookie, /Domain=/i);
   assert.equal(response.headers.get("cache-control"), "no-store, max-age=0");
+  assert.equal(response.headers.get("pragma"), "no-cache");
   assert.equal(response.headers.get("referrer-policy"), "no-referrer");
   assert.equal(ledger.transactions.size, 1);
 });
@@ -147,6 +148,7 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   assert.match(cookies, /__Host-okx_oauth_tx=; Path=\/; Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
   assert.doesNotMatch(cookies, /Domain=/i);
   assert.equal(callback.headers.get("cache-control"), "no-store, max-age=0");
+  assert.equal(callback.headers.get("pragma"), "no-cache");
   assert.equal([...ledger.sessions.values()][0].subject, "google-subject-123");
   assert.equal([...ledger.sessions.values()][0].absoluteExpiresAt, clock() + 12 * 60 * 60 * 1000);
 });
