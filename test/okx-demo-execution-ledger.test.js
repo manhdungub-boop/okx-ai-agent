@@ -90,6 +90,37 @@ test("stale observations, fingerprint mismatch, and expiry fail closed",async()=
 
 
 
+
+test("unknown submission freezes new entries until read-only reconciliation proves terminal flat",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,
+   confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,
+   reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  assert.equal(ledger.getFreeze().frozen,true);
+  await assert.rejects(()=>prepared(ledger,{intentId:"intent-blocked",instrumentId:"ETH-USDT-SWAP",
+   notionalUsdt:10,clientOrderId:"cl-blocked",algoClientOrderId:"algo-blocked"}),/ACCOUNT_SCOPE_FROZEN/);
+  const acknowledged=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now+1000,
+   exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0",
+   cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,positionNotionalUsdt:0,
+   reconciledFilledNotionalUsdt:0,positionReconciled:true,protectionVerified:false,parentTerminal:false
+  }});
+  assert.equal(acknowledged.scopeFrozen,true);
+  const terminal=ledger.recordReconciliation({intentId:"intent-1",now:now+2000,observation:{
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+2000,
+   exchangeOrderUpdatedAt:now+2000,accountSnapshotAt:now+2000,filledSize:"0",
+   cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   reconciledFilledNotionalUsdt:0,positionReconciled:true,protectionVerified:false,parentTerminal:true
+  }});
+  assert.equal(terminal.scopeFrozen,false);
+  assert.equal(ledger.getFreeze().frozen,false);
+ } finally {db.close();}
+});
+
 test("submission rejection cannot release reservation without read-only exchange reconciliation",async()=>{
  const {db,ledger,authority}=fixture();
  try {
