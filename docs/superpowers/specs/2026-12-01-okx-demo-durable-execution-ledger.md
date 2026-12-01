@@ -13,7 +13,7 @@ Status: Draft, Preview-only. This document does not authorize order submission.
 
 ## Single atomic owner and scope identity
 
-All intents and account-wide controls for one OKX Demo account + product/risk scope MUST be owned by exactly one named Durable Object instance. Resolve the object using one stable, versioned, deterministic name derived from a non-secret account-scope identifier; never create one object per intent, instrument, browser session, or request. The object must verify the supplied scope key against its configured scope before every operation. It is the sole authority for intent IDs, approval IDs, client order IDs, aggregate risk reservations, and entry-freeze state.
+All intents and account-wide controls for one OKX Demo account + product/risk scope MUST be owned by exactly one named Durable Object instance. Resolve the object using one stable, versioned, deterministic name derived from a non-secret account-scope identifier; never create one object per intent, instrument, browser session, or request. The object must verify the supplied scope key against its configured scope before every operation. It is the sole authority for intent IDs, approval IDs, client order IDs, aggregate risk reservations, and entry-freeze state. Approval and rejection RPCs must independently verify the Cloudflare Access JWT against a pinned team issuer/JWKS URI, the exact application audience, and a configured reviewer email allowlist inside the Durable Object; caller-supplied reviewer identities are ignored. Missing Access configuration or unavailable/invalid JWKS fails closed.
 
 No other Durable Object instance may accept or submit an intent for that scope. Any future multi-account design must define one serialized owner per account/risk scope and explicit cross-scope aggregation before it is enabled. Namespace-wide uniqueness must not be assumed: SQLite uniqueness and transactions apply only inside one object instance.
 
@@ -96,7 +96,7 @@ The signer remains fixed to `POST /api/v5/trade/order`; the client must use the 
 ## Required tests before integration
 
 1. Restart persistence for intent, approval, reservations, freeze state, event history, and exchange observations.
-2. Concurrent approvals: exactly one succeeds.
+2. Concurrent approvals: exactly one succeeds; invalid, expired, wrong-audience, wrong-issuer, non-allowlisted, or unverifiable Cloudflare Access JWTs cannot approve or reject, including through direct Durable Object RPC.
 3. Expiry while waiting for the SQLite transaction lock.
 4. Fingerprint mutation between proposal, approval, and submission is rejected.
 5. Duplicate approval and submission idempotency keys are rejected or return the exact original result without a second write; expired approvals transition to `EXPIRED` and release reservations atomically.
