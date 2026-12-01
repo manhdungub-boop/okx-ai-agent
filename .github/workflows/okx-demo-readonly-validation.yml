@@ -17,6 +17,9 @@ concurrency:
 
 jobs:
   validate-demo-readonly:
+    # The Preview environment contains Demo-only API credentials.
+    # Manual dispatch from any other ref must skip before secrets are exposed.
+    if: github.ref == 'refs/heads/preview/demo-execution-ledger-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: preview
