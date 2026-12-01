@@ -12,7 +12,7 @@ function strategyMetrics(x,now,maxAgeMs){
  for(const k of ["dailyRealizedLossUsdt","weeklyRealizedLossUsdt","strategyDrawdownUsdt"]){
   if(typeof x[k]!=="number"||!Number.isFinite(x[k])||x[k]<0)fail("STRATEGY_RISK_METRICS_INVALID");
  }
- return {dailyRealizedLossUsdt:x.dailyRealizedLossUsdt,weeklyRealizedLossUsdt:x.weeklyRealizedLossUsdt,strategyDrawdownUsdt:x.strategyDrawdownUsdt};
+ return {dailyRealizedLossUsdt:x.dailyRealizedLossUsdt,weeklyRealizedLossUsdt:x.weeklyRealizedLossUsdt,strategyDrawdownUsdt:x.strategyDrawdownUsdt,currentEquityUsdt:x.currentEquityUsdt,equitySnapshotAt:x.equitySnapshotAt};
 }
 function positionSignature(rows){
  const active=rows.filter(row=>row&&Number(row.pos)!==0).map(row=>{
@@ -62,6 +62,8 @@ export function createOkxDemoRiskStateProvider({mode,accountClient,publicClient,
    marketSnapshots[instId]=marketSnapshot;
   }));
   const reconciled=buildOkxDemoFuturesRiskState({mode,balance,positions,accountConfig, instruments,marketSnapshots,now,maxMarketDataAgeMs,maxLeverage});
-  return Object.freeze({...reconciled,...strategyMetrics(await getStrategyRiskMetrics(),clock(),maxAccountSnapshotAgeMs),accountSnapshotTimestamp:snapshotTimestamp});
+  const strategy=strategyMetrics(await getStrategyRiskMetrics(),clock(),maxAccountSnapshotAgeMs);
+  if(Math.abs(strategy.currentEquityUsdt-reconciled.equityUsdt)>1e-8)fail("STRATEGY_EQUITY_DOES_NOT_MATCH_OKX_ACCOUNT");
+  return Object.freeze({...reconciled,...strategy,accountSnapshotTimestamp:snapshotTimestamp});
  };
 }
