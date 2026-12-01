@@ -14,11 +14,11 @@ const riskState=(overrides={})=>({
  mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",
  accountSnapshotTimestamp:now,openPositions:[],positionRisk:[],...overrides
 });
-function setup({order,algo=[],history=[],state=riskState(),orderRows=[order]}={}){
+function setup({order,algo=[],history=[],state=riskState(),orderRows=[order],recordedState=null,recordedFrozen=false}={}){
  const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0};
  const ledger={
   async getIntent(){return {intent_id:"intent-1",state:"UNKNOWN",proposal};},
-  async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",state:input.observation.state,scopeFrozen:false};},
+  async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",state:recordedState||input.observation.state,scopeFrozen:recordedFrozen};},
   async freezeScope(input){calls.frozen.push(input);return {frozen:true};},
   async deferReconciliation(input){calls.deferred.push(input);return {nextReconcileAt:input.now+input.retryAfterMs};}
  };
@@ -108,6 +108,19 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
  assert.equal(observation.reconciledFilledNotionalUsdt,0);
  assert.equal(observation.exchangeOrderUpdatedAt,now-1000);
  assert.equal(observation.accountSnapshotAt,now-1500);
+});
+
+test("a ledger freeze after unresolved flat-position reconciliation is surfaced as attention required",async()=>{
+ const {reconciler,calls}=setup({
+  order:{...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000"},
+  recordedState:"PROTECTION_FAILED",recordedFrozen:true
+ });
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(calls.recorded.length,1);
+ assert.equal(calls.recorded[0].observation.positionReconciled,false);
+ assert.equal(result.status,"ATTENTION_REQUIRED");
+ assert.equal(result.state,"PROTECTION_FAILED");
+ assert.equal(result.scopeFrozen,true);
 });
 
 test("unattributed full-close history cannot prove this intent's position is flat",async()=>{
