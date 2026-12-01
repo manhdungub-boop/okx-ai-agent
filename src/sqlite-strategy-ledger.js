@@ -29,10 +29,12 @@ export class SqliteStrategyLedger {
     this.#db = new DatabaseSync(filename);
     this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.#db.exec(migrationSql);
-    const recoveryColumns = this.#db.prepare("PRAGMA table_info(demo_history_recovery_attestations)").all();
-    if (!recoveryColumns.some(column => column.name === "recovered_rows")) {
-      this.#db.exec(recoveryCountsMigration);
-    }
+    this.#transaction(() => {
+      const recoveryColumns = this.#db.prepare("PRAGMA table_info(demo_history_recovery_attestations)").all();
+      if (!recoveryColumns.some(column => column.name === "recovered_rows")) {
+        this.#db.exec(recoveryCountsMigration);
+      }
+    });
   }
 
   close() { this.#db.close(); }
