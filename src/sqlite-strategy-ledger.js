@@ -487,7 +487,7 @@ export class SqliteStrategyLedger {
       // Replay from the oldest bill reached by the completed legacy scan.
       // Idempotent event keys make this conservative baseline safe.
       const baseline=this.#db.prepare("SELECT cursor_bill_id FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey)?.cursor_bill_id??"0";
-      if(!/^\\d{1,24}$/.test(baseline)) throw new Error("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
+      if(!/^\d{1,24}$/.test(baseline)) throw new Error("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
       this.#db.prepare("INSERT INTO strategy_import_baseline_high_water(stream_key,bill_id) VALUES(?,?)").run(streamKey,baseline);
       return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
     });
