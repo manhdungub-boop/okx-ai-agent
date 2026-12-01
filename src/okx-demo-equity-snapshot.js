@@ -40,7 +40,8 @@ export async function syncOkxDemoEquitySnapshot({
   const equityUsdt = Number(rows[0].eq);
   if (!Number.isFinite(equityUsdt) || equityUsdt <= 0) fail("USDT_EQUITY_INVALID");
 
-  const baselineSourceRef=String(accountSnapshotTimestamp);\n  const observationSourceRef=String(accountSnapshotTimestamp)+":"+String(observedAt);
+  const baselineSourceRef=String(accountSnapshotTimestamp);
+  const observationSourceRef=String(accountSnapshotTimestamp)+":"+String(observedAt);
   const baselineMethods=typeof ledger.getInitialEquityBaseline==="function"&&
     typeof ledger.recordInitialEquityBaseline==="function";
   if((typeof ledger.getInitialEquityBaseline==="function")!==(typeof ledger.recordInitialEquityBaseline==="function")) {
