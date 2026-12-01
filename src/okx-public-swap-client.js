@@ -36,10 +36,10 @@ async function requestJson(fetchImpl, path, timeoutMs) {
     }
     const type = response.headers?.get?.("content-type") ?? "";
     if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(type)) fail("OKX_PUBLIC_CONTENT_TYPE_INVALID");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > MAX_RESPONSE_BYTES) fail("OKX_PUBLIC_RESPONSE_TOO_LARGE");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_PUBLIC_RESPONSE_TOO_LARGE");
     let body;
-    try { body = JSON.parse(bytes.toString("utf8")); }
+    try { body = JSON.parse(new TextDecoder().decode(bytes)); }
     catch { fail("OKX_PUBLIC_JSON_INVALID"); }
     if (!body || body.code !== "0" || !Array.isArray(body.data)) fail("OKX_PUBLIC_API_ERROR");
     return body.data;
