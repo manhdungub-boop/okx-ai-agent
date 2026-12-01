@@ -138,9 +138,11 @@ export class OkxDemoExecutionLedger {
     for (const item of abandoned) {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,next_reconcile_at=? WHERE intent_id=? AND state=?",
         STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
+      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+        this.scopeId,"ABANDONED_SUBMISSION_RECOVERED_AS_UNKNOWN",now);
       this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
         actor:"durable-restart-recovery",fingerprint:item.fingerprint,
-        details:{reason:"submission_outcome_not_persisted_no_retry"}});
+        details:{reason:"submission_outcome_not_persisted_no_retry",scopeFrozen:true}});
     }
     return abandoned.length;
   }
@@ -157,7 +159,7 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
         "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
       )).map(row=>Object.freeze({
@@ -389,7 +391,7 @@ export class OkxDemoExecutionLedger {
         PARTIALLY_FILLED: ["PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"],
         PARTIALLY_FILLED_UNPROTECTED: ["PARTIALLY_FILLED_UNPROTECTED","PARTIALLY_FILLED","FILLED","CANCELED","PROTECTION_FAILED"],
         PROTECTION_FAILED: ["PROTECTION_FAILED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED"],
-        FILLED: ["FILLED"], CANCELED: ["CANCELED"], REJECTED: ["REJECTED"]
+        FILLED: ["FILLED","PROTECTION_FAILED"], CANCELED: ["CANCELED","PROTECTION_FAILED"], REJECTED: ["REJECTED"]
       };
       if (!transitions[row.state]?.includes(observation.state)) fail("INVALID_RECONCILIATION_TRANSITION");
       const cumulativeUnits = moneyUnits(observation.cumulativeFilledNotionalUsdt);
@@ -447,7 +449,7 @@ export class OkxDemoExecutionLedger {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=?,next_reconcile_at=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
         observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,
-        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || this.#frozen(sql)?.frozen===1) ? now+5000 : null,intentId);
+        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || positionNotional>0 || this.#frozen(sql)?.frozen===1) ? now+5000 : null,intentId);
       if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) ||
           !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
