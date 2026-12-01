@@ -38,6 +38,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   recordReconciliation(x){calls.push(["reconcile",x]);return {ok:true};}
   getIntent(x){return x;}
   getEvents(x){return [x];}
+  getReconciliations(x){return [{observationId:x}];}
   getFreeze(){return {frozen:false};}
  }
  const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b"};
@@ -49,6 +50,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.deepEqual(await instance.claimSubmission({intentId:"i"}),{claimed:true});
  assert.equal(await instance.getIntent("i"),"i");
  assert.deepEqual(await instance.getEvents("i"),["i"]);
+ assert.deepEqual(await instance.getReconciliations("i"),[{observationId:"i"}]);
  assert.deepEqual(await instance.getFreeze(),{frozen:false});
  assert.throws(()=>new Rpc(ctx,{}),/INVALID_EXECUTION_SCOPE/);
 });
