@@ -157,7 +157,7 @@ test("acknowledged unfilled parent does not freeze merely because attached TP/SL
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const ack=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0",
+   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0",
    cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:false,parentTerminal:false,positionReconciled:false
   }});
@@ -175,14 +175,14 @@ test("unprotected partial fill freezes the whole scope until terminal position a
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const partial=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.2",
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.2",
    cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:16,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:false,parentTerminal:false,positionReconciled:false
   }});
   assert.equal(partial.state,S.PARTIALLY_FILLED_UNPROTECTED);
   assert.equal(partial.scopeFrozen,true);
   const terminal=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
-   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"0.2",
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"0.2",
    cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:4,
    protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
@@ -205,7 +205,7 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const rec=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
    cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5.5,reconciledFilledNotionalUsdt:5,
    protectionVerified:true,parentTerminal:false,positionReconciled:true
   }});
@@ -228,7 +228,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const filled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"1",
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"1",
    cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:true,parentTerminal:true,positionReconciled:false
   }});
@@ -237,7 +237,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,20);
   await assert.rejects(()=>prepared(ledger,{intentId:"intent-next",instrumentId:"ETH-USDT-SWAP",notionalUsdt:31,clientOrderId:"cl-next",algoClientOrderId:"algo-next"}),/AGGREGATE_EXPOSURE_LIMIT/);
   const settled=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
-   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"1",
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"1",
    cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,
    protectionVerified:true,parentTerminal:true,positionReconciled:true
   }});
@@ -256,13 +256,13 @@ test("terminal canceled partial fill remains reserved until position snapshot in
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const canceled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
    cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:true,parentTerminal:true,positionReconciled:false
   }});
   assert.equal(canceled.reservedNotionalUsdt,5);
   const flat=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
-   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"0.25",
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"0.25",
    cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:5,
    protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
@@ -354,19 +354,19 @@ test("rejects stale position snapshots and regressing cumulative fills",async()=
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now-20000,
+   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now-20000,
    filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,
    positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:false,
    protectionVerified:false,parentTerminal:false
   }}),/RECONCILIATION_OBSERVATION_STALE/);
   ledger.recordReconciliation({intentId:"intent-1",now,observation:{
-   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,
    filledSize:"0.5",cumulativeFilledNotionalUsdt:10,remainingOrderNotionalUsdt:10,
    positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:false,
    protectionVerified:false,parentTerminal:false
   }});
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
-   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,
    filledSize:"0.4",cumulativeFilledNotionalUsdt:8,remainingOrderNotionalUsdt:12,
    positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:false,
    protectionVerified:false,parentTerminal:false
