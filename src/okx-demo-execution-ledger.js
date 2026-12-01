@@ -218,7 +218,12 @@ export class OkxDemoExecutionLedger {
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
     return this.#tx(sql => {
-      this.#expireDue(sql, now);
+      const committedAt = this.clock();
+      if (!integer(committedAt)) fail("INVALID_LEDGER_CLOCK");
+      if (expiresAt <= committedAt) fail("EXECUTION_INTENT_EXPIRED");
+      if (committedAt - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
+          snapshot.observedAt > committedAt) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
+      this.#expireDue(sql, committedAt);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
       const open = snapshot.openPositions;
@@ -246,8 +251,8 @@ export class OkxDemoExecutionLedger {
       const proposalUnits = moneyUnits(canonical.notionalUsdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
       if (proposalUnits === null || proposalUnits <= 0 || maxExposureUnits === null || exposureUnits + proposalUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
       sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,risk_snapshot_json,risk_policy_json,instrument_id,notional_usdt,reserved_notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,now,expiresAt);
-      this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
+        intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,committedAt,expiresAt);
+      this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now:committedAt,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
       return Object.freeze({intentId,fingerprint,state:STATES.AWAITING_APPROVAL,expiresAt});
     });
   }
@@ -304,6 +309,13 @@ export class OkxDemoExecutionLedger {
       if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
+      const latestReconciledSnapshot = rows(sql.exec(
+        "SELECT MAX(CAST(json_extract(observation_json,'$.accountSnapshotAt') AS INTEGER)) AS observed_at FROM okx_demo_execution_reconciliations WHERE scope_id=?",
+        this.scopeId
+      ))[0]?.observed_at;
+      if (Number.isSafeInteger(latestReconciledSnapshot) && reconciledState.observedAt <= latestReconciledSnapshot) {
+        fail("RISK_SNAPSHOT_PRECEDES_LEDGER_RECONCILIATION");
+      }
       const approvedPolicy = JSON.parse(row.risk_policy_json);
       if (JSON.stringify(canonicalize(policy)) !== JSON.stringify(approvedPolicy)) {
         fail("RISK_POLICY_CHANGED_AFTER_APPROVAL");
