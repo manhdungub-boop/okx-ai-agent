@@ -7,7 +7,7 @@ const parent={instType:"SWAP",instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ord
  tdMode:"isolated",side:"buy",posSide:"net",sz:"1",accFillSz:"1",avgPx:"50000",
  attachAlgoOrds:[{attachAlgoClOrdId:"demoProtect0001",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",slTriggerPx:"49000.0",slTriggerPxType:"mark"}],uTime:"1800000000000"};
 const algo={instType:"SWAP",instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",algoId:"algo-123",state:"live",
- tdMode:"isolated",side:"buy",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
+ tdMode:"isolated",side:"sell",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
  slTriggerPx:"49000.0",slTriggerPxType:"mark",slOrdPx:"-1",uTime:"1800000000000"};
 function response(data){return {status:200,ok:true,headers:{get:n=>n==="content-type"?"application/json":null},async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data})).buffer;}};}
 function clientFor(responses){
@@ -30,6 +30,16 @@ test("queries parent and attached algo read-only, verifies live mark-price TP/SL
   "/api/v5/trade/order-algo?algoClOrdId=demoProtect0001"
  ]);
 });
+test("rejects triggered algos and same-side algos as active protection",async()=>{
+ for(const changed of [{...algo,state:"effective"},{...algo,side:"buy"}]){
+  const {client}=clientFor([[parent],[changed]]);
+  const order=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
+  const result=await client.reconcileProtection({proposal,order});
+  assert.equal(result.protectionStatus,"MISMATCH");
+  assert.equal(result.protectionVerified,false);
+ }
+});
+
 test("does not treat a partially filled parent as protected before full fill",async()=>{
  const partial={...parent,state:"partially_filled",accFillSz:"0.5"};
  const {client,paths}=clientFor([[partial]]);
