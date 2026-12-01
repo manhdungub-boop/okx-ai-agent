@@ -144,8 +144,11 @@ export function createOkxDemoHistoryRecoveryService({
            validation.rowCount!==prior.rowCount||principal.subject!==prior.reviewerSubject||
            value.streamKey!==prior.streamKey)
           fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        if (!Number.isSafeInteger(prior.recoveredRows) || prior.recoveredRows < 0) {
+          fail("RECOVERY_REPLAY_LEGACY_COUNTS_UNAVAILABLE");
+        }
         return Object.freeze({attestationId:prior.attestationId,duplicate:true,status:"COMPLETE",
-          streamKey:prior.streamKey,recoveredRows:prior.rowCount,
+          streamKey:prior.streamKey,recoveredRows:prior.recoveredRows,evidenceRows:prior.rowCount,
           reviewerSubject:prior.reviewerSubject,committedAt:prior.committedAt});
       }
 
