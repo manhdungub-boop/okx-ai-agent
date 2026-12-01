@@ -33,6 +33,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   constructor(ctx,config){calls.push(["ledger",ctx,config]);}
   createIntent(x){calls.push(["createIntent",x]);return {ok:true};}
   approveIntent(x){calls.push(["approveIntent",x]);return {approved:true};}
+  rejectIntent(x){calls.push(["rejectIntent",x]);return {rejected:true};}
   claimSubmission(x){calls.push(["claimSubmission",x]);return {claimed:true};}
   recordSubmissionOutcome(x){calls.push(["outcome",x]);return {ok:true};}
   recordReconciliation(x){calls.push(["reconcile",x]);return {ok:true};}
@@ -47,6 +48,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.deepEqual(calls.slice(0,2),[["base",ctx,env],["ledger",ctx,{scopeId:"scope-b",cryptoProvider:globalThis.crypto}]]);
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
  assert.deepEqual(await instance.approveIntent({intentId:"i"}),{approved:true});
+ assert.deepEqual(await instance.rejectIntent({intentId:"i"}),{rejected:true});
  assert.deepEqual(await instance.claimSubmission({intentId:"i"}),{claimed:true});
  assert.equal(await instance.getIntent("i"),"i");
  assert.deepEqual(await instance.getEvents("i"),["i"]);
