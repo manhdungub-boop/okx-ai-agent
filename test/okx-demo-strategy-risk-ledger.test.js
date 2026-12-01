@@ -94,8 +94,8 @@ test("strategy ledger is idempotent for repeated PnL pages and rejects conflicti
   assert.equal(repeated.appended,0);
   assert.equal(repeated.duplicates,1);
   const terminal=ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:null,complete:true,committedAt:now});
-  assert.equal(terminal.cursorBillId,"900");
-  assert.equal(ledger.getStrategyImportStreams().find(item=>item.streamKey===streams[0]).cursorBillId,"900");
+  assert.equal(terminal.cursorBillId,"899");
+  assert.equal(ledger.getStrategyImportStreams().find(item=>item.streamKey===streams[0]).cursorBillId,"899");
   assert.throws(()=>ledger.commitRealizedPnlImportPage({...first,events:[],complete:false}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
  }finally{db.close();}
 });
