@@ -57,8 +57,9 @@ export function createGoogleReviewerAuthenticator({
 
   let cachedJwks = null;
   let cachedUntil = 0;
-  async function getJwks(now) {
-    if (cachedJwks && now < cachedUntil) return cachedJwks;
+  let lastUnknownKidRefreshAt = -Infinity;
+  async function getJwks(now, forceRefresh = false) {
+    if (!forceRefresh && cachedJwks && now < cachedUntil) return cachedJwks;
     const response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
       method: "GET", redirect: "error", headers: { accept: "application/json" }
     });
@@ -96,8 +97,16 @@ export function createGoogleReviewerAuthenticator({
     const nowMs = clock();
     if (!Number.isFinite(nowMs) || nowMs <= 0) fail("INVALID_GOOGLE_OIDC_CLOCK");
     const now = Math.floor(nowMs / 1000);
-    const jwks = await getJwks(nowMs);
-    const matching = jwks.keys.filter(key => key?.kid === header.kid);
+    const hadFreshCache = !!cachedJwks && nowMs < cachedUntil;
+    let jwks = await getJwks(nowMs);
+    let matching = jwks.keys.filter(key => key?.kid === header.kid);
+    // Google may rotate signing keys before the cached set expires. Refresh
+    // once for an unfamiliar kid, with a cooldown to bound attacker-driven fetches.
+    if (matching.length === 0 && hadFreshCache && nowMs - lastUnknownKidRefreshAt >= 30000) {
+      lastUnknownKidRefreshAt = nowMs;
+      jwks = await getJwks(nowMs, true);
+      matching = jwks.keys.filter(key => key?.kid === header.kid);
+    }
     if (matching.length !== 1 || !validJwk(matching[0], header.kid)) return null;
 
     let publicKey;
