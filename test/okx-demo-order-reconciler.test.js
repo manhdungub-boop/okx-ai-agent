@@ -5,7 +5,7 @@ import { createOkxDemoOrderReconciler } from "../src/okx-demo-order-reconciler.j
 const now=1800000000000;
 const proposal={
  mode:"demo",product:"SWAP",instrumentId:"BTC-USDT-SWAP",direction:"long",side:"long",
- clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",
+ clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",posSide:"net",
  contractValue:"0.0001",sz:"1",px:"50000",
  tpTriggerPx:"52000",slTriggerPx:"49000"
 };
@@ -15,16 +15,17 @@ const riskState=(overrides={})=>({
  accountSnapshotTimestamp:now,openPositions:[],positionRisk:[],...overrides
 });
 function setup({order,algo=[],history=[],state=riskState(),orderRows=[order]}={}){
- const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0};
+ const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0,algoLookups:0};
  const ledger={
   async getIntent(){return {intent_id:"intent-1",state:"UNKNOWN",proposal};},
-  async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",state:input.observation.state,scopeFrozen:false};},
+  async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",
+   state:arguments[0]?.observation?.state,scopeFrozen:false};},
   async freezeScope(input){calls.frozen.push(input);return {frozen:true};},
   async deferReconciliation(input){calls.deferred.push(input);return {nextReconcileAt:input.now+input.retryAfterMs};}
  };
  const accountClient={
   async getOrderByClientId(instId,clOrdId){assert.equal(instId,proposal.instrumentId);assert.equal(clOrdId,proposal.clientOrderId);return tagged(orderRows);},
-  async getAlgoOrderByClientId(id){assert.equal(id,proposal.algoClientOrderId);return tagged(algo);},
+  async getAlgoOrderByClientId(id){calls.algoLookups++;assert.equal(id,proposal.algoClientOrderId);return tagged(algo);},
   async getPositionsHistory(instId){assert.equal(instId,proposal.instrumentId);calls.historyLookups=(calls.historyLookups||0)+1;return tagged(history);}
  };
  const reconciler=createOkxDemoOrderReconciler({
@@ -34,11 +35,12 @@ function setup({order,algo=[],history=[],state=riskState(),orderRows=[order]}={}
  return {reconciler,calls};
 }
 const liveOrder={instId:proposal.instrumentId,clOrdId:proposal.clientOrderId,ordId:"ord-1",
- side:"buy",tdMode:"isolated",ordType:"limit",sz:"1",px:"50000",accFillSz:"0",avgPx:"0",state:"live",
+ side:"buy",posSide:"net",tdMode:"isolated",ordType:"limit",sz:"1",px:"50000",accFillSz:"0",avgPx:"0",state:"live",
  cTime:String(now-2000),uTime:String(now-1000)};
 const filledOrder={...liveOrder,accFillSz:"1",avgPx:"50000",state:"filled"};
-const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"effective",
- sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
+const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"live",
+ side:"sell",posSide:"net",tdMode:"isolated",sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",
+ tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
 
 test("reconciles a filled order and verifies protection against a fresh position snapshot",async()=>{
  const {reconciler,calls}=setup({
@@ -72,6 +74,28 @@ test("matches equivalent TP SL decimal representations returned by OKX",async()=
  assert.equal(calls.frozen.length,0);
 });
 
+test("triggered effective TP/SL is not treated as active protection",async()=>{
+ const {reconciler,calls}=setup({order:filledOrder,algo:[{...liveAlgo,state:"effective"}],state:riskState({
+  openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:5,marginUsdt:2.5}],
+  positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:1}]
+ })});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ assert.equal(calls.recorded[0].observation.protectionVerified,false);
+ assert.equal(calls.algoLookups,1);
+});
+
+test("protective algo must close the opposite side and match the parent position side",async()=>{
+ for(const algo of [{...liveAlgo,side:"buy"},{...liveAlgo,posSide:"short"}]){
+  const {reconciler,calls}=setup({order:filledOrder,algo:[algo],state:riskState({
+   openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:5,marginUsdt:2.5}],
+   positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:1}]
+  })});
+  await reconciler.reconcileIntent("intent-1");
+  assert.equal(calls.recorded[0].observation.protectionVerified,false);
+ }
+});
+
 test("acknowledged unfilled parent remains reserved without false TP/SL failure",async()=>{
  const {reconciler,calls}=setup({order:liveOrder,algo:[]});
  const result=await reconciler.reconcileIntent("intent-1");
@@ -83,6 +107,7 @@ test("acknowledged unfilled parent remains reserved without false TP/SL failure"
  assert.equal(observation.protectionVerified,false);
  assert.equal(observation.positionReconciled,true);
  assert.equal(calls.frozen.length,0);
+ assert.equal(calls.algoLookups,0);
 });
 
 test("reconciles a partially reduced same-side position when the remaining quantity stays protected",async()=>{
@@ -119,6 +144,7 @@ test("partial fill without active protection is recorded for fail-closed freeze"
  assert.equal(observation.remainingOrderNotionalUsdt,3);
  assert.equal(observation.positionReconciled,true);
  assert.equal(observation.protectionVerified,false);
+ assert.equal(calls.algoLookups,0);
 });
 
 
