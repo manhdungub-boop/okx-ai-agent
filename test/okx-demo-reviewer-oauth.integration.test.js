@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/okx-demo-worker.js";
+import { createGoogleReviewerOAuthHandler } from "../src/google-reviewer-oauth-handler.js";
 import { createOkxDemoExecutionLedgerRpcClass } from "../src/okx-demo-execution-durable-object.js";
 
 const ORIGIN = "https://preview.example.test";
@@ -124,6 +125,64 @@ async function callWorker(h, request) {
   try { return await worker.fetch(request, h.env); }
   finally { globalThis.fetch = previousFetch; }
 }
+
+
+test("real OAuth handler and SQLite Durable Object allow exactly one concurrent callback, repeatedly", async () => {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const db = new DatabaseSync(":memory:");
+    const Rpc = createOkxDemoExecutionLedgerRpcClass(class { constructor() {} }, IntegrationLedger);
+    const durableObject = new Rpc(
+      { storage: sqliteStorage(db) },
+      { OKX_DEMO_EXECUTION_SCOPE_ID: "oauth-race-scope-" + attempt,
+        GOOGLE_REVIEWER_SUBJECTS: "integration-reviewer-subject" }
+    );
+    let exchanges = 0;
+    const oauth = createGoogleReviewerOAuthHandler({
+      env: {
+        OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
+        GOOGLE_OAUTH_CLIENT_ID: "preview-client-id.apps.googleusercontent.com",
+        GOOGLE_OAUTH_CLIENT_SECRET: "preview-client-secret-not-real"
+      },
+      executionLedger: durableObject,
+      authenticateGoogle: async (request, { expectedNonce } = {}) => {
+        assert.equal(request.headers.get("authorization"), "Bearer signed-id-token");
+        assert.match(expectedNonce, /^[A-Za-z0-9._~-]{16,256}$/);
+        return { subject: "integration-reviewer-subject", roles: ["reviewer"] };
+      },
+      fetchImpl: async url => {
+        assert.equal(url, "https://oauth2.googleapis.com/token");
+        exchanges++;
+        return new Response(JSON.stringify({ id_token: "signed-id-token" }), {
+          status: 200, headers: { "content-type": "application/json" }
+        });
+      },
+      cryptoProvider: globalThis.crypto,
+      clock: () => 1_800_000_000_000 + attempt
+    });
+    const started = await oauth(new Request(ORIGIN + "/auth/google/start"));
+    const location = new URL(started.headers.get("location"));
+    const txCookie = (started.headers.get("set-cookie") || "").match(/__Host-okx_oauth_tx=([^;]+)/)?.[1];
+    assert.ok(txCookie);
+    const callbackUrl = ORIGIN + "/auth/google/callback?code=auth-code&state=" +
+      encodeURIComponent(location.searchParams.get("state"));
+    const callbackRequest = () => new Request(callbackUrl, {
+      headers: { cookie: "__Host-okx_oauth_tx=" + txCookie }
+    });
+    const responses = await Promise.all([oauth(callbackRequest()), oauth(callbackRequest())]);
+    assert.deepEqual(responses.map(response => response.status).sort(), [302, 400]);
+    assert.equal(exchanges, 1);
+    const success = responses.find(response => response.status === 302);
+    const sessionSecret = (success.headers.get("set-cookie") || "")
+      .match(/__Host-okx_reviewer_session=([^;]+)/)?.[1];
+    assert.ok(sessionSecret);
+    const sessionHash = await hashHex("okx-google-reviewer-session", sessionSecret);
+    const principal = await durableObject.resolveReviewerSession({
+      sessionHash, now: 1_800_000_000_000 + attempt
+    });
+    assert.equal(principal.subject, "integration-reviewer-subject");
+    db.close();
+  }
+});
 
 test("real Worker router rejects Bearer-only, missing-CSRF, wrong-Origin, expired and revoked sessions before approval", async () => {
   for (const mode of ["bearer", "missing-csrf", "wrong-csrf", "wrong-origin", "expired", "revoked"]) {
