@@ -47,6 +47,22 @@ test("allows only account snapshots and fixed read-only order/algo lookup paths"
   await assert.rejects(() => signer().signGet("https://openapi.okx.com/api/v5/account/balance"), /GET_PATH_NOT_ALLOWED/);
 });
 
+
+test("signs only fixed Demo fills and funding history GET queries with bounded numeric cursors",async()=>{
+ const s=signer();
+ const fills="/api/v5/trade/fills-history?instType=SWAP&instId=BTC-USDT-SWAP&limit=100&after=12345";
+ const funding="/api/v5/account/bills-archive?instType=SWAP&instId=ETH-USDT-SWAP&ccy=USDT&mgnMode=isolated&ctType=linear&type=8&limit=50&after=12345";
+ assert.equal((await s.signGet(fills))["x-simulated-trading"],"1");
+ assert.equal((await s.signGet(funding))["x-simulated-trading"],"1");
+ for(const bad of [
+  "/api/v5/trade/fills-history?instType=SWAP&instId=BTC-USDT-SWAP&limit=100&after=abc",
+  "/api/v5/trade/fills-history?instType=SWAP&instId=BTC-USDT-SWAP&limit=100&foo=bar",
+  "/api/v5/account/bills-archive?instType=SWAP&instId=BTC-USDT-SWAP&ccy=USDT&mgnMode=cross&ctType=linear&type=8&limit=100",
+  "/api/v5/account/bills-archive?instType=SWAP&instId=BTC-USDT-SWAP&ccy=USDT&mgnMode=isolated&ctType=linear&type=8&limit=100&after=1&after=2",
+  "/api/v5/trade/fills-history?instType=SWAP&instId=BTC-USDT-SWAP&limit=101"
+ ]) await assert.rejects(()=>s.signGet(bad),/GET_PATH_NOT_ALLOWED/);
+});
+
 test("fails closed for Live mode, non-read-only configuration, missing credentials and invalid clock", async () => {
   assert.throws(() => signer({ mode: "live" }), /DEMO_MODE_REQUIRED/);
   assert.throws(() => signer({ readOnly: false }), /READ_ONLY_MODE_REQUIRED/);
