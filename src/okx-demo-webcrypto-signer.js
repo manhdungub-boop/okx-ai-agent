@@ -8,8 +8,12 @@ function fail(code) { throw new Error(code); }
 function allowedGetPath(value) {
   if (ALLOWED_GET_PATHS.has(value)) return true;
   if (typeof value !== "string") return false;
-  return /^\/api\/v5\/trade\/order\\?instId=(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value) ||
-    /^\/api\/v5\/trade\/order-algo\\?algoClOrdId=[A-Za-z0-9]{1,32}$/.test(value);
+  const orderPrefix = "/api/v5/trade/order?instId=";
+  const algoPrefix = "/api/v5/trade/order-algo?algoClOrdId=";
+  return (value.startsWith(orderPrefix) &&
+      /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value.slice(orderPrefix.length))) ||
+    (value.startsWith(algoPrefix) &&
+      /^[A-Za-z0-9]{1,32}$/.test(value.slice(algoPrefix.length)));
 }
 function validSecret(value) { return typeof value === "string" && value.trim().length > 0; }
 
