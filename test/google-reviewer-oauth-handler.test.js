@@ -127,7 +127,8 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   const start = await startLogin(handler);
   const state = start.location.searchParams.get("state");
   const callback = await handler(new Request(
-    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state) +
+      "&scope=openid%20email&authuser=0&hd=example.test&prompt=consent&future_field=ignored",
     { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
   ));
   assert.equal(callback.status, 302);
