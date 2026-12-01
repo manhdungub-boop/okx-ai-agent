@@ -53,7 +53,10 @@ function mapOrderState(state) {
 function protectionMatches(algo,proposal,positionContracts) {
   if(!algo || !["live","effective"].includes(algo.state) ||
       algo.instId!==proposal.instrumentId || algo.algoClOrdId!==proposal.algoClientOrderId ||
-      algo.tpTriggerPx!==proposal.tpTriggerPx || algo.slTriggerPx!==proposal.slTriggerPx ||
+      typeof algo.tpTriggerPx!=="string" || typeof algo.slTriggerPx!=="string" ||
+      !DECIMAL.test(algo.tpTriggerPx) || !DECIMAL.test(algo.slTriggerPx) ||
+      compareDecimal(algo.tpTriggerPx,proposal.tpTriggerPx)!==0 ||
+      compareDecimal(algo.slTriggerPx,proposal.slTriggerPx)!==0 ||
       algo.tpTriggerPxType!=="mark" || algo.slTriggerPxType!=="mark" ||
       algo.tpOrdPx!=="-1" || algo.slOrdPx!=="-1" ||
       typeof algo.sz!=="string") return false;
