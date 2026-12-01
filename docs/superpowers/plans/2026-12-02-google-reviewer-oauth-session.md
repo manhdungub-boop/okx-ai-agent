@@ -92,6 +92,8 @@
 
 ### Task 4: Replace bearer browser auth with opaque session auth
 
+**Status:** Complete on Preview; exact-head CI run `46742693077` at `aeb72feb784b9329845ce4e76e3e1be18b42306a` passed 572/572 tests.
+
 **Files:**
 - Modify: `src/okx-demo-execution-http-handler.js`
 - Modify: `src/okx-demo-execution-runtime.js`
@@ -103,12 +105,14 @@
 - DO approval/rejection RPC receives a session secret only over internal DO RPC, resolves it independently, and derives subject/role from stored session state.
 - No browser approval route accepts a Bearer ID token after migration; do not silently fall back to the legacy bearer path.
 
-- [ ] Test missing/invalid/revoked/expired session, wrong Origin, missing/wrong CSRF, forged reviewer/role, and storage/RPC errors.
-- [ ] Verify every rejected auth/authorization case stops before approval, submit, or exchange order calls.
-- [ ] Implement migration and verify RED→GREEN; preserve unrelated read-only GET behavior only where explicitly specified.
-- [ ] Run all focused HTTP/runtime/DO tests.
+- [x] Test missing/invalid/revoked/expired session, wrong Origin, missing/wrong CSRF, forged reviewer/role, and storage/RPC errors.
+- [x] Verify every rejected auth/authorization case stops before approval, submit, or exchange order calls.
+- [x] Implement migration and verify RED→GREEN; preserve unrelated read-only GET behavior only where explicitly specified.
+- [x] Run all focused HTTP/runtime/DO tests.
 
 ### Task 5: Integrated Worker + actual Durable Object security tests
+
+**Status:** Partial. Real Worker routing, SQLite-backed DO session resolution, concurrent callback replay, and zero-order-POST auth-failure tests pass in run `46742693077`. Ambiguous order outcome integration and repeated race runs remain open.
 
 **Files:**
 - Create: `test/okx-demo-reviewer-oauth.integration.test.js`
@@ -118,8 +122,8 @@
 - Exercise the real Worker router and DO RPC boundary with deterministic test crypto and an instrumented exchange client.
 - Test helper exposes exchange POST count and can simulate timeout/ambiguous submission outcomes without network access.
 
-- [ ] Test simultaneous callbacks (exactly one success), wrong nonce, wrong subject, wrong origin, missing CSRF, revoked/expired session, and DO failure.
-- [ ] Assert zero exchange order POSTs for every authentication/authorization failure.
+- [x] Test simultaneous callbacks (exactly one success), wrong nonce, wrong subject, wrong origin, missing CSRF, revoked/expired session, and DO failure.
+- [x] Assert zero exchange order POSTs for every authentication/authorization failure.
 - [ ] Assert ambiguous order POST outcome is reconciled read-only and never retried (without enabling real order writes).
 - [ ] Run integration test repeatedly to detect race conditions.
 
