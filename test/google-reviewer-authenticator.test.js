@@ -112,17 +112,18 @@ test("rejects private RSA material in the pinned Google JWKS",async()=>{
 
 test("fails closed when Google's pinned JWKS endpoint is unavailable or malformed",async()=>{
  const {pair}=await fixture();
+ const jwt=await token(pair);
  const unavailable=createGoogleReviewerAuthenticator({
   clientId,allowedSubjects:["google-reviewer-subject"],
   fetchImpl:async()=>response({keys:[]},503),cryptoProvider,clock:()=>now
  });
- await assert.rejects(()=>unavailable(request(await token(pair))),/GOOGLE_JWKS_UNAVAILABLE/);
+ await assert.rejects(()=>unavailable(request(jwt)),/GOOGLE_JWKS_UNAVAILABLE/);
  const malformed=createGoogleReviewerAuthenticator({
   clientId,allowedSubjects:["google-reviewer-subject"],
   fetchImpl:async()=>new Response("not-json",{status:200,headers:{"content-type":"text/plain"}}),
   cryptoProvider,clock:()=>now
  });
- await assert.rejects(()=>malformed(request(await token(pair))),/GOOGLE_JWKS_CONTENT_TYPE_INVALID/);
+ await assert.rejects(()=>malformed(request(jwt)),/GOOGLE_JWKS_CONTENT_TYPE_INVALID/);
 });
 
 test("verified Google subject passes human approval gate and forwards ID token for durable re-verification",async()=>{
