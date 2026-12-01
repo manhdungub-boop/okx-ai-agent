@@ -593,7 +593,7 @@ test("legacy freeze backfill excludes intents that never reached submission",asy
   ledger.approveIntent({intentId:"submitted",fingerprint:submitted.result.fingerprint,
    confirmationPhrase:"APPROVE submitted",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"submitted",fingerprint:submitted.result.fingerprint,
-   reconciledState:{observedAt:now,openPositions:[]},policy,now});
+   reconciledState:{observedAt:now,openPositions:[]},policy:migrationRisk.policy,now});
   ledger.recordSubmissionOutcome({intentId:"submitted",outcome:"UNKNOWN",now});
   db.prepare("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?)")
    .run("demo-account-scope-1","LEGACY_FREEZE",now);
