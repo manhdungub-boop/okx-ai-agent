@@ -97,7 +97,7 @@ test("acknowledged unfilled parent does not freeze merely because attached TP/SL
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const ack=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,filledSize:"0",
-   cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,positionNotionalUsdt:0,
+   cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:false,parentTerminal:false,positionReconciled:false
   }});
   assert.equal(ack.state,"ACKNOWLEDGED");
@@ -115,14 +115,14 @@ test("unprotected partial fill freezes the whole scope until terminal position a
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const partial=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"0.2",
-   cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:16,positionNotionalUsdt:0,
+   cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:16,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:false,parentTerminal:false,positionReconciled:false
   }});
   assert.equal(partial.state,S.PARTIALLY_FILLED_UNPROTECTED);
   assert.equal(partial.scopeFrozen,true);
   const terminal=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
    verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"0.2",
-   cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:4,
    protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
   assert.equal(terminal.state,S.CANCELED);
@@ -145,7 +145,7 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const rec=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"0.25",
-   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5,
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5,reconciledFilledNotionalUsdt:5,
    protectionVerified:true,parentTerminal:false,positionReconciled:true
   }});
   assert.equal(rec.reservedNotionalUsdt,15);
@@ -168,7 +168,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const filled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"1",
-   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:true,parentTerminal:true,positionReconciled:false
   }});
   assert.equal(filled.state,"FILLED");
@@ -177,7 +177,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   await assert.rejects(()=>prepared(ledger,{intentId:"intent-next",instrumentId:"ETH-USDT-SWAP",notionalUsdt:31,clientOrderId:"cl-next",algoClientOrderId:"algo-next"}),/AGGREGATE_EXPOSURE_LIMIT/);
   const settled=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"1",
-   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,
    protectionVerified:true,parentTerminal:true,positionReconciled:true
   }});
   assert.equal(settled.reservedNotionalUsdt,0);
@@ -196,13 +196,13 @@ test("terminal canceled partial fill remains reserved until position snapshot in
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const canceled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now,filledSize:"0.25",
-   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
    protectionVerified:true,parentTerminal:true,positionReconciled:false
   }});
   assert.equal(canceled.reservedNotionalUsdt,5);
   const flat=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
    verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"0.25",
-   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:5,
    protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
   assert.equal(flat.reservedNotionalUsdt,0);
