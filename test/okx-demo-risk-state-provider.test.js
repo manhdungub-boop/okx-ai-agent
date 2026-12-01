@@ -63,3 +63,9 @@ test("requires fresh, trusted strategy equity snapshot before returning Demo ris
  const writable=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,readOnly:false}),clock:()=>now});
  await assert.rejects(()=>writable(),/STRATEGY_EQUITY_SNAPSHOT_UNTRUSTED_OR_STALE/);
 });
+
+test("fails closed when strategy-ledger equity differs from the current OKX Demo account equity",async()=>{
+ const c=clients();
+ const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,currentEquityUsdt:48.49}),clock:()=>now});
+ await assert.rejects(()=>p(),/STRATEGY_EQUITY_DOES_NOT_MATCH_OKX_ACCOUNT/);
+});
