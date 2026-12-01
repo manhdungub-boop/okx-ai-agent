@@ -108,11 +108,11 @@ export function createOkxDemoWorkerAccountClient({
       if(!row||row.instType!=="SWAP"||row.instId!==instId||
         typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||
         typeof row.tradeId!=="string"||!row.tradeId||
-        typeof row.fillTime!=="string"||!/^\\d{13}$/.test(row.fillTime)||
+        typeof row.fillTime!=="string"||!/^\d{13}$/.test(row.fillTime)||
         typeof row.fillPnl!=="string"||!row.fillPnl.trim()||!Number.isFinite(Number(row.fillPnl))||
         typeof row.fee!=="string"||!row.fee.trim()||!Number.isFinite(Number(row.fee))||
         row.feeCcy!=="USDT"||!["net","long","short"].includes(row.posSide)||
-        typeof row.subType!=="string"||!/^\\d+$/.test(row.subType))fail("OKX_DEMO_FILL_HISTORY_INVALID");
+        typeof row.subType!=="string"||!/^\d+$/.test(row.subType))fail("OKX_DEMO_FILL_HISTORY_INVALID");
     }
     return tagged(data);
   }
@@ -124,10 +124,10 @@ export function createOkxDemoWorkerAccountClient({
     for(const row of data) {
       if(!row||row.instType!=="SWAP"||row.instId!==instId||
         typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||
-        row.type!=="8"||typeof row.subType!=="string"||!/^\\d+$/.test(row.subType))fail("OKX_DEMO_FUNDING_HISTORY_INVALID");
+        row.type!=="8"||typeof row.subType!=="string"||!/^\d+$/.test(row.subType))fail("OKX_DEMO_FUNDING_HISTORY_INVALID");
       if(!["173","174"].includes(row.subType))continue;
       if(row.ccy!=="USDT"||row.mgnMode!=="isolated"||
-        typeof row.ts!=="string"||!/^\\d{13}$/.test(row.ts)||
+        typeof row.ts!=="string"||!/^\d{13}$/.test(row.ts)||
         typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg))||
         typeof row.pnl!=="string"||!row.pnl.trim()||!Number.isFinite(Number(row.pnl)))fail("OKX_DEMO_FUNDING_HISTORY_INVALID");
       const delta=Number(row.balChg);
