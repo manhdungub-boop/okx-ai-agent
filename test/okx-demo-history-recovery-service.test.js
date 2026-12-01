@@ -139,6 +139,29 @@ test("exact approval replay remains available for a second approved ticket after
  }finally{f.close();}
 });
 
+test("exact approval replay remains valid after a later history gap advances its lower bound",async()=>{
+ const f=fixture();try{
+  const first=f.service.prepare({manifest,evidenceBytes});
+  const second=f.service.prepare({manifest,evidenceBytes});
+  for(const ticket of [first,second]) await f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:first.ticketId,approvalIdempotencyKey:first.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const original=f.ledger.getIncrementalRefreshState.bind(f.ledger);
+  f.ledger.getIncrementalRefreshState=key=>({
+   ...original(key),status:"HISTORY_GAP",lastSuccessfulHighWaterBillId:"102",
+   targetHighWaterBillId:"102",inProgressAfterBillId:"103",cycleMaxBillId:"104",
+   cycleStartedAt:30,updatedAt:31,pagesCommitted:0,rowsCommitted:0
+  });
+  const replay=await f.service.approve({ticketId:second.ticketId,
+   approvalIdempotencyKey:second.approvalIdempotencyKey,manifest,evidenceBytes,
+   request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  assert.equal(replay.duplicate,true);
+  assert.equal(replay.approved,true);
+ }finally{f.close();}
+});
+
 test("approval replay rejects a ticket whose persisted approval key differs",async()=>{
  const f=fixture();try{
   const first=f.service.prepare({manifest,evidenceBytes});

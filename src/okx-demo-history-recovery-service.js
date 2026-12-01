@@ -140,7 +140,9 @@ export function createOkxDemoHistoryRecoveryService({
       try {
         value=prepareEvidence({manifest,evidenceBytes});
       } catch(error) {
-        if(error?.message!=="RECOVERY_GAP_STATE_REQUIRED") throw error;
+        // An already-approved exact ticket may be retried after another recovery
+        // advances the live gap watermark. Rebind only to this ticket's immutable
+        // expected state; new or unapproved tickets still surface the live error.
         const ticket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
         if(!ticket) throw error;
         if(ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
