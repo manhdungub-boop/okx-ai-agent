@@ -203,7 +203,7 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
-  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const rec=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
    cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5.5,reconciledFilledNotionalUsdt:5,
@@ -226,7 +226,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
-  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const filled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"1",
    cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
