@@ -21,6 +21,17 @@ const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const positiveDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value) && /[1-9]/.test(value);
+function compareDecimalStrings(a,b) {
+  const parse=value=>{
+    if(typeof value!=="string"||!/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value)) fail("INVALID_DECIMAL_STRING");
+    const [whole,fraction=""]=value.split(".");
+    return {units:BigInt(whole+fraction),scale:fraction.length};
+  };
+  const x=parse(a),y=parse(b),scale=Math.max(x.scale,y.scale);
+  const left=x.units*(10n**BigInt(scale-x.scale));
+  const right=y.units*(10n**BigInt(scale-y.scale));
+  return left<right?-1:left>right?1:0;
+}
 const moneyUnits = value => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
   const units = Math.round(value * 100000000);
@@ -302,7 +313,7 @@ export class OkxDemoExecutionLedger {
     const nonNegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
     if (!text(intentId) || !observation || observation.verified !== true ||
         !allowedStates.includes(observation.state) ||
-        !integer(observation.observedAt) || !integer(now) || observation.observedAt > now ||
+        !integer(observation.observedAt) || !integer(observation.accountSnapshotAt) || !integer(now) || observation.observedAt > now || observation.accountSnapshotAt > now ||
         typeof observation.protectionVerified !== "boolean" ||
         typeof observation.positionReconciled !== "boolean" ||
         typeof observation.parentTerminal !== "boolean" ||
@@ -318,7 +329,9 @@ export class OkxDemoExecutionLedger {
       const reconciliationPolicy = JSON.parse(row.risk_policy_json);
       const maxObservationAgeMs = reconciliationPolicy.maxSnapshotAgeMs ?? 15000;
       if (!Number.isSafeInteger(maxObservationAgeMs) || maxObservationAgeMs < 1 ||
-          now - observation.observedAt > maxObservationAgeMs) fail("RECONCILIATION_OBSERVATION_STALE");
+          now - observation.accountSnapshotAt > maxObservationAgeMs) fail("RECONCILIATION_OBSERVATION_STALE");
+      if (row.last_reconciled_at !== null && row.last_reconciled_at !== undefined &&
+          observation.observedAt <= row.last_reconciled_at) fail("RECONCILIATION_TIME_REGRESSION");
       if (observation.clOrdId !== row.client_order_id) fail("RECONCILIATION_CLIENT_ID_MISMATCH");
       const transitions = {
         UNKNOWN: allowedStates,
@@ -333,6 +346,21 @@ export class OkxDemoExecutionLedger {
       const remainingUnits = moneyUnits(observation.remainingOrderNotionalUsdt);
       const positionUnits = moneyUnits(observation.positionNotionalUsdt);
       const reconciledFilledUnits = moneyUnits(observation.reconciledFilledNotionalUsdt);
+      if (row.filled_size && compareDecimalStrings(observation.filledSize,row.filled_size)<0) {
+        fail("CUMULATIVE_FILL_SIZE_REGRESSION");
+      }
+      const previousObservation = rows(sql.exec(
+        "SELECT observation_json FROM okx_demo_execution_reconciliations WHERE scope_id=? AND intent_id=? ORDER BY observed_at DESC,observation_id DESC LIMIT 1",
+        this.scopeId,intentId
+      ))[0];
+      if (previousObservation) {
+        const previous = JSON.parse(previousObservation.observation_json);
+        if (observation.cumulativeFilledNotionalUsdt < previous.cumulativeFilledNotionalUsdt ||
+            observation.remainingOrderNotionalUsdt > previous.remainingOrderNotionalUsdt ||
+            observation.reconciledFilledNotionalUsdt < previous.reconciledFilledNotionalUsdt) {
+          fail("RECONCILIATION_EXPOSURE_REGRESSION");
+        }
+      }
       const approvedUnits = moneyUnits(row.notional_usdt);
       if (cumulativeUnits === null || remainingUnits === null || positionUnits === null || reconciledFilledUnits === null || approvedUnits === null ||
           cumulativeUnits + remainingUnits > approvedUnits ||
@@ -377,7 +405,7 @@ export class OkxDemoExecutionLedger {
       const observationId = this.cryptoProvider?.randomUUID?.();
       if (!text(observationId)) fail("SECURE_RANDOM_UNAVAILABLE");
       const observationJson = JSON.stringify({
-        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,
+        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,accountSnapshotAt:observation.accountSnapshotAt,
         filledSize:observation.filledSize,cumulativeFilledNotionalUsdt:cumulativeFilled,
         reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,
         remainingOrderNotionalUsdt:remainingOrder,positionNotionalUsdt:positionNotional,
