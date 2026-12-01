@@ -97,6 +97,15 @@ test("rejects duplicate IDs and non-descending records",()=>{
   replaceRecords(ascending,ascendingRows);expectFailure(ascending,"RECOVERY_ORDER_INVALID");
 });
 
+
+test("rejects UTF-8 BOM before parsing signed recovery evidence",()=>{
+ const f=fixture();
+ f.evidenceBytes=Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),f.evidenceBytes]);
+ f.manifest.evidence_sha256=hash(f.evidenceBytes);
+ resign(f);
+ expectFailure(f,"RECOVERY_EVIDENCE_BOM_NOT_ALLOWED");
+});
+
 test("rejects row count, evidence bytes, and bill ID digest tampering",()=>{
   const a=fixture();a.manifest.row_count=9;resign(a);expectFailure(a,"RECOVERY_ROW_COUNT_MISMATCH");
   const b=fixture();b.evidenceBytes=Buffer.from(b.evidenceBytes.toString()+" ");expectFailure(b,"RECOVERY_EVIDENCE_DIGEST_MISMATCH");
