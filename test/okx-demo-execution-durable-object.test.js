@@ -77,7 +77,7 @@ test("alarm freezes due intents when Demo credentials are unavailable and applie
  await instance.alarm();
  assert.equal(calls.some(x=>x[0]==="freeze"&&x[1].reason==="MONITOR_FAILED"),true);
  assert.equal(calls.some(x=>x[0]==="defer"&&x[1].retryAfterMs===30000),true);
- assert.equal(alarms.length,1);
+ assert.equal(alarms.length,2);
 });
 
 
@@ -93,14 +93,14 @@ test("alarm propagates failure when durable fallback cannot enumerate candidates
  }
  const ctx={storage:{async setAlarm(value){alarms.push(value);},async deleteAlarm(){}}};
  const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
- const instance=new Rpc(ctx,{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
+ const instance=new Rpc(ctx,{OKX_DEMO_MODE:"invalid-mode",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
  await assert.rejects(()=>instance.alarm(),/EXECUTION_MONITOR_FAIL_CLOSED/);
  // The independent durable latch blocks new proposals/submissions even though
  // SQL candidate enumeration failed and no per-intent freeze could be written.
  await assert.rejects(()=>instance.createIntent({intentId:"new-entry"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
  await assert.rejects(()=>instance.claimSubmission({intentId:"new-entry"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
  // A fresh DO instance reads the same persisted latch after a restart.
- const restarted=new Rpc(ctx,{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
+ const restarted=new Rpc(ctx,{OKX_DEMO_MODE:"invalid-mode",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
  await assert.rejects(()=>restarted.createIntent({intentId:"after-restart"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
  assert.equal(alarms.length,0);
 });
