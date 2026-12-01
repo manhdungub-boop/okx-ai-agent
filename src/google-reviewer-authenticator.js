@@ -64,7 +64,7 @@ export function createGoogleReviewerAuthenticator({
     });
     if (!response || response.status !== 200 || response.ok !== true) fail("GOOGLE_JWKS_UNAVAILABLE");
     const contentType = response.headers?.get?.("content-type") ?? "";
-    if (!/^application\\/(?:[a-z0-9.+-]+\\+)?json(?:\\s*;|$)/i.test(contentType)) fail("GOOGLE_JWKS_CONTENT_TYPE_INVALID");
+    if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("GOOGLE_JWKS_CONTENT_TYPE_INVALID");
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (!bytes.length || bytes.byteLength > MAX_JWKS_BYTES) fail("GOOGLE_JWKS_SIZE_INVALID");
     const parsed = parseObject(bytes);
