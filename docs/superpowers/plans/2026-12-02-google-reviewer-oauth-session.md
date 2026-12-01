@@ -86,7 +86,7 @@
 - Callback atomically consumes the transaction before code exchange, validates the ID token with the transaction nonce, and creates a server-side session.
 - Logout requires valid session + CSRF, revokes it, and clears the cookie idempotently.
 
-- [ ] Test fixed origin/callback, state and transaction-cookie binding, callback replay, nonce mismatch, unapproved subject, fixed return path, cookie flags/path, no-store/referrer policy, logout idempotency, and error redaction.
+- [x] Test fixed origin/callback, state and transaction-cookie binding, callback replay, nonce mismatch, unapproved subject, fixed return path, cookie flags/path, no-store/referrer policy, logout idempotency, and error redaction.
 - [x] Verify RED, implement handler and Worker routing, verify GREEN.
 - [x] Keep all auth responses no-store and fail closed on missing bindings/configuration.
 
@@ -112,7 +112,7 @@
 
 ### Task 5: Integrated Worker + actual Durable Object security tests
 
-**Status:** Complete on Preview. Exact final-head run `46744045042` at `f4c8e51229a298ad423215a9819ffaf07d2deee9` passed 574/574 tests, including real Worker–DO auth boundary, three repeated concurrent OAuth callback races against SQLite DO, and an instrumented ambiguous order POST followed by read-only reconciliation with exactly one POST.
+**Status:** Complete on Preview. Latest PR head `4cb513efab96c60197122a01a4e6976028b0f0b2`; PR description records exact-head CI run `46744892780` passing `npm run check`, `npm run check:ledger`, and 574/574 tests. Integrated tests cover real Worker–DO auth boundary, three repeated concurrent OAuth callback races against SQLite DO, and an instrumented ambiguous order POST followed by read-only reconciliation with exactly one POST.
 
 **Files:**
 - Create: `test/okx-demo-reviewer-oauth.integration.test.js`
@@ -129,15 +129,15 @@
 
 ### Task 6: Verification and release-gate evidence
 
-**Status:** Verification passed on final exact Preview head `f4c8e51229a298ad423215a9819ffaf07d2deee9` (CI run `46744045042`, 574/574). Independent security review and Cloudflare billing/quota gates remain open; this prevents release.
+**Status:** Latest recorded verification passed on Preview head `4cb513efab96c60197122a01a4e6976028b0f0b2` (CI run `46744892780`: `npm run check`, `npm run check:ledger`, and 574/574 tests). Independent security review and Cloudflare billing/quota gates remain open; this prevents release.
 
 **Files:**
 - Modify: `package.json` only if new syntax checks are needed.
 - Update: `docs/google-reviewer-oauth-pkce-session-contract.md` with implementation status and any deliberate deviations.
 - Update: Issue #65 with evidence.
 
-- [x] Run `npm run check`, `npm run check:ledger`, and `npm test`; run `46743508878` passed all three, 574/574 tests.
-- [x] Verify exact-head GitHub Actions CI for this Preview branch/PR (`46743508878`, exact head `a3777e2c4d1f0fd70966ee1835fb7890c79639a9`).
+- [x] Run `npm run check`, `npm run check:ledger`, and `npm test`; latest recorded exact-head run `46744892780` passed all three, 574/574 tests.
+- [x] Verify exact-head GitHub Actions CI for this Preview branch/PR (`46744892780`, exact head `4cb513efab96c60197122a01a4e6976028b0f0b2`).
 - [ ] Request an independent security review; if no free reviewer is available, leave the gate open rather than substituting self-review.
 - [x] Reconfirm both execution flags remain off in deployed configuration and no real exchange order POST occurred; order-path tests use an instrumented fake fetch only.
 - [ ] Keep the PR Draft/unmerged. Do not provision or deploy Cloudflare resources until Billing Read and Free-tier/spend gates are verified.
