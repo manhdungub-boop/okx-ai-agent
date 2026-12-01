@@ -66,7 +66,7 @@ export async function createOkxDemoExecutionProposal({
   const immutableProposal = {
     mode:"demo", product:"SWAP", accountScopeId,
     instrumentId:proposal.instrumentId,
-    direction:proposal.direction,
+    direction:proposal.direction, positionMode:riskState.positionMode, posSide:built.body.posSide ?? "net",
     side:riskProposal.side,
     marginMode:"isolated", orderType:"limit", leverage:proposal.leverage,
     notionalUsdt:built.checks.notionalUsdt,
