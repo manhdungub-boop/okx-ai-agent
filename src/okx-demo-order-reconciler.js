@@ -149,8 +149,11 @@ export function createOkxDemoOrderReconciler({
       if(positionRisk && positionRisk.side!==proposal.direction) fail("POSITION_SIDE_DOES_NOT_MATCH_ORDER");
       const positionContracts=positionRisk ? String(positionRisk.contracts) : "0";
       const snapshotIncludesOrderUpdate=riskState.accountSnapshotTimestamp>=orderUpdatedAt;
+      // The account position is an aggregate, not an order-sized lot. Once a
+      // fresh snapshot includes the exchange order update, any positive same-side
+      // position is reflected exposure; TP/SL must still match its current size.
       let positionReconciled=snapshotIncludesOrderUpdate && (hasFills
-        ? !!positionRisk && compareDecimal(positionContracts,filledSize)===0
+        ? !!positionRisk && positionNotionalUsdt>0 && compareDecimal(positionContracts,"0")>0
         : !positionRisk && positionNotionalUsdt===0);
       if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
         const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
