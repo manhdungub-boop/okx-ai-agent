@@ -125,6 +125,44 @@ export class OkxDemoExecutionLedger {
   #frozen(sql) {
     return rows(sql.exec("SELECT frozen,reason FROM okx_demo_execution_freeze WHERE scope_id=?", this.scopeId))[0];
   }
+  #recoverAbandoned(sql, now, timeoutMs) {
+    const cutoff = now - timeoutMs;
+    const abandoned = rows(sql.exec(
+      "SELECT intent_id,fingerprint FROM okx_demo_execution_intents WHERE scope_id=? AND state=? AND submission_claimed_at<=?",
+      this.scopeId,STATES.SUBMITTING,cutoff
+    ));
+    for (const item of abandoned) {
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,next_reconcile_at=? WHERE intent_id=? AND state=?",
+        STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
+      this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
+        actor:"durable-restart-recovery",fingerprint:item.fingerprint,
+        details:{reason:"submission_outcome_not_persisted_no_retry"}});
+    }
+    return abandoned.length;
+  }
+
+  recoverAbandonedSubmissions({now=this.clock(),timeoutMs=15000}={}) {
+    if(!integer(now)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000) fail("INVALID_SUBMISSION_RECOVERY_WINDOW");
+    return this.#tx(sql=>this.#recoverAbandoned(sql,now,timeoutMs));
+  }
+
+  listReconciliationCandidates({now=this.clock(),limit=20,submissionTimeoutMs=15000}={}) {
+    if(!integer(now)||!Number.isSafeInteger(limit)||limit<1||limit>50||
+        !Number.isSafeInteger(submissionTimeoutMs)||submissionTimeoutMs<1000) fail("INVALID_RECONCILIATION_BATCH");
+    return this.#tx(sql=>{
+      this.#expireDue(sql,now);
+      this.#recoverAbandoned(sql,now,submissionTimeoutMs);
+      return rows(sql.exec(
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
+        "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
+      )).map(row=>Object.freeze({
+        intentId:row.intent_id,state:row.state,nextReconcileAt:row.next_reconcile_at,
+        reservedNotionalUsdt:row.reserved_notional_usdt
+      }));
+    });
+  }
+
   #expireDue(sql, now) {
     const due = rows(sql.exec(
       "SELECT intent_id,fingerprint FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?) AND expires_at<=?",
@@ -236,7 +274,7 @@ export class OkxDemoExecutionLedger {
       if (row.state !== STATES.AWAITING_APPROVAL && row.state !== STATES.APPROVED) fail("INTENT_NOT_REJECTABLE");
       if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint || confirmationPhrase !== "REJECT " + intentId) fail("REJECTION_FINGERPRINT_OR_PHRASE_MISMATCH");
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,reviewer=?,rejected_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL,reviewer=?,rejected_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
         STATES.REJECTED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,now);
       this.#event(sql,{intentId,type:"REJECTED",now,actor:reviewer,fingerprint,details:{reason:"human_reviewer_rejected"}});
       return Object.freeze({rejected:true,intentId,reviewer,rejectedAt:now});
