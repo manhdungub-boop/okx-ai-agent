@@ -84,6 +84,10 @@ export class OkxDemoExecutionLedger {
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,event_seq)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_reconciliations (observation_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, observed_at INTEGER NOT NULL, state TEXT NOT NULL, fingerprint TEXT NOT NULL, observation_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_reconciliations_intent ON okx_demo_execution_reconciliations(intent_id,observed_at,observation_id)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_reconciliations_no_update BEFORE UPDATE ON okx_demo_execution_reconciliations BEGIN SELECT RAISE(ABORT,'execution reconciliations are append-only'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_reconciliations_no_delete BEFORE DELETE ON okx_demo_execution_reconciliations BEGIN SELECT RAISE(ABORT,'execution reconciliations are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_update BEFORE UPDATE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_delete BEFORE DELETE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)"
@@ -317,6 +321,17 @@ export class OkxDemoExecutionLedger {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
           this.scopeId,next,now);
       }
+      const observationId = this.cryptoProvider?.randomUUID?.();
+      if (!text(observationId)) fail("SECURE_RANDOM_UNAVAILABLE");
+      const observationJson = JSON.stringify({
+        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,
+        filledSize:observation.filledSize,cumulativeFilledNotionalUsdt:cumulativeFilled,
+        remainingOrderNotionalUsdt:remainingOrder,positionNotionalUsdt:positionNotional,
+        positionReconciled:observation.positionReconciled,protectionVerified:observation.protectionVerified,
+        parentTerminal:observation.parentTerminal
+      });
+      sql.exec("INSERT INTO okx_demo_execution_reconciliations (observation_id,intent_id,scope_id,observed_at,state,fingerprint,observation_json) VALUES (?,?,?,?,?,?,?)",
+        observationId,intentId,this.scopeId,observation.observedAt,next,row.fingerprint,observationJson);
       this.#event(sql,{intentId,type:"RECONCILED_"+next,now,actor:"read-only-exchange-observation",fingerprint:row.fingerprint,
         details:{observedAt:observation.observedAt,filledSize:observation.filledSize,
           cumulativeFilledNotionalUsdt:cumulativeFilled,remainingOrderNotionalUsdt:remainingOrder,
@@ -342,6 +357,11 @@ export class OkxDemoExecutionLedger {
     if (!text(intentId)) fail("INVALID_INTENT_ID");
     return rows(this.ctx.storage.sql.exec("SELECT event_id,intent_id,event_type,occurred_at,actor,fingerprint,details_json FROM okx_demo_execution_events WHERE scope_id=? AND intent_id=? ORDER BY event_seq",
       this.scopeId,intentId)).map(r=>({...r,details:JSON.parse(r.details_json),details_json:undefined}));
+  }
+  getReconciliations(intentId) {
+    if (!text(intentId)) fail("INVALID_INTENT_ID");
+    return rows(this.ctx.storage.sql.exec("SELECT observation_id,intent_id,observed_at,state,fingerprint,observation_json FROM okx_demo_execution_reconciliations WHERE scope_id=? AND intent_id=? ORDER BY observed_at,observation_id",
+      this.scopeId,intentId)).map(r=>({...r,observation:JSON.parse(r.observation_json),observation_json:undefined}));
   }
   getFreeze() {
     const row=this.#frozen(this.ctx.storage.sql);
