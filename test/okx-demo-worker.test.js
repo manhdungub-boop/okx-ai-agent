@@ -124,10 +124,28 @@ test("cron does not claim a lease when snapshot storage read fails", async () =>
   assert.deepEqual(ledger.calls, []);
 });
 
-test("Worker exposes no public HTTP API", async () => {
-  const response = await worker.fetch(new Request("https://preview.invalid/"));
-  assert.equal(response.status, 404);
-  assert.equal(await response.text(), "Not Found");
+test("Worker exposes no public HTTP API, even when execution-related flags are present", async () => {
+  const env = {
+    OKX_DEMO_MODE: "demo",
+    OKX_DEMO_EXECUTION_HTTP_ENABLED: "true",
+    OKX_DEMO_EXECUTION_WRITE_ENABLED: "true",
+    OKX_DEMO_EXECUTION_MONITOR_ENABLED: "true",
+    OKX_DEMO_EXECUTION_SCOPE_ID: "preview-demo-scope",
+    OKX_DEMO_EXECUTION_LEDGER: {
+      idFromName() { throw new Error("HTTP_REQUEST_MUST_NOT_ACCESS_EXECUTION_LEDGER"); },
+      get() { throw new Error("HTTP_REQUEST_MUST_NOT_ACCESS_EXECUTION_LEDGER"); }
+    }
+  };
+  const paths = [
+    ["GET", "https://preview.invalid/"],
+    ["GET", "https://preview.invalid/api/demo/execution/health"],
+    ["POST", "https://preview.invalid/api/demo/execution/proposals"]
+  ];
+  for (const [method, url] of paths) {
+    const response = await worker.fetch(new Request(url, { method }), env, {});
+    assert.equal(response.status, 404);
+    assert.equal(await response.text(), "Not Found");
+  }
 });
 
 test("Worker module exports the Durable Object class for its dedicated binding", () => {
