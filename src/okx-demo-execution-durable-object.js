@@ -43,6 +43,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           const due = this.ledger.listReconciliationCandidates({ now, limit: 10 });
           for (const candidate of due) {
             await this.ledger.freezeScope({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now });
+            await this.ledger.deferReconciliation({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now, retryAfterMs:30000 });
           }
         } catch {
           // Fail closed: storage/credential failures are surfaced by the owning Worker.
