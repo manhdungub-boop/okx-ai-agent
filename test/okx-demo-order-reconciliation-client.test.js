@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createOkxDemoOrderReconciliationClient } from "../src/okx-demo-order-reconciliation-client.js";
+
+const proposal={instrumentId:"BTC-USDT-SWAP",clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",tpTriggerPx:"52000.0",slTriggerPx:"49000.0"};
+const parent={instType:"SWAP",instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-123",state:"filled",
+ tdMode:"isolated",side:"buy",posSide:"net",sz:"1",accFillSz:"1",avgPx:"50000",
+ attachAlgoOrds:[{attachAlgoClOrdId:"demoProtect0001",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",slTriggerPx:"49000.0",slTriggerPxType:"mark"}],uTime:"1800000000000"};
+const algo={instType:"SWAP",instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",algoId:"algo-123",state:"live",
+ tdMode:"isolated",side:"buy",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
+ slTriggerPx:"49000.0",slTriggerPxType:"mark",slOrdPx:"-1",uTime:"1800000000000"};
+function response(data){return {status:200,ok:true,headers:{get:n=>n==="content-type"?"application/json":null},async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data})).buffer;}};}
+function clientFor(responses){
+ const paths=[];
+ const client=createOkxDemoOrderReconciliationClient({
+  mode:"demo",readOnly:true,signer:{mode:"demo",readOnly:true,async signGet(path){paths.push(path);return {"x-simulated-trading":"1"};}},
+  fetchImpl:async(url,options)=>{assert.equal(options.method,"GET");assert.equal(options.redirect,"error");return response(responses.shift()||[]);}
+ });
+ return {client,paths};
+}
+test("queries parent and attached algo read-only, verifies live mark-price TP/SL coverage",async()=>{
+ const {client,paths}=clientFor([[parent],[algo]]);
+ const order=await client.getOrder({instId:"BTC-USDT-SWAP",clOrdId:proposal.clientOrderId});
+ assert.equal(order.found,true);
+ const result=await client.reconcileProtection({proposal,order});
+ assert.equal(result.protectionStatus,"VERIFIED");
+ assert.equal(result.protectionVerified,true);
+ assert.deepEqual(paths,[
+  "/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=demoOrder0001",
+  "/api/v5/trade/order-algo?algoClOrdId=demoProtect0001"
+ ]);
+});
+test("does not treat a partially filled parent as protected before full fill",async()=>{
+ const partial={...parent,state:"partially_filled",accFillSz:"0.5"};
+ const {client,paths}=clientFor([[partial]]);
+ const order=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
+ const result=await client.reconcileProtection({proposal,order});
+ assert.equal(result.protectionStatus,"PENDING_PARENT_FULL_FILL");
+ assert.equal(result.protectionVerified,false);
+ assert.equal(paths.length,1);
+});
+test("missing attached algo after parent fill is explicitly unprotected",async()=>{
+ const {client}=clientFor([[parent],[]]);
+ const order=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
+ const result=await client.reconcileProtection({proposal,order});
+ assert.equal(result.protectionStatus,"MISSING");
+ assert.equal(result.protectionVerified,false);
+});
+test("rejects wrong instrument, malformed response and non-Demo signing header",async()=>{
+ const {client}=clientFor([[{...parent,instId:"DOGE-USDT-SWAP"}]]);
+ await assert.rejects(()=>client.getOrder({instId:"BTC-USDT-SWAP",clOrdId:proposal.clientOrderId}),/ORDER_LOOKUP_RESPONSE_INVALID/);
+ const noDemo=createOkxDemoOrderReconciliationClient({
+  mode:"demo",readOnly:true,signer:{mode:"demo",readOnly:true,async signGet(){return {"x-simulated-trading":"0"};}},
+  fetchImpl:async()=>{throw new Error("must not fetch");}
+ });
+ await assert.rejects(()=>noDemo.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId}),/DEMO_RECONCILIATION_HEADER_REQUIRED/);
+ await assert.rejects(()=>client.getOrder({instId:"DOGE-USDT-SWAP",clOrdId:proposal.clientOrderId}),/ORDER_LOOKUP_PARAMETERS_INVALID/);
+});
