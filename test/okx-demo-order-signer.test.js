@@ -82,9 +82,9 @@ test("fails closed when not explicitly configured for Demo writes", () => {
 
 test("rejects arbitrary paths, methods and non-canonical body bytes", async () => {
   const instance = signer();
-  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body }), /WRITE_PATH_NOT_ALLOWED/);
-  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body }), /WRITE_PATH_NOT_ALLOWED/);
-  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2) }), /BODY_NOT_CANONICAL/);
+  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body, authority: signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body, authority: signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2), authority: signingAuthority }), /BODY_NOT_CANONICAL/);
 });
 
 test("rejects unprotected, market, cross-margin, unknown-instrument and extra-field orders", async () => {
