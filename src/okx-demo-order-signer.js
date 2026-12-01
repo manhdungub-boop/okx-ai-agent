@@ -25,7 +25,7 @@ function validateOrderBody(rawBody) {
   if (!ALLOWED_INSTRUMENTS.has(body.instId) || body.tdMode !== "isolated" ||
       typeof body.clOrdId !== "string" || !ID.test(body.clOrdId) ||
       !["buy", "sell"].includes(body.side) || body.ordType !== "limit" ||
-      typeof body.px !== "string" || !DECIMAL.test(body.px) ||
+      typeof body.px !== "string" || !DECIMAL.test(body.px) || !/[1-9]/.test(body.px) ||
       typeof body.sz !== "string" || !DECIMAL.test(body.sz) ||
       !/[1-9]/.test(body.sz)) fail("OKX_DEMO_ORDER_BODY_NOT_ALLOWED");
   if (body.posSide !== undefined &&
@@ -46,8 +46,8 @@ function validateOrderBody(rawBody) {
       Object.keys(algo).some(key => !algoKeys.has(key)) ||
       typeof algo.attachAlgoClOrdId !== "string" || !ID.test(algo.attachAlgoClOrdId) ||
       algo.attachAlgoClOrdId === body.clOrdId ||
-      typeof algo.tpTriggerPx !== "string" || !DECIMAL.test(algo.tpTriggerPx) ||
-      typeof algo.slTriggerPx !== "string" || !DECIMAL.test(algo.slTriggerPx) ||
+      typeof algo.tpTriggerPx !== "string" || !DECIMAL.test(algo.tpTriggerPx) || !/[1-9]/.test(algo.tpTriggerPx) ||
+      typeof algo.slTriggerPx !== "string" || !DECIMAL.test(algo.slTriggerPx) || !/[1-9]/.test(algo.slTriggerPx) ||
       algo.tpTriggerPxType !== "mark" || algo.slTriggerPxType !== "mark" ||
       algo.tpOrdPx !== "-1" || algo.slOrdPx !== "-1") {
     fail("OKX_DEMO_PROTECTION_INVALID");
