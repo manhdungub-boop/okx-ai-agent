@@ -73,7 +73,7 @@
 
 ### Task 3: OAuth start, callback, logout, and response policy
 
-**Status:** Complete on Preview head `5701120be438d804568d9978b6f6168e6894314e`; exact-head CI run `46740550440` passed all 561 tests.
+**Status:** Complete on Preview; exact-head CI run `46740550440` passed 561/561 tests. Concurrent callback replay is additionally covered by real SQLite Durable Object integration in run `46743260699`.
 
 **Files:**
 - Create: `src/google-reviewer-oauth-handler.js`
@@ -92,7 +92,7 @@
 
 ### Task 4: Replace bearer browser auth with opaque session auth
 
-**Status:** Complete on Preview; exact-head CI run `46742693077` at `aeb72feb784b9329845ce4e76e3e1be18b42306a` passed 572/572 tests.
+**Status:** Complete on Preview; exact-head CI run `46742837760` at `1bd43463cf64a2131056060f0eb596ece08c6d8f` passed 572/572 tests.
 
 **Files:**
 - Modify: `src/okx-demo-execution-http-handler.js`
@@ -112,7 +112,7 @@
 
 ### Task 5: Integrated Worker + actual Durable Object security tests
 
-**Status:** Partial. Real Worker routing, SQLite-backed DO session resolution, concurrent callback replay, and zero-order-POST auth-failure tests pass in run `46742693077`. Ambiguous order outcome integration and repeated race runs remain open.
+**Status:** Complete on Preview. Run `46743508878` at `a3777e2c4d1f0fd70966ee1835fb7890c79639a9` passed 574/574 tests, including real Worker–DO auth boundary, three repeated concurrent OAuth callback races against SQLite DO, and an instrumented ambiguous order POST followed by read-only reconciliation with exactly one POST.
 
 **Files:**
 - Create: `test/okx-demo-reviewer-oauth.integration.test.js`
@@ -124,20 +124,22 @@
 
 - [x] Test simultaneous callbacks (exactly one success), wrong nonce, wrong subject, wrong origin, missing CSRF, revoked/expired session, and DO failure.
 - [x] Assert zero exchange order POSTs for every authentication/authorization failure.
-- [ ] Assert ambiguous order POST outcome is reconciled read-only and never retried (without enabling real order writes).
-- [ ] Run integration test repeatedly to detect race conditions.
+- [x] Assert ambiguous order POST outcome is reconciled read-only and never retried (without enabling real order writes).
+- [x] Run integration test repeatedly to detect race conditions (three concurrent callback race iterations).
 
 ### Task 6: Verification and release-gate evidence
+
+**Status:** Verification passed on exact Preview head `a3777e2c4d1f0fd70966ee1835fb7890c79639a9` (CI run `46743508878`, 574/574). Independent security review and Cloudflare billing/quota gates remain open; this prevents release.
 
 **Files:**
 - Modify: `package.json` only if new syntax checks are needed.
 - Update: `docs/google-reviewer-oauth-pkce-session-contract.md` with implementation status and any deliberate deviations.
 - Update: Issue #65 with evidence.
 
-- [ ] Run `npm run check`, `npm run check:ledger`, and `npm test`; record exact counts and outputs.
-- [ ] Verify exact-head GitHub Actions CI for this Preview branch/PR.
+- [x] Run `npm run check`, `npm run check:ledger`, and `npm test`; run `46743508878` passed all three, 574/574 tests.
+- [x] Verify exact-head GitHub Actions CI for this Preview branch/PR (`46743508878`, exact head `a3777e2c4d1f0fd70966ee1835fb7890c79639a9`).
 - [ ] Request an independent security review; if no free reviewer is available, leave the gate open rather than substituting self-review.
-- [ ] Reconfirm both execution flags remain off and no exchange order POST occurred.
+- [x] Reconfirm both execution flags remain off in deployed configuration and no real exchange order POST occurred; order-path tests use an instrumented fake fetch only.
 - [ ] Keep the PR Draft/unmerged. Do not provision or deploy Cloudflare resources until Billing Read and Free-tier/spend gates are verified.
 
 ## Completion contract
