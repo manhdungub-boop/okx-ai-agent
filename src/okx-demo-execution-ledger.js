@@ -150,7 +150,7 @@ export class OkxDemoExecutionLedger {
         this.scopeId, ...RESERVED
       ));
       for (const r of active) {
-        if (instruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
+        if (reservedInstruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
         instruments.add(r.instrument_id); reservedInstruments.add(r.instrument_id); exposure += r.reserved_notional_usdt;
       }
       if (instruments.has(canonical.instrumentId)) fail(reservedInstruments.has(canonical.instrumentId) ? "DUPLICATE_RESERVED_INSTRUMENT" : "DUPLICATE_OPEN_INSTRUMENT");
@@ -210,9 +210,11 @@ export class OkxDemoExecutionLedger {
         "SELECT intent_id,instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
         this.scopeId, ...RESERVED
       ));
+      const reservedInstruments = new Set();
       for (const r of active) {
         if (r.intent_id === intentId) continue;
-        if (instruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
+        if (reservedInstruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
+        reservedInstruments.add(r.instrument_id);
         instruments.add(r.instrument_id); exposure += r.reserved_notional_usdt;
       }
       if (instruments.has(row.instrument_id)) fail("DUPLICATE_OPEN_INSTRUMENT");
@@ -241,41 +243,73 @@ export class OkxDemoExecutionLedger {
   }
 
   recordReconciliation({ intentId, observation, now = this.clock() } = {}) {
+    const allowedStates = ["ACKNOWLEDGED","PARTIALLY_FILLED","FILLED","CANCELED","REJECTED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"];
+    const nonNegative = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
     if (!text(intentId) || !observation || observation.verified !== true ||
-        !["ACKNOWLEDGED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(observation.state) ||
+        !allowedStates.includes(observation.state) ||
         !integer(observation.observedAt) || !integer(now) || observation.observedAt > now ||
-        typeof observation.protectionVerified !== "boolean") fail("INVALID_RECONCILIATION_OBSERVATION");
+        typeof observation.protectionVerified !== "boolean" ||
+        typeof observation.positionReconciled !== "boolean" ||
+        typeof observation.parentTerminal !== "boolean" ||
+        !nonNegative(observation.cumulativeFilledNotionalUsdt) ||
+        !nonNegative(observation.remainingOrderNotionalUsdt) ||
+        !nonNegative(observation.positionNotionalUsdt) ||
+        !text(observation.filledSize) || !/^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
-      if (!row || !["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+      const reconcilable = ["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"];
+      if (!row || !reconcilable.includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
       if (observation.clOrdId !== row.client_order_id) fail("RECONCILIATION_CLIENT_ID_MISMATCH");
+      const transitions = {
+        UNKNOWN: allowedStates,
+        ACKNOWLEDGED: ["ACKNOWLEDGED","PARTIALLY_FILLED","FILLED","CANCELED","REJECTED","PROTECTION_FAILED"],
+        PARTIALLY_FILLED: ["PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"],
+        PARTIALLY_FILLED_UNPROTECTED: ["PARTIALLY_FILLED_UNPROTECTED","PARTIALLY_FILLED","FILLED","CANCELED","PROTECTION_FAILED"],
+        PROTECTION_FAILED: ["PROTECTION_FAILED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED"]
+      };
+      if (!transitions[row.state]?.includes(observation.state)) fail("INVALID_RECONCILIATION_TRANSITION");
+      const cumulativeFilled = observation.cumulativeFilledNotionalUsdt;
+      const remainingOrder = observation.remainingOrderNotionalUsdt;
+      const positionNotional = observation.positionNotionalUsdt;
+      if (cumulativeFilled + remainingOrder > row.notional_usdt + 1e-8 ||
+          positionNotional > cumulativeFilled + 1e-8) fail("RECONCILIATION_NOTIONAL_MISMATCH");
       let next = observation.state;
-      if (["PARTIALLY_FILLED","FILLED"].includes(next) && observation.protectionVerified !== true) {
+      const hasExposure = cumulativeFilled > 0 || positionNotional > 0;
+      if (["FILLED","CANCELED","REJECTED"].includes(next) && observation.parentTerminal !== true) {
+        fail("TERMINAL_PARENT_NOT_VERIFIED");
+      }
+      if (next === "REJECTED" && hasExposure) fail("REJECTED_ORDER_HAS_FILLED_EXPOSURE");
+      if (next === "PARTIALLY_FILLED" && observation.protectionVerified !== true) {
         next = "PARTIALLY_FILLED_UNPROTECTED";
       }
-      if (next === "ACKNOWLEDGED" && observation.protectionVerified !== true && observation.filledSize && observation.filledSize !== "0") {
-        next = "PARTIALLY_FILLED_UNPROTECTED";
-      }
-      const safeToUnfreeze = ["FILLED","CANCELED"].includes(next) &&
+      if (hasExposure && observation.protectionVerified !== true &&
+          ["ACKNOWLEDGED","FILLED","CANCELED"].includes(next)) next = "PROTECTION_FAILED";
+      const safeToUnfreeze = ["FILLED","CANCELED","REJECTED"].includes(next) &&
         observation.parentTerminal === true &&
         observation.positionReconciled === true &&
-        observation.protectionVerified === true;
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
-        next,typeof observation.filledSize==="string"?observation.filledSize:null,
+        (positionNotional === 0 || observation.protectionVerified === true);
+      const unreflectedFilled = Math.max(0, cumulativeFilled - (observation.positionReconciled ? positionNotional : 0));
+      const reservation = ["FILLED","CANCELED","REJECTED"].includes(next) ? 0 : remainingOrder + unreflectedFilled;
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
+        next,observation.filledSize,reservation,
         observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,intentId);
-      if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) || !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
+      if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) ||
+          !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
           this.scopeId,next,now);
       }
       this.#event(sql,{intentId,type:"RECONCILED_"+next,now,actor:"read-only-exchange-observation",fingerprint:row.fingerprint,
-        details:{observedAt:observation.observedAt,filledSize:observation.filledSize || null,protectionVerified:observation.protectionVerified}});
+        details:{observedAt:observation.observedAt,filledSize:observation.filledSize,
+          cumulativeFilledNotionalUsdt:cumulativeFilled,remainingOrderNotionalUsdt:remainingOrder,
+          positionNotionalUsdt:positionNotional,positionReconciled:observation.positionReconciled,
+          protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
         const remaining = rows(sql.exec("SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?)",
           this.scopeId,"PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","UNKNOWN"));
         if (remaining.length === 0) sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
           this.scopeId,now);
       }
-      return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1});
+      return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
     });
   }
 
