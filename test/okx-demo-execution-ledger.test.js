@@ -24,19 +24,19 @@ function fixture() {
   return {db,ledger,authority};
 }
 const now=1800000000000;
-const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000};
-const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1",algoClientOrderId="algo-1")=>{
+const policy={capitalUsdt:50,maxLeverage:2,maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000};
+const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1",algoClientOrderId="algo-1",leverage=2)=>{
  const body={instId:instrumentId,tdMode:"isolated",clOrdId:clientOrderId,side:"buy",ordType:"limit",px:"20000",sz:"1",
   attachAlgoOrds:[{attachAlgoClOrdId:algoClientOrderId,tpTriggerPx:"22000",tpTriggerPxType:"mark",tpOrdPx:"-1",slTriggerPx:"19000",slTriggerPxType:"mark",slOrdPx:"-1"}]};
  return {mode:"demo",product:"SWAP",marginMode:"isolated",orderType:"limit",direction:"long",
   accountScopeId:"demo-account-scope-1",instrumentId,notionalUsdt,contractValue:"0.0001",clientOrderId,algoClientOrderId,positionMode:"net_mode",posSide:"net",
-  side:"long",sz:"1",px:"20000",tpTriggerPx:"22000",slTriggerPx:"19000",triggerPxType:"mark",
+  side:"long",leverage,sz:"1",px:"20000",tpTriggerPx:"22000",slTriggerPx:"19000",triggerPxType:"mark",
   orderBodyJson:JSON.stringify(body)};
 };
-const risk=()=>({approved:true,policy,snapshot:{observedAt:now,openPositions:[]}});
+const risk=(equityUsdt=50,openPositions=[])=>({approved:true,policy,snapshot:{observedAt:now,equityUsdt,openPositions}});
 async function prepared(ledger, values={}) {
-  const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId);
-  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision:risk(),now,expiresAt:now+60000});
+  const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId,values.leverage??2);
+  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision:risk(values.equityUsdt??50),now,expiresAt:now+60000});
   return {result,p};
 }
 
@@ -49,10 +49,10 @@ test("persists immutable Demo intent, approval, and one-time submission claim",a
   assert.equal(ledger.getIntent("intent-1").proposal.instrumentId,"BTC-USDT-SWAP");
   assert.throws(()=>ledger.getIntent("intent-1").proposal.notionalUsdt=999);
   assert.equal(ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer@example.test",authority,now}).approved,true);
-  const claim=ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  const claim=ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   assert.equal(claim.claimed,true);
   assert.equal(claim.state,S.SUBMITTING);
-  assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now}),/INTENT_NOT_APPROVED/);
+  assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now}),/INTENT_NOT_APPROVED/);
   assert.deepEqual(ledger.getEvents("intent-1").map(e=>e.event_type),["AWAITING_APPROVAL","APPROVED","SUBMITTING"]);
  } finally {db.close();}
 });
@@ -72,7 +72,7 @@ test("submission claim rechecks aggregate positions plus other active reservatio
   const {result}=await prepared(ledger,{intentId:"first",notionalUsdt:20,clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
   const other=await prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:20,clientOrderId:"cl-b",algoClientOrderId:"algo-b"});
   ledger.approveIntent({intentId:"first",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE first",reviewer:"reviewer",authority,now});
-  assert.throws(()=>ledger.claimSubmission({intentId:"first",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[{instrumentId:"SOL-USDT-SWAP",notionalUsdt:15}]},policy:{...policy,maxAggregateExposureUsdt:50},now}),/AGGREGATE_EXPOSURE_LIMIT/);
+  assert.throws(()=>ledger.claimSubmission({intentId:"first",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[{instrumentId:"SOL-USDT-SWAP",notionalUsdt:15,marginUsdt:7.5}]},policy:{...policy,maxAggregateExposureUsdt:50},now}),/AGGREGATE_EXPOSURE_LIMIT/);
   assert.equal(ledger.getIntent("first").state,S.APPROVED);
   assert.equal(ledger.getIntent("second").state,S.AWAITING_APPROVAL);
  } finally {db.close();}
@@ -84,7 +84,7 @@ test("stale observations, fingerprint mismatch, and expiry fail closed",async()=
   const {result}=await prepared(ledger);
   assert.throws(()=>ledger.approveIntent({intentId:"intent-1",fingerprint:"0".repeat(64),confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now}),/APPROVAL_FINGERPRINT_OR_PHRASE_MISMATCH/);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now-20000,openPositions:[]},policy,now}),/RISK_SNAPSHOT_STALE/);
+  assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now-20000,equityUsdt:50,openPositions:[]},policy,now}),/RISK_SNAPSHOT_STALE/);
  } finally {db.close();}
 });
 
@@ -98,7 +98,7 @@ test("unknown submission freezes new entries until read-only reconciliation prov
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,
    confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,
-   reconciledState:{observedAt:now,openPositions:[]},policy,now});
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   assert.equal(ledger.getFreeze().frozen,true);
   await assert.rejects(()=>prepared(ledger,{intentId:"intent-blocked",instrumentId:"ETH-USDT-SWAP",
@@ -126,7 +126,7 @@ test("submission rejection cannot release reservation without read-only exchange
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   assert.throws(()=>ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"REJECTED",now}),/INVALID_SUBMISSION_OUTCOME/);
   assert.equal(ledger.getIntent("intent-1").state,S.SUBMITTING);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,20);
@@ -138,7 +138,7 @@ test("position reconciliation cannot use a snapshot taken before the fill observ
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now-1,
@@ -154,7 +154,7 @@ test("acknowledged unfilled parent does not freeze merely because attached TP/SL
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const ack=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0",
@@ -172,7 +172,7 @@ test("unprotected partial fill freezes the whole scope until terminal position a
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const partial=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.2",
@@ -202,7 +202,7 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const rec=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
@@ -213,7 +213,7 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,15);
   const nextProposal=proposal("SOL-USDT-SWAP",29.5,"cl-next","algo-next");
   const next=await ledger.createIntent({intentId:"intent-next",proposal:nextProposal,
-   riskDecision:{approved:true,policy,snapshot:{observedAt:now,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:5.5}]}},
+   riskDecision:{approved:true,policy,snapshot:{observedAt:now,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:5.5,marginUsdt:2.75}]}},
    now,expiresAt:now+60000});
   assert.equal(next.state,S.AWAITING_APPROVAL);
  } finally {db.close();}
@@ -225,7 +225,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-1",now});
   const filled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"1",
@@ -253,7 +253,7 @@ test("terminal canceled partial fill remains reserved until position snapshot in
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const canceled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now,filledSize:"0.25",
@@ -326,7 +326,7 @@ test("submission cannot loosen the risk policy after approval",async()=>{
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   assert.throws(()=>ledger.claimSubmission({
    intentId:"intent-1",fingerprint:result.fingerprint,
-   reconciledState:{observedAt:now,openPositions:[]},
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},
    policy:{...policy,maxAggregateExposureUsdt:100},now
   }),/RISK_POLICY_CHANGED_AFTER_APPROVAL/);
  } finally {db.close();}
@@ -342,7 +342,7 @@ test("any approved risk-policy field change invalidates the one-time approval",a
    confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   assert.throws(()=>ledger.claimSubmission({
    intentId:"intent-1",fingerprint:result.fingerprint,
-   reconciledState:{observedAt:now,openPositions:[]},
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},
    policy:{...policy,maxDailyLossUsdt:1},now
   }),/RISK_POLICY_CHANGED_AFTER_APPROVAL/);
   assert.equal(ledger.getIntent("intent-1").state,S.APPROVED);
@@ -354,7 +354,7 @@ test("rejects stale position snapshots and regressing cumulative fills",async()=
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now-20000,
@@ -383,7 +383,7 @@ test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only re
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   assert.deepEqual(ledger.listReconciliationCandidates({now:now+1000}),[]);
   const due=ledger.listReconciliationCandidates({now:now+16000,submissionTimeoutMs:15000});
   assert.equal(ledger.getIntent("intent-1").state,S.UNKNOWN);
@@ -412,7 +412,7 @@ test("unresolved order lookups persist a retry deadline for the Durable Object a
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
-  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const deferred=ledger.deferReconciliation({intentId:"intent-1",reason:"ORDER_LOOKUP_NOT_FOUND",now,retryAfterMs:15000});
   assert.equal(deferred.nextReconcileAt,now+15000);
@@ -441,4 +441,13 @@ test("proposal expiry and snapshot freshness are checked against the clock insid
     await assert.rejects(() => prepared(ledger,{intentId:"expired-during-hash"}), /INVALID_EXECUTION_INTENT/);
     assert.equal(ledger.getIntent("expired-during-hash"),null);
   } finally {db.close();}
+});
+
+
+test("atomically caps open-position plus concurrent pending margin at current equity", async () => {
+ const {db,ledger}=fixture();
+ try {
+  await prepared(ledger,{intentId:"margin-first",notionalUsdt:15,leverage:1,clientOrderId:"cl-margin-a",algoClientOrderId:"algo-margin-a",equityUsdt:25});
+  await assert.rejects(()=>prepared(ledger,{intentId:"margin-second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:11,leverage:1,clientOrderId:"cl-margin-b",algoClientOrderId:"algo-margin-b",equityUsdt:25}),/AGGREGATE_MARGIN_LIMIT/);
+ } finally {db.close();}
 });

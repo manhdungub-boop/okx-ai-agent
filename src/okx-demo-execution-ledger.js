@@ -214,7 +214,9 @@ export class OkxDemoExecutionLedger {
     const fingerprintPayload = JSON.stringify(canonicalize({ proposal: canonical, riskPolicy: policy, riskSnapshot: snapshot, riskMetrics }));
     const fingerprint = await sha256Hex(this.cryptoProvider, fingerprintPayload);
     const riskSnapshotJson = JSON.stringify(snapshot), riskPolicyJson = JSON.stringify(policy);
-    if (!positive(policy.maxAggregateExposureUsdt) || !integer(policy.maxConcurrentPositions) ||
+    if (!positive(policy.maxAggregateExposureUsdt) || !positive(policy.capitalUsdt) ||
+        !Number.isSafeInteger(policy.maxLeverage) || policy.maxLeverage < 1 ||
+        !integer(policy.maxConcurrentPositions) || !positive(snapshot.equityUsdt) ||
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
     return this.#tx(sql => {
@@ -226,29 +228,36 @@ export class OkxDemoExecutionLedger {
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
       const open = snapshot.openPositions;
-      let exposureUnits = 0;
+      let exposureUnits = 0, usedMarginUnits = 0, activeMarginUnits = 0;
       const instruments = new Set();
       const reservedInstruments = new Set();
       for (const p of open) {
-        const positionUnits = moneyUnits(p?.notionalUsdt);
-        if (!p || !text(p.instrumentId) || positionUnits === null || positionUnits <= 0) fail("INVALID_RECONCILED_POSITION");
+        const positionUnits = moneyUnits(p?.notionalUsdt), marginUnits = moneyUnits(p?.marginUsdt);
+        if (!p || !text(p.instrumentId) || positionUnits === null || positionUnits <= 0 || marginUnits === null || marginUnits <= 0) fail("INVALID_RECONCILED_POSITION");
         if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
-        instruments.add(p.instrumentId); exposureUnits += positionUnits;
+        instruments.add(p.instrumentId); exposureUnits += positionUnits; usedMarginUnits += marginUnits;
       }
       const active = rows(sql.exec(
-        "SELECT instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ") AND reserved_notional_usdt>0",
+        "SELECT instrument_id,reserved_notional_usdt,proposal_json FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ") AND reserved_notional_usdt>0",
         this.scopeId, ...RESERVED
       ));
       for (const r of active) {
         if (reservedInstruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
         const reservedUnits = moneyUnits(r.reserved_notional_usdt);
-        if (reservedUnits === null) fail("INVALID_STORED_RESERVATION");
-        instruments.add(r.instrument_id); reservedInstruments.add(r.instrument_id); exposureUnits += reservedUnits;
+        let reservedProposal;
+        try { reservedProposal = JSON.parse(r.proposal_json); } catch { fail("INVALID_STORED_RESERVATION"); }
+        if (reservedUnits === null || !Number.isSafeInteger(reservedProposal?.leverage) || reservedProposal.leverage < 1 || reservedProposal.leverage > policy.maxLeverage) fail("INVALID_STORED_RESERVATION");
+        const marginUnits = moneyUnits(r.reserved_notional_usdt / reservedProposal.leverage);
+        if (marginUnits === null || marginUnits <= 0) fail("INVALID_STORED_RESERVATION");
+        instruments.add(r.instrument_id); reservedInstruments.add(r.instrument_id); exposureUnits += reservedUnits; activeMarginUnits += marginUnits;
       }
       if (instruments.has(canonical.instrumentId)) fail(reservedInstruments.has(canonical.instrumentId) ? "DUPLICATE_RESERVED_INSTRUMENT" : "DUPLICATE_OPEN_INSTRUMENT");
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
       const proposalUnits = moneyUnits(canonical.notionalUsdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
+      const proposalMarginUnits = moneyUnits(canonical.notionalUsdt / canonical.leverage);
+      const riskCapitalUnits = moneyUnits(Math.min(snapshot.equityUsdt, policy.capitalUsdt));
       if (proposalUnits === null || proposalUnits <= 0 || maxExposureUnits === null || exposureUnits + proposalUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
+      if (proposalMarginUnits === null || proposalMarginUnits <= 0 || riskCapitalUnits === null || usedMarginUnits + activeMarginUnits + proposalMarginUnits > riskCapitalUnits) fail("AGGREGATE_MARGIN_LIMIT");
       sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,risk_snapshot_json,risk_policy_json,instrument_id,notional_usdt,reserved_notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,transactionNow,expiresAt);
       this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now:transactionNow,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
@@ -295,8 +304,9 @@ export class OkxDemoExecutionLedger {
 
   claimSubmission({ intentId, fingerprint, reconciledState, policy, now = this.clock() } = {}) {
     if (!text(intentId) || !/^[a-f0-9]{64}$/.test(fingerprint || "") || !integer(now) ||
-        !reconciledState || !policy || !integer(reconciledState.observedAt) ||
-        !Array.isArray(reconciledState.openPositions) || !positive(policy.maxAggregateExposureUsdt) ||
+        !reconciledState || !policy || !integer(reconciledState.observedAt) || !positive(reconciledState.equityUsdt) ||
+        !Array.isArray(reconciledState.openPositions) || !positive(policy.maxAggregateExposureUsdt) || !positive(policy.capitalUsdt) ||
+        !Number.isSafeInteger(policy.maxLeverage) || policy.maxLeverage < 1 ||
         !integer(policy.maxConcurrentPositions) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) ||
         policy.maxSnapshotAgeMs < 1) fail("INVALID_SUBMISSION_CLAIM");
     return this.#tx(sql => {
@@ -312,16 +322,16 @@ export class OkxDemoExecutionLedger {
       if (JSON.stringify(canonicalize(policy)) !== JSON.stringify(approvedPolicy)) {
         fail("RISK_POLICY_CHANGED_AFTER_APPROVAL");
       }
-      let exposureUnits = 0;
+      let exposureUnits = 0, usedMarginUnits = 0, activeMarginUnits = 0;
       const instruments = new Set();
       for (const p of reconciledState.openPositions) {
-        const positionUnits = moneyUnits(p?.notionalUsdt);
-        if (!p || !text(p.instrumentId) || positionUnits === null || positionUnits <= 0) fail("INVALID_RECONCILED_POSITION");
+        const positionUnits = moneyUnits(p?.notionalUsdt), marginUnits = moneyUnits(p?.marginUsdt);
+        if (!p || !text(p.instrumentId) || positionUnits === null || positionUnits <= 0 || marginUnits === null || marginUnits <= 0) fail("INVALID_RECONCILED_POSITION");
         if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
-        instruments.add(p.instrumentId); exposureUnits += positionUnits;
+        instruments.add(p.instrumentId); exposureUnits += positionUnits; usedMarginUnits += marginUnits;
       }
       const active = rows(sql.exec(
-        "SELECT intent_id,instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ") AND reserved_notional_usdt>0",
+        "SELECT intent_id,instrument_id,reserved_notional_usdt,proposal_json FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ") AND reserved_notional_usdt>0",
         this.scopeId, ...RESERVED
       ));
       const reservedInstruments = new Set();
@@ -330,13 +340,23 @@ export class OkxDemoExecutionLedger {
         if (reservedInstruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
         reservedInstruments.add(r.instrument_id);
         const reservedUnits = moneyUnits(r.reserved_notional_usdt);
-        if (reservedUnits === null) fail("INVALID_STORED_RESERVATION");
-        instruments.add(r.instrument_id); exposureUnits += reservedUnits;
+        let reservedProposal;
+        try { reservedProposal = JSON.parse(r.proposal_json); } catch { fail("INVALID_STORED_RESERVATION"); }
+        if (reservedUnits === null || !Number.isSafeInteger(reservedProposal?.leverage) || reservedProposal.leverage < 1 || reservedProposal.leverage > policy.maxLeverage) fail("INVALID_STORED_RESERVATION");
+        const marginUnits = moneyUnits(r.reserved_notional_usdt / reservedProposal.leverage);
+        if (marginUnits === null || marginUnits <= 0) fail("INVALID_STORED_RESERVATION");
+        instruments.add(r.instrument_id); exposureUnits += reservedUnits; activeMarginUnits += marginUnits;
       }
       if (instruments.has(row.instrument_id)) fail("DUPLICATE_OPEN_INSTRUMENT");
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
       const rowUnits = moneyUnits(row.notional_usdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
+      let rowProposal;
+      try { rowProposal = JSON.parse(row.proposal_json); } catch { fail("INVALID_STORED_RESERVATION"); }
+      if (!Number.isSafeInteger(rowProposal?.leverage) || rowProposal.leverage < 1 || rowProposal.leverage > policy.maxLeverage) fail("INVALID_STORED_RESERVATION");
+      const rowMarginUnits = moneyUnits(row.reserved_notional_usdt / rowProposal.leverage);
+      const riskCapitalUnits = moneyUnits(Math.min(reconciledState.equityUsdt, policy.capitalUsdt));
       if (rowUnits === null || maxExposureUnits === null || exposureUnits + rowUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
+      if (rowMarginUnits === null || rowMarginUnits <= 0 || riskCapitalUnits === null || usedMarginUnits + activeMarginUnits + rowMarginUnits > riskCapitalUnits) fail("AGGREGATE_MARGIN_LIMIT");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=?,next_reconcile_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
         STATES.SUBMITTING,now,now+15000,intentId,STATES.APPROVED,fingerprint);
       this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,

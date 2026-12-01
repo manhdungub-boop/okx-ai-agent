@@ -96,6 +96,7 @@ export async function createOkxDemoExecutionProposal({
       policy:ledgerPolicy,
       snapshot:{
         observedAt:riskState.accountSnapshotTimestamp,
+        equityUsdt:riskState.equityUsdt,
         openPositions:riskState.openPositions
       },
       metrics:risk.metrics

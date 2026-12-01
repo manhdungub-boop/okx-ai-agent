@@ -25,7 +25,7 @@ async function readJson(response) {
  * outcome is UNKNOWN and must be resolved by read-only clOrdId reconciliation.
  */
 export function createOkxDemoExecutionClient({
-  mode, writeEnabled, signer, signerAuthority, ledger, getReconciledState,
+  mode, writeEnabled, signer, signerAuthority, ledger, getReconciledState, getLeverageInfo,
   policy, fetchImpl = globalThis.fetch, timeoutMs = 8000,
   clock = () => Date.now()
 } = {}) {
@@ -35,7 +35,7 @@ export function createOkxDemoExecutionClient({
       typeof signer.signOrder !== "function" ||
       !signerAuthority || typeof signerAuthority !== "object" ||
       !ledger || !["getIntent","claimSubmission","recordSubmissionOutcome"].every(k => typeof ledger[k] === "function") ||
-      typeof getReconciledState !== "function" || !policy ||
+      typeof getReconciledState !== "function" || typeof getLeverageInfo !== "function" || !policy ||
       typeof fetchImpl !== "function" || typeof clock !== "function" ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) {
     fail("INVALID_OKX_DEMO_EXECUTION_CLIENT");
@@ -59,6 +59,7 @@ export function createOkxDemoExecutionClient({
     if (!state || state.mode !== "demo" || state.readOnly !== true ||
         state.source !== "OKX_DEMO_RECONCILIATION" ||
         !Number.isSafeInteger(state.accountSnapshotTimestamp) ||
+        typeof state.equityUsdt !== "number" || !Number.isFinite(state.equityUsdt) || state.equityUsdt <= 0 ||
         !Array.isArray(state.openPositions)) fail("FRESH_DEMO_RISK_STATE_REQUIRED");
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_EXECUTION_CLOCK");
@@ -67,9 +68,17 @@ export function createOkxDemoExecutionClient({
         proposal.marketDataTimestamp > now || now - proposal.marketDataTimestamp > policy.maxMarketDataAgeMs) {
       fail("APPROVED_MARKET_DATA_STALE");
     }
+    const leverageResult = await getLeverageInfo(proposal.instrumentId);
+    if (!leverageResult || leverageResult.mode !== "demo" || leverageResult.readOnly !== true ||
+        leverageResult.source !== "OKX_DEMO_PRIVATE_REST" || !Array.isArray(leverageResult.data)) fail("UNTRUSTED_LEVERAGE_RESPONSE");
+    const matchingLeverage = leverageResult.data.filter(row => row && row.instId === proposal.instrumentId &&
+      row.mgnMode === "isolated" && row.posSide === proposal.posSide);
+    if (matchingLeverage.length !== 1 || typeof matchingLeverage[0].lever !== "string" ||
+        !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(matchingLeverage[0].lever) ||
+        Number(matchingLeverage[0].lever) !== proposal.leverage) fail("LEVERAGE_CONFIGURATION_MISMATCH");
     const claim = await ledger.claimSubmission({
       intentId, fingerprint,
-      reconciledState:{observedAt:state.accountSnapshotTimestamp,openPositions:state.openPositions},
+      reconciledState:{observedAt:state.accountSnapshotTimestamp,equityUsdt:state.equityUsdt,openPositions:state.openPositions},
       policy, now
     });
     if (!claim?.claimed || claim.state !== "SUBMITTING" || claim.clOrdId !== proposal.clientOrderId) {

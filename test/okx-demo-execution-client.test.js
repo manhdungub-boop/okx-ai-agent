@@ -21,7 +21,7 @@ const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"l
 function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const calls={claims:[],outcomes:[],requests:[]};
  const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
-  direction:"long",positionMode:"net_mode",marginMode:"isolated",orderType:"limit",
+  direction:"long",positionMode:"net_mode",posSide:"net",leverage:2,marginMode:"isolated",orderType:"limit",
   clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",
   sz:"1",px:"50000.0",markPrice:"50000.0",slTriggerPx:"49000.0",tpTriggerPx:"52000.0",
   instrumentMetadata,orderBodyJson:body,marketDataTimestamp};
@@ -41,7 +41,8 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  }};
  const client=createOkxDemoExecutionClient({
   mode:"demo",writeEnabled:true,signer,signerAuthority,ledger,
-  getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,openPositions:[]}),
+  getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,equityUsdt:50,openPositions:[]}),
+  getLeverageInfo:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_PRIVATE_REST",data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]}),
   policy,
   fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):{
    status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
@@ -49,7 +50,7 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
   };},
   clock:()=>now,timeoutMs:500
  });
- return {client,calls};
+ return {client,calls,ledger};
 }
 test("submits one exact signed Demo POST and durably records exchange acknowledgement",async()=>{
  const {client,calls}=setup();
@@ -107,4 +108,19 @@ test("rejects a signer result without the Demo header before network access",asy
  assert.equal(result.status,"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION");
  assert.equal(calls.requests.length,0);
  assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
+});
+
+
+test("rejects configured leverage mismatch before consuming the durable submission claim", async () => {
+ const mismatch=setup({});
+ const badClient=createOkxDemoExecutionClient({
+  mode:"demo",writeEnabled:true,signer:{mode:"demo",writeEnabled:true,async signOrder(){throw new Error("must_not_sign");}},
+  signerAuthority:Object.freeze({trustedExecutionClient:true}),ledger:mismatch.ledger,
+  getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,equityUsdt:50,openPositions:[]}),
+  getLeverageInfo:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_PRIVATE_REST",data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"3"}]}),
+  policy:{...policy,capitalUsdt:50,maxLeverage:2},fetchImpl:async()=>{throw new Error("must_not_post");},clock:()=>now
+ });
+ await assert.rejects(()=>badClient.submitApprovedIntent({intentId:"intent-leverage-mismatch",fingerprint:"a".repeat(64)}),/LEVERAGE_CONFIGURATION_MISMATCH/);
+ assert.equal(mismatch.calls.claims.length,0);
+ assert.equal(mismatch.calls.requests.length,0);
 });
