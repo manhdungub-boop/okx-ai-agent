@@ -113,7 +113,10 @@ export class OkxDemoExecutionLedger {
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_strategy_risk_events_time ON okx_demo_strategy_risk_events(scope_id,event_type,occurred_at)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_update BEFORE UPDATE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_delete BEFORE DELETE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
-      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, PRIMARY KEY(scope_id,stream_key))"
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, PRIMARY KEY(scope_id,stream_key))",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_equity_baseline (scope_id TEXT PRIMARY KEY, baseline_id TEXT NOT NULL UNIQUE, occurred_at INTEGER NOT NULL, equity_usdt REAL NOT NULL CHECK(equity_usdt>0), source TEXT NOT NULL CHECK(source='OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_update BEFORE UPDATE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_delete BEFORE DELETE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END"
     ];
     for (const statement of schema) sql.exec(statement);
     // Upgrade legacy frozen scopes conservatively: preserve an owner for each
@@ -656,6 +659,21 @@ export class OkxDemoExecutionLedger {
     });
   }
 
+  recordInitialEquityBaseline({baselineId,occurredAt,equityUsdt,source="OKX_DEMO_PRIVATE_REST",sourceRef}={}) {
+    if(!text(baselineId)||!integer(occurredAt)||typeof equityUsdt!=="number"||!Number.isFinite(equityUsdt)||equityUsdt<=0||
+      source!=="OKX_DEMO_PRIVATE_REST"||!text(sourceRef)) fail("INVALID_STRATEGY_EQUITY_BASELINE");
+    return this.#tx(sql=>{
+      const prior=rows(sql.exec("SELECT baseline_id,occurred_at,equity_usdt,source_ref FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
+      if(prior){
+        if(prior.baseline_id!==baselineId||prior.occurred_at!==occurredAt||prior.equity_usdt!==equityUsdt||prior.source_ref!==sourceRef) fail("STRATEGY_EQUITY_BASELINE_ALREADY_SET");
+        return Object.freeze({appended:false,duplicate:true,baselineId});
+      }
+      sql.exec("INSERT INTO okx_demo_strategy_equity_baseline(scope_id,baseline_id,occurred_at,equity_usdt,source,source_ref) VALUES(?,?,?,?,?,?)",
+        this.scopeId,baselineId,occurredAt,equityUsdt,source,sourceRef);
+      return Object.freeze({appended:true,duplicate:false,baselineId});
+    });
+  }
+
   getStrategyImportStreams() {
     return rows(this.ctx.storage.sql.exec("SELECT stream_key,cursor_bill_id,complete,updated_at FROM okx_demo_strategy_import_streams WHERE scope_id=? ORDER BY stream_key",this.scopeId))
       .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at}));
@@ -667,8 +685,11 @@ export class OkxDemoExecutionLedger {
     const streams=this.getStrategyImportStreams();
     if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
     const sql=this.ctx.storage.sql;
+    const baseline=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
+    if(!baseline) fail("STRATEGY_EQUITY_BASELINE_REQUIRED");
     const latest=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",this.scopeId))[0];
     if(!latest) fail("EQUITY_SNAPSHOT_REQUIRED");
+    if(latest.occurred_at<baseline.occurred_at) fail("EQUITY_SNAPSHOT_BEFORE_BASELINE");
     if(latest.occurred_at>now||now-latest.occurred_at>maxSnapshotAgeMs) fail("EQUITY_SNAPSHOT_STALE");
     // Fixed UTC+7 accounting calendar (Asia/Ho_Chi_Minh): midnight local and Monday week start.
     const offset=7*60*60*1000,localNow=now+offset,dayStart=Math.floor(localNow/86400000)*86400000-offset;
@@ -676,14 +697,14 @@ export class OkxDemoExecutionLedger {
     const weekStart=dayStart-daysSinceMonday*86400000;
     const pnl=rows(sql.exec("SELECT COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS daily_loss,COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS weekly_loss FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl'",
       dayStart,now,weekStart,now,this.scopeId))[0];
-    const snapshots=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' AND occurred_at<=? ORDER BY occurred_at,event_id",this.scopeId,now));
+    const snapshots=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at,event_id",this.scopeId,baseline.occurred_at,now));
     if(!snapshots.length) fail("EQUITY_SNAPSHOT_REQUIRED");
-    const initialEquity=snapshots[0].equity_usdt;
-    let peak=initialEquity,maxDrawdown=0;
+    let peak=baseline.equity_usdt,maxDrawdown=0;
     for(const item of snapshots){peak=Math.max(peak,item.equity_usdt);maxDrawdown=Math.max(maxDrawdown,peak-item.equity_usdt);}
     return Object.freeze({dailyRealizedLossUsdt:pnl.daily_loss,weeklyRealizedLossUsdt:pnl.weekly_loss,
       strategyDrawdownUsdt:maxDrawdown,currentDrawdownUsdt:Math.max(0,peak-latest.equity_usdt),
       currentEquityUsdt:latest.equity_usdt,equitySnapshotAt:latest.occurred_at,
+      initialEquityUsdt:baseline.equity_usdt,initialEquityAt:baseline.occurred_at,
       accountingTimeZone:"Asia/Ho_Chi_Minh",source:"OKX_DEMO_DURABLE_STRATEGY_LEDGER",readOnly:true});
   }
 
