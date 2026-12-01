@@ -69,13 +69,13 @@ test("alarm freezes due intents when Demo credentials are unavailable and applie
 });
 
 
-test("approval RPC fails closed when Cloudflare Access is not configured",async()=>{
+test("approval RPC fails closed when Google OIDC is not configured",async()=>{
  const calls=[];
  class Base {constructor(){}}
  class Ledger {constructor(){} approveIntent(input){calls.push(input);return {approved:true};} rejectIntent(input){calls.push(input);return {rejected:true};}}
  const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
  const instance=new Rpc({storage:{}},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-no-access"});
- await assert.rejects(()=>instance.approveIntent({intentId:"i",accessToken:"forged",reviewer:"attacker"}),/ACCESS_REVIEWER_AUTHENTICATION_REQUIRED/);
+ await assert.rejects(()=>instance.approveIntent({intentId:"i",idToken:"forged",reviewer:"attacker"}),/GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED/);
  assert.equal(calls.length,0);
 });
 
@@ -100,12 +100,16 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   getReconciliations(x){return [{observationId:x}];}
   getFreeze(){return {frozen:false};}
  }
- const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",CLOUDFLARE_ACCESS_TEAM_DOMAIN:"demo-team.cloudflareaccess.com",CLOUDFLARE_ACCESS_AUDIENCE:"audience",CLOUDFLARE_ACCESS_ALLOWED_EMAILS:"owner@example.test"};
- const accessFactory=()=>async request=>{
-  assert.equal(request.headers.get("Cf-Access-Jwt-Assertion"),"verified-test-token");
-  return {subject:"verified-subject",reviewer:"owner@example.test"};
+ const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_OAUTH_CLIENT_ID:"okx-preview-client-id.apps.googleusercontent.com",GOOGLE_REVIEWER_SUBJECTS:"verified-subject"};
+ const googleFactory=({clientId,allowedSubjects})=>{
+  assert.equal(clientId,"okx-preview-client-id.apps.googleusercontent.com");
+  assert.deepEqual(allowedSubjects,["verified-subject"]);
+  return async request=>{
+   assert.equal(request.headers.get("Authorization"),"Bearer verified-test-token");
+   return {subject:"verified-subject",roles:["reviewer"]};
+  };
  };
- const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger,accessFactory);
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger,googleFactory);
  const instance=new Rpc(ctx,env);
  assert.deepEqual(calls[0],["base",ctx,env]);
  assert.equal(calls[1][0],"ledger");
@@ -114,8 +118,8 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.equal(calls[1][2].cryptoProvider,globalThis.crypto);
  assert.equal(calls[1][2].approvalAuthority.capability,"trusted-reviewer-boundary");
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
- assert.deepEqual(await instance.approveIntent({intentId:"i",accessToken:"verified-test-token",reviewer:"spoofed@example.test"}),{approved:true});
- assert.deepEqual(await instance.rejectIntent({intentId:"i",accessToken:"verified-test-token",reviewer:"spoofed@example.test"}),{rejected:true});
+ assert.deepEqual(await instance.approveIntent({intentId:"i",idToken:"verified-test-token",reviewer:"spoofed@example.test"}),{approved:true});
+ assert.deepEqual(await instance.rejectIntent({intentId:"i",idToken:"verified-test-token",reviewer:"spoofed@example.test"}),{rejected:true});
  assert.equal(calls.find(x=>x[0]==="approveIntent")[1].reviewer,"owner@example.test");
  assert.equal(calls.find(x=>x[0]==="rejectIntent")[1].reviewer,"owner@example.test");
  assert.equal(calls.find(x=>x[0]==="approveIntent")[1].authority.capability,"trusted-reviewer-boundary");
