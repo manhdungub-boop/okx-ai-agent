@@ -28,7 +28,7 @@ function appendEquity(ledger,{eventId,occurredAt,equityUsdt,sourceRef}){
   accountingField:"balData.USDT.eq",totalEqIgnored:true
  }});
 }
-const streams=[
+const NOW=Date.UTC(2026,5,15,12,0,0);\nconst streams=[
  "okx_demo_fills:BTC-USDT-SWAP",
  "okx_demo_fills:ETH-USDT-SWAP",
  "okx_demo_funding:BTC-USDT-SWAP",
@@ -38,7 +38,7 @@ const streams=[
 test("strategy risk metrics fail closed until all four initial PnL import streams are complete",()=>{
  const {ledger,db}=makeLedger();
  try{
-  const now=Date.now();
+  const now=NOW;
   ledger.recordInitialEquityBaseline({baselineId:"baseline-1",occurredAt:now-1000,equityUsdt:100,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"equity-1",occurredAt:now,equityUsdt:100,sourceRef:"account:1"});
   assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_PNL_IMPORT_INCOMPLETE/);
@@ -148,7 +148,7 @@ test("existing bounded Demo history importer writes all four streams into the Du
   ledger.recordInitialEquityBaseline({baselineId:"import-baseline",occurredAt:now-3000,equityUsdt:50,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"import-equity",occurredAt:now,equityUsdt:50,sourceRef:"account:current"});
   const metrics=ledger.getRiskMetrics({now});
-  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
+  const imported=ledger.getStrategyImportStreams();\n  assert.equal(imported.length,4);\n  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);\n  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);\n  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
   assert.equal(metrics.weeklyRealizedLossUsdt,2.3);
  }finally{db.close();}
 });
@@ -178,3 +178,4 @@ test("strategy equity snapshots must be fresh and positive",()=>{
   assert.throws(()=>ledger.getRiskMetrics({now,maxSnapshotAgeMs:1000}),/EQUITY_SNAPSHOT_STALE/);
  }finally{db.close();}
 });
+\n\ntest("strategy risk metrics fail closed when completed PnL history is stale",()=>{\n const {ledger,db}=makeLedger();\n try{\n  const now=NOW,staleAt=now-300001;\n  ledger.recordInitialEquityBaseline({baselineId:"baseline-pnl-stale",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});\n  appendEquity(ledger,{eventId:"equity-pnl-stale",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});\n  for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:staleAt});\n  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:300000}),/STRATEGY_PNL_IMPORT_STALE/);\n  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:0}),/INVALID_STRATEGY_RISK_WINDOW/);\n }finally{db.close();}\n});\n
