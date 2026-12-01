@@ -69,6 +69,22 @@ test("alarm freezes due intents when Demo credentials are unavailable and applie
 });
 
 
+test("alarm propagates a failed durable fallback and schedules a retry",async()=>{
+ const alarms=[];
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  listReconciliationCandidates(){throw new Error("ledger storage unavailable");}
+  getNextReconciliationAt(){return null;}
+ }
+ const ctx={storage:{async setAlarm(value){alarms.push(value);},async deleteAlarm(){}}};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc(ctx,{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-fallback"});
+ await assert.rejects(()=>instance.alarm(),/ledger storage unavailable/);
+ assert.equal(alarms.length,1);
+ assert.ok(alarms[0]>Date.now());
+});
+
 test("approval RPC fails closed when Google OIDC is not configured",async()=>{
  const calls=[];
  class Base {constructor(){}}
