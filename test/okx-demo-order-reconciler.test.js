@@ -14,8 +14,8 @@ const riskState=(overrides={})=>({
  mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",
  accountSnapshotTimestamp:now,openPositions:[],positionRisk:[],...overrides
 });
-function setup({order,algo=[],state=riskState(),orderRows=[order]}={}){
- const calls={risk:0,recorded:[],frozen:[],deferred:[]};
+function setup({order,algo=[],history=[],state=riskState(),orderRows=[order]}={}){
+ const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0};
  const ledger={
   async getIntent(){return {intent_id:"intent-1",state:"UNKNOWN",proposal};},
   async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",state:input.observation.state,scopeFrozen:false};},
@@ -24,7 +24,8 @@ function setup({order,algo=[],state=riskState(),orderRows=[order]}={}){
  };
  const accountClient={
   async getOrderByClientId(instId,clOrdId){assert.equal(instId,proposal.instrumentId);assert.equal(clOrdId,proposal.clientOrderId);return tagged(orderRows);},
-  async getAlgoOrderByClientId(id){assert.equal(id,proposal.algoClientOrderId);return tagged(algo);}
+  async getAlgoOrderByClientId(id){assert.equal(id,proposal.algoClientOrderId);return tagged(algo);},
+  async getPositionsHistory(instId){assert.equal(instId,proposal.instrumentId);calls.historyLookups=(calls.historyLookups||0)+1;return tagged(history);}
  };
  const reconciler=createOkxDemoOrderReconciler({
   mode:"demo",accountClient,ledger,getRiskState:async()=>{calls.risk++;return state;},
@@ -88,6 +89,25 @@ test("partial fill without active protection is recorded for fail-closed freeze"
  assert.equal(observation.remainingOrderNotionalUsdt,3);
  assert.equal(observation.positionReconciled,true);
  assert.equal(observation.protectionVerified,false);
+});
+
+
+test("terminal flat position is reconciled from matching read-only position history",async()=>{
+ const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
+  cTime:String(now-2000),uTime:String(now-1000)};
+ const history=[{instId:proposal.instrumentId,posSide:"long",mgnMode:"isolated",
+  pos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+ const {reconciler,calls}=setup({order,history,state:riskState()});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ const observation=calls.recorded[0].observation;
+ assert.equal(observation.state,"CANCELED");
+ assert.equal(observation.positionNotionalUsdt,0);
+ assert.equal(observation.positionReconciled,true);
+ assert.equal(observation.reconciledFilledNotionalUsdt,5);
+ assert.equal(observation.protectionVerified,false);
+ assert.equal(calls.historyLookups,1);
+ assert.equal(calls.frozen.length,0);
 });
 
 test("one missing order lookup remains UNKNOWN and does not release the reservation",async()=>{
