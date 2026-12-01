@@ -13,7 +13,7 @@ function createHarness({ failTransactions = false } = {}) {
     sql: {
       exec(query, ...bindings) {
         const statement = db.prepare(query);
-        if (/^\\s*(SELECT|PRAGMA|WITH)\\b/i.test(query)) {
+        if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(query)) {
           return { toArray: () => statement.all(...bindings) };
         }
         statement.run(...bindings);
