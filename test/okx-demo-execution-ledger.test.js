@@ -289,6 +289,36 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
 });
 
 
+test("rejects risk snapshots older than a fill whose reservation was released",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const first=await prepared(ledger,{intentId:"fill-owner",notionalUsdt:20,clientOrderId:"cl-fill",algoClientOrderId:"algo-fill"});
+  const second=await prepared(ledger,{intentId:"next-entry",instrumentId:"ETH-USDT-SWAP",notionalUsdt:20,clientOrderId:"cl-next-entry",algoClientOrderId:"algo-next-entry"});
+  ledger.approveIntent({intentId:"fill-owner",fingerprint:first.result.fingerprint,confirmationPhrase:"APPROVE fill-owner",reviewer:"reviewer",authority,now});
+  ledger.approveIntent({intentId:"next-entry",fingerprint:second.result.fingerprint,confirmationPhrase:"APPROVE next-entry",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"fill-owner",fingerprint:first.result.fingerprint,
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"fill-owner",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-fill",now});
+  ledger.recordReconciliation({intentId:"fill-owner",now:now+1000,observation:{
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-fill",observedAt:now+1000,
+   exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"0.25",
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5.5,
+   reconciledFilledNotionalUsdt:5,protectionVerified:true,parentTerminal:false,positionReconciled:true
+  }});
+  await assert.rejects(()=>prepared(ledger,{intentId:"stale-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
+   clientOrderId:"cl-stale",algoClientOrderId:"algo-stale"}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
+  const staleState={observedAt:now+500,equityUsdt:50,openPositions:[
+   {instrumentId:"BTC-USDT-SWAP",notionalUsdt:5.5,marginUsdt:2.75}
+  ]};
+  assert.throws(()=>ledger.claimSubmission({intentId:"next-entry",fingerprint:second.result.fingerprint,
+   reconciledState:staleState,policy,now:now+1001}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
+  assert.equal(ledger.getIntent("next-entry").state,S.APPROVED);
+  const fresh=ledger.claimSubmission({intentId:"next-entry",fingerprint:second.result.fingerprint,
+   reconciledState:{...staleState,observedAt:now+1001},policy,now:now+1001});
+  assert.equal(fresh.claimed,true);
+ } finally {db.close();}
+});
+
 test("continues monitoring a terminal filled order until its position is flat",async()=>{
  const {db,ledger,authority}=fixture();
  try {
