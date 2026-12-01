@@ -469,6 +469,31 @@ export class OkxDemoExecutionLedger {
     });
   }
 
+  deferReconciliation({intentId,reason="ORDER_LOOKUP_NOT_FOUND",now=this.clock(),retryAfterMs=15000}={}) {
+    if(!text(intentId)||typeof reason!=="string"||!/^[A-Z0-9_]{1,64}$/.test(reason)||
+        !integer(now)||!Number.isSafeInteger(retryAfterMs)||retryAfterMs<1000||retryAfterMs>60000) {
+      fail("INVALID_RECONCILIATION_DEFER");
+    }
+    return this.#tx(sql=>{
+      const row=this.#intent(sql,intentId);
+      if(!row||!["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
+        "PROTECTION_FAILED","FILLED","CANCELED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+      const next=now+retryAfterMs;
+      sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",next,intentId);
+      this.#event(sql,{intentId,type:"RECONCILIATION_DEFERRED",now,actor:"read-only-reconciler",
+        fingerprint:row.fingerprint,details:{reason,retryAfterMs}});
+      return Object.freeze({intentId,nextReconcileAt:next});
+    });
+  }
+
+  getNextReconciliationAt() {
+    const row=rows(this.ctx.storage.sql.exec(
+      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL",
+      this.scopeId
+    ))[0];
+    return row?.next_at ?? null;
+  }
+
   freezeScope({ intentId, reason, now = this.clock() } = {}) {
     if (!text(intentId) || typeof reason !== "string" || !/^[A-Z0-9_]{1,64}$/.test(reason) || !integer(now)) {
       fail("INVALID_SCOPE_FREEZE_REQUEST");
