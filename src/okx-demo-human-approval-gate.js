@@ -9,24 +9,39 @@ function fail(code) { throw new Error(code); }
  */
 export function createOkxDemoHumanApprovalGate({ authenticateRequest, ledger, clock = () => Date.now() } = {}) {
   if (typeof authenticateRequest !== "function" ||
-      !ledger || typeof ledger.approveIntent !== "function" ||
+      !ledger || typeof ledger.approveIntent !== "function" || typeof ledger.rejectIntent !== "function" ||
       typeof clock !== "function") fail("INVALID_HUMAN_APPROVAL_CONFIGURATION");
 
+  async function reviewerFor(request) {
+    const principal = await authenticateRequest(request);
+    if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
+        !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
+      fail("REVIEWER_AUTHENTICATION_REQUIRED");
+    }
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_APPROVAL_CLOCK");
+    return { reviewer:principal.subject, now };
+  }
+  function validate(input) {
+    if (!input?.request || typeof input.intentId !== "string" || !input.intentId.trim() ||
+        typeof input.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(input.fingerprint) ||
+        typeof input.confirmationPhrase !== "string") fail("INVALID_HUMAN_APPROVAL_REQUEST");
+  }
   return Object.freeze({
-    async approve({ request, intentId, fingerprint, confirmationPhrase } = {}) {
-      if (!request || typeof intentId !== "string" || !intentId.trim() ||
-          typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-          typeof confirmationPhrase !== "string") fail("INVALID_HUMAN_APPROVAL_REQUEST");
-      const principal = await authenticateRequest(request);
-      if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
-          !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
-        fail("REVIEWER_AUTHENTICATION_REQUIRED");
-      }
-      const now = clock();
-      if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_APPROVAL_CLOCK");
+    async approve(input = {}) {
+      validate(input);
+      const {reviewer,now}=await reviewerFor(input.request);
       return ledger.approveIntent({
-        intentId, fingerprint, confirmationPhrase,
-        reviewer: principal.subject, now
+        intentId:input.intentId,fingerprint:input.fingerprint,
+        confirmationPhrase:input.confirmationPhrase,reviewer,now
+      });
+    },
+    async reject(input = {}) {
+      validate(input);
+      const {reviewer,now}=await reviewerFor(input.request);
+      return ledger.rejectIntent({
+        intentId:input.intentId,fingerprint:input.fingerprint,
+        confirmationPhrase:input.confirmationPhrase,reviewer,now
       });
     }
   });
