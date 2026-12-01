@@ -114,7 +114,7 @@ test("terminal flat position is reconciled from matching read-only position hist
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
  const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"net",direction:"long",mgnMode:"isolated",
-  closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+  type:"2",openMaxPos:"1",closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
  const {reconciler,calls}=setup({order,history,state:riskState()});
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
@@ -131,11 +131,22 @@ test("terminal flat position is reconciled from matching read-only position hist
 test("closed position history requires exact OKX close quantity and direction",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",cTime:String(now-2000),uTime:String(now-1000)};
  const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"net",direction:"short",mgnMode:"isolated",
-  closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+  type:"2",openMaxPos:"1",closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
  const {reconciler,calls}=setup({order,history,state:riskState()});
  const result=await reconciler.reconcileIntent("intent-1");
  assert.notEqual(result.status,"RECONCILED");
  assert.equal(calls.recorded.length,0);
+});
+
+test("partial position close history cannot prove the position fully flat",async()=>{
+ const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",cTime:String(now-2000),uTime:String(now-1000)};
+ const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"net",direction:"long",mgnMode:"isolated",
+  type:"1",openMaxPos:"2",closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+ const {reconciler,calls}=setup({order,history,state:riskState()});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ assert.equal(calls.recorded[0].observation.positionReconciled,false);
+ assert.equal(calls.recorded[0].observation.reconciledFilledNotionalUsdt,0);
 });
  
 test("one missing order lookup remains UNKNOWN and does not release the reservation",async()=>{
