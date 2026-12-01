@@ -350,8 +350,7 @@ export class OkxDemoExecutionLedger {
         observation.positionReconciled === true && reconciledFilledUnits === cumulativeUnits &&
         (positionNotional === 0 || observation.protectionVerified === true);
       const terminalFlatReconciled = observation.parentTerminal === true && observation.positionReconciled === true && positionUnits === 0;
-      const unreflectedUnits = terminalFlatReconciled ? 0 :
-        Math.max(0, cumulativeUnits - (observation.positionReconciled ? positionUnits : 0));
+      const unreflectedUnits = Math.max(0, cumulativeUnits - reconciledFilledUnits);
       const reservation = (remainingUnits + unreflectedUnits) / 100000000;
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
@@ -366,6 +365,7 @@ export class OkxDemoExecutionLedger {
       const observationJson = JSON.stringify({
         clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,
         filledSize:observation.filledSize,cumulativeFilledNotionalUsdt:cumulativeFilled,
+        reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,
         remainingOrderNotionalUsdt:remainingOrder,positionNotionalUsdt:positionNotional,
         positionReconciled:observation.positionReconciled,protectionVerified:observation.protectionVerified,
         parentTerminal:observation.parentTerminal
