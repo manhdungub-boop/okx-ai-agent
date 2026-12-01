@@ -8,12 +8,21 @@ async function requestJson(ctx,path){
  try{
   const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error("OKX_DEMO_REQUEST_TIMEOUT"));},ctx.timeoutMs);});
   const response=await Promise.race([ctx.fetchImpl(API_BASE+path,{method:"GET",headers:{accept:"application/json","OK-ACCESS-KEY":ctx.apiKey,"OK-ACCESS-SIGN":sign(ctx.secretKey,t,path),"OK-ACCESS-TIMESTAMP":t,"OK-ACCESS-PASSPHRASE":ctx.passphrase,"x-simulated-trading":DEMO_HEADER},redirect:"error",signal:controller.signal}),timeout]);
-  if(!response||response.status!==200||response.ok!==true)fail("OKX_DEMO_HTTP_ERROR");
+  if(!response||response.status!==200||response.ok!==true){
+   const error=new Error("OKX_DEMO_HTTP_ERROR");
+   if(Number.isInteger(response?.status))error.statusCode=response.status;
+   throw error;
+  }
   const len=response.headers?.get?.("content-length");if(len!=null){const n=Number(len);if(!Number.isSafeInteger(n)||n<0||n>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");}
   if(!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(response.headers?.get?.("content-type")??""))fail("OKX_DEMO_CONTENT_TYPE_INVALID");
   const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");
   let body;try{body=JSON.parse(bytes.toString("utf8"));}catch{fail("OKX_DEMO_JSON_INVALID");}
-  if(!body||body.code!=="0"||!Array.isArray(body.data))fail("OKX_DEMO_API_ERROR");return body.data;
+  if(!body||body.code!=="0"||!Array.isArray(body.data)){
+   const error=new Error("OKX_DEMO_API_ERROR");
+   if(typeof body?.code==="string"&&/^\\d{1,8}$/.test(body.code))error.apiCode=body.code;
+   throw error;
+  }
+  return body.data;
  }finally{clearTimeout(timer);}
 }
 export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passphrase,fetchImpl=globalThis.fetch,clock=()=>new Date(),timeoutMs=5000}={}){
