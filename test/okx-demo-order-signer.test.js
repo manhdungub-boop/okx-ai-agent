@@ -32,6 +32,9 @@ const config = {
   clock: () => Date.parse("2026-12-01T00:00:00.000Z")
 };
 const signer = () => createOkxDemoOrderSigner(config);
+const sign = value => signer().signOrder({
+  method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
+});
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
   const result = await signer().signOrder({
@@ -65,7 +68,6 @@ test("rejects arbitrary paths, methods and non-canonical body bytes", async () =
 });
 
 test("rejects unprotected, market, cross-margin, unknown-instrument and extra-field orders", async () => {
-  const instance = signer();
   const invalid = [
     { ...order, attachAlgoOrds: [] },
     { ...order, ordType: "market" },
@@ -73,15 +75,29 @@ test("rejects unprotected, market, cross-margin, unknown-instrument and extra-fi
     { ...order, instId: "DOGE-USDT-SWAP" },
     { ...order, withdrawal: true }
   ];
-  for (const value of invalid) {
-    await assert.rejects(instance.signOrder({
-      method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
-    }));
+  for (const value of invalid) await assert.rejects(sign(value));
+});
+
+test("rejects zero sizes while preserving tiny positive decimal strings", async () => {
+  for (const sz of ["0", "0.0", "0.000"]) {
+    await assert.rejects(sign({ ...order, sz }), /BODY_NOT_ALLOWED/);
   }
+  await assert.doesNotReject(sign({ ...order, sz: "0.00000001" }));
+});
+
+test("rejects non-string identifiers and decimal fields before regex validation", async () => {
+  const invalid = [
+    { ...order, clOrdId: 123 },
+    { ...order, px: 50000 },
+    { ...order, sz: 1 },
+    { ...order, attachAlgoOrds: [{ ...order.attachAlgoOrds[0], attachAlgoClOrdId: 123 }] },
+    { ...order, attachAlgoOrds: [{ ...order.attachAlgoOrds[0], tpTriggerPx: 52000 }] },
+    { ...order, attachAlgoOrds: [{ ...order.attachAlgoOrds[0], slTriggerPx: 49000 }] }
+  ];
+  for (const value of invalid) await assert.rejects(sign(value));
 });
 
 test("rejects malformed attached protection and duplicate client identifiers", async () => {
-  const instance = signer();
   const badProtection = {
     ...order,
     attachAlgoOrds: [{ ...order.attachAlgoOrds[0], slOrdPx: "0" }]
@@ -90,9 +106,5 @@ test("rejects malformed attached protection and duplicate client identifiers", a
     ...order,
     attachAlgoOrds: [{ ...order.attachAlgoOrds[0], attachAlgoClOrdId: order.clOrdId }]
   };
-  for (const value of [badProtection, duplicateId]) {
-    await assert.rejects(instance.signOrder({
-      method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
-    }));
-  }
+  for (const value of [badProtection, duplicateId]) await assert.rejects(sign(value));
 });
