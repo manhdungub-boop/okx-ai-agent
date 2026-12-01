@@ -1,6 +1,7 @@
 import { createOkxDemoWebCryptoSigner } from "./okx-demo-webcrypto-signer.js";
 import { createOkxDemoWorkerAccountClient } from "./okx-demo-worker-account-client.js";
 import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
+import { createOkxDemoExecutionRuntime } from "./okx-demo-execution-runtime.js";
 export { OkxDemoSnapshotLedger } from "./okx-demo-durable-object-ledger.js";
 
 const MIN_INTERVAL_MS = 60_000;
@@ -11,7 +12,8 @@ function fail(code) { throw new Error(code); }
 
 /**
  * Bounded Cron entry point for an isolated Preview Worker.
- * No public HTTP API is exposed. Only scheduled() may initiate Demo GET calls.
+ * Execution HTTP stays 404 unless an isolated Preview operator explicitly enables it.
+ * Scheduled snapshot capture remains read-only and cannot submit orders.
  */
 export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
   if (!env || env.OKX_DEMO_MODE !== "demo") fail("DEMO_MODE_REQUIRED");
@@ -77,8 +79,24 @@ export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
 }
 
 export default {
-  async fetch() {
-    return new Response("Not Found", { status: 404 });
+  async fetch(request, env) {
+    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true") {
+      return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    try {
+      const handle = await createOkxDemoExecutionRuntime({ env });
+      return await handle(request);
+    } catch {
+      // Never expose configuration details, OAuth tokens, signed requests, or exchange payloads.
+      return new Response(JSON.stringify({ error: "DEMO_EXECUTION_UNAVAILABLE" }), {
+        status: 503,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store, max-age=0",
+          "x-content-type-options": "nosniff"
+        }
+      });
+    }
   },
   async scheduled(_event, env, ctx) {
     const task = runOkxDemoSnapshotCron(env).then(result => {
