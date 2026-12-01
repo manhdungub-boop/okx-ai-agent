@@ -4,6 +4,7 @@ const STATES = Object.freeze({
   SUBMITTING: "SUBMITTING",
   ACKNOWLEDGED: "ACKNOWLEDGED",
   REJECTED: "REJECTED",
+  EXPIRED: "EXPIRED",
   UNKNOWN: "UNKNOWN",
   PARTIALLY_FILLED: "PARTIALLY_FILLED",
   PARTIALLY_FILLED_UNPROTECTED: "PARTIALLY_FILLED_UNPROTECTED",
@@ -101,6 +102,18 @@ export class OkxDemoExecutionLedger {
   #frozen(sql) {
     return rows(sql.exec("SELECT frozen,reason FROM okx_demo_execution_freeze WHERE scope_id=?", this.scopeId))[0];
   }
+  #expireDue(sql, now) {
+    const due = rows(sql.exec(
+      "SELECT intent_id,fingerprint FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?) AND expires_at<=?",
+      this.scopeId, STATES.AWAITING_APPROVAL, STATES.APPROVED, now
+    ));
+    for (const item of due) {
+      sql.exec("UPDATE okx_demo_execution_intents SET state=? WHERE intent_id=? AND state IN (?,?) AND expires_at<=?",
+        STATES.EXPIRED, item.intent_id, STATES.AWAITING_APPROVAL, STATES.APPROVED, now);
+      this.#event(sql, { intentId:item.intent_id, type:"EXPIRED", now, actor:"ledger-expiry", fingerprint:item.fingerprint });
+    }
+    return due.length;
+  }
 
   async createIntent({ intentId, proposal, riskDecision, now = this.clock(), expiresAt } = {}) {
     if (!text(intentId) || intentId.length > 128 || !integer(now) || !integer(expiresAt) || expiresAt <= now) fail("INVALID_EXECUTION_INTENT");
@@ -120,6 +133,7 @@ export class OkxDemoExecutionLedger {
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
     return this.#tx(sql => {
+      this.#expireDue(sql, now);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
       const open = snapshot.openPositions;
@@ -152,11 +166,12 @@ export class OkxDemoExecutionLedger {
   approveIntent({ intentId, fingerprint, confirmationPhrase, reviewer, now = this.clock() } = {}) {
     if (!text(intentId) || !text(reviewer) || !integer(now) || !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_APPROVAL_REQUEST");
     return this.#tx(sql => {
+      this.#expireDue(sql, now);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
+      if (row.state === STATES.EXPIRED) return Object.freeze({approved:false,reason:"APPROVAL_EXPIRED",intentId});
       if (row.state !== STATES.AWAITING_APPROVAL) fail("INTENT_NOT_AWAITING_APPROVAL");
-      if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint || confirmationPhrase !== "APPROVE " + intentId) fail("APPROVAL_FINGERPRINT_OR_PHRASE_MISMATCH");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,reviewer=?,approved_at=? WHERE intent_id=? AND state=? AND expires_at>?",
         STATES.APPROVED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,now);
@@ -172,11 +187,12 @@ export class OkxDemoExecutionLedger {
         !integer(policy.maxConcurrentPositions) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) ||
         policy.maxSnapshotAgeMs < 1) fail("INVALID_SUBMISSION_CLAIM");
     return this.#tx(sql => {
+      this.#expireDue(sql, now);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
+      if (row.state === STATES.EXPIRED) return Object.freeze({claimed:false,reason:"APPROVAL_EXPIRED",intentId});
       if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
-      if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
       const approvedPolicy = JSON.parse(row.risk_policy_json);
