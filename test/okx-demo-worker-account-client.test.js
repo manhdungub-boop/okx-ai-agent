@@ -57,6 +57,10 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
   if(parsed.pathname.endsWith("/account/positions")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",pos:"0"}]);
   if(parsed.pathname.endsWith("/account/config")) return response([{acctLv:"2",posMode:"net_mode"}]);
   if(parsed.pathname.endsWith("/account/leverage-info")) return response([{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]);
+  if(parsed.pathname.endsWith("/account/positions-history")) return response([{
+   instType:"SWAP",instId:"BTC-USDT-SWAP",posSide:"net",direction:"long",mgnMode:"isolated",
+   type:"2",openMaxPos:"1",closeTotalPos:"1",cTime:"1800000000000",uTime:"1800000000000"
+  }]);
   if(parsed.pathname.endsWith("/trade/order")) return response([{instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-1",state:"live",accFillSz:"0",sz:"1"}]);
   if(parsed.pathname.endsWith("/trade/order-algo")) return response([{instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",state:"effective"}]);
   throw new Error("UNEXPECTED_ENDPOINT");
@@ -64,17 +68,28 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
  assert.equal((await client.getPositions()).data[0].instId,"BTC-USDT-SWAP");
  assert.equal((await client.getAccountConfig()).data[0].posMode,"net_mode");
  assert.equal((await client.getLeverageInfo("BTC-USDT-SWAP")).data[0].lever,"2");
+ assert.equal((await client.getPositionsHistory("BTC-USDT-SWAP")).data[0].closeTotalPos,"1");
  assert.equal((await client.getOrderByClientId("BTC-USDT-SWAP","demoOrder0001")).data[0].ordId,"order-1");
  assert.equal((await client.getAlgoOrderByClientId("demoProtect0001")).data[0].state,"effective");
  assert.deepEqual(calls,[
   "/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP",
   "/api/v5/account/config",
   "/api/v5/account/leverage-info?instId=BTC-USDT-SWAP&mgnMode=isolated",
+  "/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&mgnMode=isolated&limit=100",
   "/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=demoOrder0001",
   "/api/v5/trade/order-algo?algoClOrdId=demoProtect0001"
  ]);
  assert.equal(typeof client.placeOrder,"undefined");
  assert.equal(typeof client.cancelOrder,"undefined");
+});
+
+test("positions-history rejects synthetic pos rows and requires the documented close fields",async()=>{
+ const {client}=createClient(async url=>{
+  assert.ok(url.includes("mgnMode=isolated"));
+  return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posSide:"net",mgnMode:"isolated",
+   pos:"1",cTime:"1800000000000",uTime:"1800000000000"}]);
+ });
+ await assert.rejects(()=>client.getPositionsHistory("BTC-USDT-SWAP"),/OKX_DEMO_POSITION_HISTORY_INVALID/);
 });
 
 test("order lookup normalizes only the documented OKX 51603 missing-order response",async()=>{
