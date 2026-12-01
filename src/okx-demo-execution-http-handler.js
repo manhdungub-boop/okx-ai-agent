@@ -115,7 +115,7 @@ export function createOkxDemoExecutionHttpHandler({
           return json(400,{error:"SUBMISSION_FINGERPRINT_INVALID"});
         }
         const result=await coordinator.submitApproved({intentId,fingerprint:body.fingerprint});
-        return json(202,result);
+        return json(result?.submitted===true?202:409,result);
       }
       if(action==="reconcile"){
         if(Object.keys(body).length!==0) return json(400,{error:"RECONCILIATION_BODY_MUST_BE_EMPTY"});
