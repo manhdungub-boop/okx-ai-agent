@@ -28,8 +28,16 @@ export async function runOkxDemoExecutionMonitor({
   try {
    results.push(await reconciler.reconcileIntent(candidate.intentId));
   } catch (error) {
-   // Propagate to the Durable Object alarm so it can persist a freeze and retry deadline.
-   throw error;
+   // Freeze and defer only the failed intent, then continue the bounded read-only batch.
+   // If either durable write fails, propagate so the Durable Object alarm runs its
+   // broader fail-closed fallback instead of silently dropping the failure.
+   await ledger.freezeScope({intentId:candidate.intentId,reason:"MONITOR_FAILED",now});
+   await ledger.deferReconciliation({
+    intentId:candidate.intentId,reason:"MONITOR_FAILED",now,retryAfterMs:30000
+   });
+   results.push({
+    status:"ATTENTION_REQUIRED",intentId:candidate.intentId,reason:"MONITOR_FAILED"
+   });
   }
  }
  const attention=results.some(result=>result?.status==="ATTENTION_REQUIRED");
