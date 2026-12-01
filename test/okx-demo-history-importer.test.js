@@ -27,6 +27,7 @@ function fakeLedger(){
       if(prior?.complete)throw new Error("IMPORT_STREAM_ALREADY_COMPLETE");
       if(prior?.cursorBillId&&value.cursorBillId!==null&&BigInt(value.cursorBillId)>=BigInt(prior.cursorBillId))throw new Error("IMPORT_CURSOR_NOT_ADVANCING");
       const next={streamKey:value.streamKey,cursorBillId:value.cursorBillId,complete:value.complete,
+        baselineHighWaterBillId:value.baselineHighWaterBillId??prior?.baselineHighWaterBillId??(!prior&&value.complete&&value.events.length===0?"0":null),
         pagesCommitted:(prior?.pagesCommitted??0)+1,rowsCommitted:(prior?.rowsCommitted??0)+value.events.length};
       checkpoints.set(value.streamKey,next);commits.push({...value});
       return {appended:value.events.length,duplicates:0,...next};
@@ -136,11 +137,11 @@ test("runs the importer against real SQLite and restores completed stream checkp
 
 
 test("incremental importer awaits every Durable Object RPC before inspecting or advancing state",async()=>{
-  const states=new Map(),calls=[];
+  const states=new Map(),calls=[],commits=[];
   const ledger={
     async beginIncrementalRefresh(key,startedAt){
       calls.push("begin:"+key);
-      states.set(key,{streamKey:key,status:"RUNNING",targetHighWaterBillId:"100",
+      states.set(key,{streamKey:key,status:"RUNNING",targetHighWaterBillId:"0",
         inProgressAfterBillId:null,lastSuccessfulHighWaterBillId:"99",pagesCommitted:0,rowsCommitted:0});
     },
     async getIncrementalRefreshState(key){
@@ -149,6 +150,7 @@ test("incremental importer awaits every Durable Object RPC before inspecting or 
     },
     async commitIncrementalPnlRefreshPage(value){
       calls.push("commit:"+value.streamKey);
+      commits.push(value);
       const state=states.get(value.streamKey);
       state.status=value.status;
       state.updatedAt=value.committedAt;
@@ -177,4 +179,5 @@ test("incremental importer awaits every Durable Object RPC before inspecting or 
   assert.equal(calls.filter(call=>call.startsWith("begin:")).length,4);
   assert.equal(calls.filter(call=>call.startsWith("commit:")).length,4);
   assert.equal(calls.filter(call=>call.startsWith("state:")).length,8);
+  assert.equal(commits.every(value=>value.historyExhausted===true&&value.pageLimit===10),true);
 });
