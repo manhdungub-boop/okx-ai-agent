@@ -54,6 +54,7 @@ The `APPROVED -> SUBMITTING` claim MUST, in the same serialized transaction, re-
 Allowed transitions:
 - `PROPOSED -> RISK_PASSED -> AWAITING_APPROVAL`
 - `AWAITING_APPROVAL -> APPROVED` only after authenticated reviewer identity, exact confirmation phrase, unexpired ticket, one-time atomic consumption, and matching fingerprint.
+- `AWAITING_APPROVAL | APPROVED -> REJECTED` only after authenticated reviewer identity, exact `REJECT <intentId>` confirmation, matching fingerprint, and atomic reservation release; expiry transitions to `EXPIRED` without reviewer action.
 - `APPROVED -> SUBMITTING` only through the atomic reservation/risk re-check and one-time claim immediately before the only allowed network POST.
 - `SUBMITTING -> ACKNOWLEDGED | REJECTED | UNKNOWN`
 - `UNKNOWN -> ACKNOWLEDGED | REJECTED | PARTIALLY_FILLED | FILLED | CANCELED` only after read-only lookup by the exact `clOrdId` and a verified exchange observation; `REJECTED` is valid only with zero filled exposure.
