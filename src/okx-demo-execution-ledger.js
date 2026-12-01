@@ -349,7 +349,11 @@ export class OkxDemoExecutionLedger {
         outcome,exchangeOrderId,now+1000,intentId,STATES.SUBMITTING);
       this.#event(sql,{intentId,type:outcome,now,fingerprint:row.fingerprint,
         details:{exchangeOrderId:exchangeOrderId || null}});
-      return Object.freeze({intentId,state:outcome});
+      if (outcome === "UNKNOWN") {
+        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+          this.scopeId,"SUBMISSION_OUTCOME_UNKNOWN",now);
+      }
+      return Object.freeze({intentId,state:outcome,scopeFrozen:this.#frozen(sql)?.frozen===1});
     });
   }
 
@@ -467,8 +471,11 @@ export class OkxDemoExecutionLedger {
           positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
-        const remaining = rows(sql.exec("SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?)",
-          this.scopeId,"PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","UNKNOWN"));
+        const remaining = rows(sql.exec(
+          "SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0)",
+          this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
+          STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
+        ));
         if (remaining.length === 0) sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
           this.scopeId,now);
       }
