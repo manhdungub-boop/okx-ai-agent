@@ -9,7 +9,7 @@ const accountConfig={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,da
 const leverage={source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",lever:"2"}]};
 const instrument={instrumentId:"BTC-USDT-SWAP",contractType:"linear",settlementCurrency:"USDT",contractValue:0.01};
 const snapshot={instrumentId:"BTC-USDT-SWAP",markPrice:61000,marketDataTimestamp:now-500};
-const metrics={dailyRealizedLossUsdt:0.1,weeklyRealizedLossUsdt:0.2,strategyDrawdownUsdt:0.3};
+const metrics={dailyRealizedLossUsdt:0.1,weeklyRealizedLossUsdt:0.2,strategyDrawdownUsdt:0.3,currentEquityUsdt:48.5,equitySnapshotAt:now-500,source:"SQLITE_STRATEGY_LEDGER",readOnly:true};
 function clients(overrides={}){
  const calls=[];
  const accountClient={getAccountPositionRisk:async()=>accountPositionRisk,getPositions:async()=>detailedPositions,getAccountConfig:async()=>accountConfig,getLeverageInfo:async id=>{calls.push("lev:"+id);return leverage},...overrides.accountClient};
@@ -50,4 +50,16 @@ test("rejects when detailed positions differ from the atomic account snapshot",a
  const c=clients({accountClient:{getPositions:async()=>({...detailedPositions,data:[{...position,pos:"0.02"}]})}});
  const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>metrics,clock:()=>now});
  await assert.rejects(()=>p(),/ACCOUNT_POSITION_SNAPSHOT_MISMATCH/);
+});
+
+test("requires fresh, trusted strategy equity snapshot before returning Demo risk state",async()=>{
+ const c=clients();
+ const untrusted=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,source:"UNTRUSTED"}),clock:()=>now});
+ await assert.rejects(()=>untrusted(),/STRATEGY_EQUITY_SNAPSHOT_UNTRUSTED_OR_STALE/);
+ const stale=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,equitySnapshotAt:now-5001}),clock:()=>now});
+ await assert.rejects(()=>stale(),/STRATEGY_EQUITY_SNAPSHOT_UNTRUSTED_OR_STALE/);
+ const future=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,equitySnapshotAt:now+1}),clock:()=>now});
+ await assert.rejects(()=>future(),/STRATEGY_EQUITY_SNAPSHOT_UNTRUSTED_OR_STALE/);
+ const writable=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,readOnly:false}),clock:()=>now});
+ await assert.rejects(()=>writable(),/STRATEGY_EQUITY_SNAPSHOT_UNTRUSTED_OR_STALE/);
 });
