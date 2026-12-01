@@ -107,6 +107,20 @@ test("unprotected partial fill freezes the whole scope until terminal position a
  } finally {db.close();}
 });
 
+
+test("submission cannot loosen the risk policy after approval",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  assert.throws(()=>ledger.claimSubmission({
+   intentId:"intent-1",fingerprint:result.fingerprint,
+   reconciledState:{observedAt:now,openPositions:[]},
+   policy:{...policy,maxAggregateExposureUsdt:100},now
+  }),/RISK_POLICY_LOOSENED/);
+ } finally {db.close();}
+});
+
 test("append-only event history rejects update and delete",async()=>{
  const {db,ledger}=fixture();
  try {
