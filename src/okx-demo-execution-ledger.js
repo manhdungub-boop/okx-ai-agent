@@ -282,7 +282,8 @@ export class OkxDemoExecutionLedger {
       if (next === "PARTIALLY_FILLED" && observation.protectionVerified !== true) {
         next = "PARTIALLY_FILLED_UNPROTECTED";
       }
-      if (hasExposure && observation.protectionVerified !== true &&
+      const verifiedFlatTerminal = observation.parentTerminal === true && observation.positionReconciled === true && positionNotional === 0;
+      if (hasExposure && observation.protectionVerified !== true && !verifiedFlatTerminal &&
           ["ACKNOWLEDGED","FILLED","CANCELED"].includes(next)) next = "PROTECTION_FAILED";
       const safeToUnfreeze = ["FILLED","CANCELED","REJECTED"].includes(next) &&
         observation.parentTerminal === true &&
