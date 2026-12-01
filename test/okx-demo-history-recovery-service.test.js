@@ -85,6 +85,58 @@ test("service prepares evidence-bound ticket, requires verified reviewer, then c
  }finally{f.close();}
 });
 
+test("exact approval replay still returns the stored approval after another ticket closes the gap",async()=>{
+ const f=fixture();
+ try{
+  const first=f.service.prepare({manifest,evidenceBytes});
+  const second=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:first.ticketId,approvalIdempotencyKey:first.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.approve({ticketId:second.ticketId,approvalIdempotencyKey:second.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:second.ticketId,approvalIdempotencyKey:second.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const replay=await f.service.approve({ticketId:first.ticketId,approvalIdempotencyKey:first.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  assert.deepEqual(replay,{ticketId:first.ticketId,approved:true,duplicate:true});
+ }finally{f.close();}
+});
+
+test("concurrent exact recovery retry returns the persisted receipt after the live gap closes",async()=>{
+ const f=fixture();
+ let secondLedger;
+ try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  secondLedger=new SqliteStrategyLedger({filename:f.filename,clock:()=>40,recoveryAuthority:f.recoveryAuthority});
+  const secondService=createOkxDemoHistoryRecoveryService({ledger:secondLedger,recoveryAuthority:f.recoveryAuthority,
+   authenticatePrincipal:async request=>request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null,
+   trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
+  const originalGetState=f.ledger.getIncrementalRefreshState.bind(f.ledger);
+  let raced=false;
+  f.ledger.getIncrementalRefreshState=(key)=>{
+   if(!raced){
+    raced=true;
+    secondService.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+     manifest,evidenceBytes,request:"valid-reviewer"});
+   }
+   return originalGetState(key);
+  };
+  // Start the concurrent writer before the primary read reaches the now-closed gap.
+  const concurrent=secondService.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  await concurrent;
+  const replay=await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(replay.duplicate,true);
+  assert.equal(replay.status,"COMPLETE");
+ }finally{
+  secondLedger?.close();
+  f.close();
+ }
+});
+
 test("recover uses a private evidence snapshot across reviewer authentication",async()=>{
  let mutableManifest=structuredClone(manifest);
  let mutableBytes=Buffer.from(evidenceBytes);
