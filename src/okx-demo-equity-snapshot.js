@@ -40,7 +40,7 @@ export async function syncOkxDemoEquitySnapshot({
   const equityUsdt = Number(rows[0].eq);
   if (!Number.isFinite(equityUsdt) || equityUsdt <= 0) fail("USDT_EQUITY_INVALID");
 
-  const sourceRef=String(accountSnapshotTimestamp);
+  const baselineSourceRef=String(accountSnapshotTimestamp);\n  const observationSourceRef=String(accountSnapshotTimestamp)+":"+String(observedAt);
   const baselineMethods=typeof ledger.getInitialEquityBaseline==="function"&&
     typeof ledger.recordInitialEquityBaseline==="function";
   if((typeof ledger.getInitialEquityBaseline==="function")!==(typeof ledger.recordInitialEquityBaseline==="function")) {
@@ -54,7 +54,7 @@ export async function syncOkxDemoEquitySnapshot({
     });
   }
   return ledger.appendEquitySnapshot({
-    eventId: `okx_demo_equity:${observedAt}`,
+    eventId: "okx_demo_equity:"+observationSourceRef,
     occurredAt: observedAt,
     equityUsdt,
     source: "okx_demo_account_position_risk",
