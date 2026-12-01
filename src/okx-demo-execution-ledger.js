@@ -478,6 +478,8 @@ export class OkxDemoExecutionLedger {
           !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=CASE WHEN okx_demo_execution_freeze.frozen=1 AND okx_demo_execution_freeze.reason IS NOT NULL THEN okx_demo_execution_freeze.reason ELSE excluded.reason END,updated_at=excluded.updated_at",
           this.scopeId,next,now);
+        sql.exec("INSERT OR IGNORE INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) VALUES(?,?,?,?)",
+          this.scopeId,intentId,next,now);
       }
       const observationId = this.cryptoProvider?.randomUUID?.();
       if (!text(observationId)) fail("SECURE_RANDOM_UNAVAILABLE");
@@ -497,12 +499,14 @@ export class OkxDemoExecutionLedger {
           positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
+        sql.exec("DELETE FROM okx_demo_execution_freeze_owners WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
         const remaining = rows(sql.exec(
           "SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0)",
           this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
           STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
         ));
-        if (remaining.length === 0) {
+        const freezeOwners = rows(sql.exec("SELECT intent_id FROM okx_demo_execution_freeze_owners WHERE scope_id=?",this.scopeId));
+        if (remaining.length === 0 && freezeOwners.length === 0) {
            sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
              this.scopeId,now);
            sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE scope_id=? AND state IN (?,?) AND reserved_notional_usdt=0 AND COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)=0",
