@@ -20,6 +20,7 @@ export async function runOkxDemoExecutionMonitor({
  const candidates=await ledger.listReconciliationCandidates({now,limit:batchSize,submissionTimeoutMs});
  if(!Array.isArray(candidates)||candidates.length>batchSize)fail("INVALID_DURABLE_RECONCILIATION_BATCH");
  const results=[];
+ let firstFailure=null;
  for(const candidate of candidates){
   if(!candidate||typeof candidate.intentId!=="string"||!candidate.intentId.trim()) {
    results.push({status:"ATTENTION_REQUIRED",reason:"INVALID_RECONCILIATION_CANDIDATE"});
@@ -28,10 +29,13 @@ export async function runOkxDemoExecutionMonitor({
   try {
    results.push(await reconciler.reconcileIntent(candidate.intentId));
   } catch (error) {
-   // Propagate to the Durable Object alarm so it can persist a freeze and retry deadline.
-   throw error;
+   // Keep checking independent candidates; the Durable Object will persist
+   // freeze/retry state after this batch once the first failure is rethrown.
+   if(firstFailure===null) firstFailure=error;
+   results.push({status:"ATTENTION_REQUIRED",intentId:candidate.intentId,reason:"RECONCILIATION_EXCEPTION"});
   }
  }
+ if(firstFailure!==null) throw firstFailure;
  const attention=results.some(result=>result?.status==="ATTENTION_REQUIRED");
  return Object.freeze({
   status:attention?"ATTENTION_REQUIRED":results.length?"RECONCILED":"NOT_DUE",
