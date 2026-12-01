@@ -252,6 +252,35 @@ test("submission cannot loosen the risk policy after approval",async()=>{
  } finally {db.close();}
 });
 
+
+test("rejects stale position snapshots and regressing cumulative fills",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"ACKNOWLEDGED",clOrdId:"cl-1",observedAt:now,accountSnapshotAt:now-20000,
+   filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:20,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:true,
+   protectionVerified:false,parentTerminal:false
+  }}),/RECONCILIATION_OBSERVATION_STALE/);
+  ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,accountSnapshotAt:now,
+   filledSize:"0.5",cumulativeFilledNotionalUsdt:10,remainingOrderNotionalUsdt:10,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:false,
+   protectionVerified:false,parentTerminal:false
+  }});
+  assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now+1000,accountSnapshotAt:now+1000,
+   filledSize:"0.4",cumulativeFilledNotionalUsdt:8,remainingOrderNotionalUsdt:12,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:false,
+   protectionVerified:false,parentTerminal:false
+  }}),/CUMULATIVE_FILL_SIZE_REGRESSION/);
+ } finally {db.close();}
+});
+
 test("append-only event history rejects update and delete",async()=>{
  const {db,ledger}=fixture();
  try {
