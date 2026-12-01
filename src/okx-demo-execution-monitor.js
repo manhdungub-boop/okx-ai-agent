@@ -25,11 +25,7 @@ export async function runOkxDemoExecutionMonitor({
    results.push({status:"ATTENTION_REQUIRED",reason:"INVALID_RECONCILIATION_CANDIDATE"});
    continue;
   }
-  try {
-   results.push(await reconciler.reconcileIntent(candidate.intentId));
-  } catch {
-   results.push({status:"ATTENTION_REQUIRED",intentId:candidate.intentId});
-  }
+  results.push(await reconciler.reconcileIntent(candidate.intentId));
  }
  const attention=results.some(result=>result?.status==="ATTENTION_REQUIRED");
  return Object.freeze({

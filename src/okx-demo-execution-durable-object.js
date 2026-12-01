@@ -59,8 +59,9 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
             await this.ledger.freezeScope({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now });
             await this.ledger.deferReconciliation({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now, retryAfterMs:30000 });
           }
-        } catch {
-          // Fail closed: storage/credential failures are surfaced by the owning Worker.
+        } catch (fallbackError) {
+          // Let the platform retry this alarm; never silently acknowledge a failed durable freeze.
+          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED", { cause:fallbackError });
         }
       }
       await this.#scheduleAlarm();

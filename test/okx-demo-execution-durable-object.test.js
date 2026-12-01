@@ -69,6 +69,21 @@ test("alarm freezes due intents when Demo credentials are unavailable and applie
 });
 
 
+test("alarm propagates failure when durable fallback cannot enumerate candidates",async()=>{
+ const alarms=[];
+ class Base { constructor(){} }
+ class Ledger {
+  constructor(){}
+  listReconciliationCandidates(){throw new Error("durable storage unavailable");}
+  getNextReconciliationAt(){return null;}
+ }
+ const ctx={storage:{async setAlarm(value){alarms.push(value);},async deleteAlarm(){}}};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc(ctx,{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
+ await assert.rejects(()=>instance.alarm(),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ assert.equal(alarms.length,0);
+});
+
 test("approval RPC fails closed when Google OIDC is not configured",async()=>{
  const calls=[];
  class Base {constructor(){}}
