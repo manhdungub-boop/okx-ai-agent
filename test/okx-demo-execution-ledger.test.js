@@ -391,6 +391,32 @@ test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only re
   assert.equal(due[0].state,S.UNKNOWN);
   assert.equal(due[0].nextReconcileAt,now+16000);
   assert.equal(ledger.getEvents("intent-1").some(e=>e.event_type==="SUBMISSION_RECOVERED_AS_UNKNOWN"),true);
+  assert.deepEqual(ledger.getFreeze(),{frozen:true,reason:"ABANDONED_SUBMISSION_RECOVERED_AS_UNKNOWN"});
+ } finally {db.close();}
+});
+
+
+test("keeps terminal filled positions under monitoring and freezes if protection later disappears",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"ord-1",now});
+  const protectedFill={verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,
+   filledSize:"1",cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,
+   positionReconciled:true,protectionVerified:true,parentTerminal:true};
+  const first=ledger.recordReconciliation({intentId:"intent-1",observation:protectedFill,now:now+1000});
+  assert.equal(first.state,S.FILLED);
+  assert.equal(first.reservedNotionalUsdt,0);
+  const due=ledger.listReconciliationCandidates({now:now+6000});
+  assert.equal(due.length,1);
+  assert.equal(due[0].intentId,"intent-1");
+  const unprotected={...protectedFill,observedAt:now+7000,exchangeOrderUpdatedAt:now+7000,accountSnapshotAt:now+7000,protectionVerified:false};
+  const second=ledger.recordReconciliation({intentId:"intent-1",observation:unprotected,now:now+7000});
+  assert.equal(second.state,S.PROTECTION_FAILED);
+  assert.equal(second.scopeFrozen,true);
+  assert.equal(ledger.getFreeze().frozen,true);
  } finally {db.close();}
 });
 
