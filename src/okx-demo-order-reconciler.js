@@ -73,7 +73,7 @@ export function createOkxDemoOrderReconciler({
   if(mode!=="demo") fail("DEMO_MODE_REQUIRED");
   if(!accountClient || !["getOrderByClientId","getAlgoOrderByClientId"].every(k=>typeof accountClient[k]==="function") ||
       typeof getRiskState!=="function" || !ledger ||
-      !["getIntent","recordReconciliation","freezeScope"].every(k=>typeof ledger[k]==="function") ||
+      !["getIntent","recordReconciliation","freezeScope","deferReconciliation"].every(k=>typeof ledger[k]==="function") ||
       typeof clock!=="function" || !Number.isSafeInteger(maxSnapshotAgeMs) || maxSnapshotAgeMs<1) {
     fail("INVALID_DEMO_ORDER_RECONCILER");
   }
@@ -91,7 +91,10 @@ export function createOkxDemoOrderReconciler({
     try {
       const orderResult=await accountClient.getOrderByClientId(proposal.instrumentId,proposal.clientOrderId);
       if(!trusted(orderResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_ORDER_LOOKUP");
-      if(orderResult.data.length===0) return Object.freeze({status:"ORDER_NOT_FOUND_UNRESOLVED",intentId});
+      if(orderResult.data.length===0) {
+        await ledger.deferReconciliation({intentId,reason:"ORDER_LOOKUP_NOT_FOUND",now:clock(),retryAfterMs:15000});
+        return Object.freeze({status:"ORDER_NOT_FOUND_UNRESOLVED",intentId});
+      }
       if(orderResult.data.length!==1) fail("AMBIGUOUS_ORDER_LOOKUP");
       const order=orderResult.data[0];
       if(order.instId!==proposal.instrumentId||order.clOrdId!==proposal.clientOrderId||
