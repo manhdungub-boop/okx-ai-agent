@@ -4,7 +4,7 @@ import { prepareOkxDemoSwapLimitOrder } from "./okx-demo-swap-order-payload.js";
 function fail(code) { throw new Error(code); }
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const decimalNumber = value => {
-  if (typeof value !== "string" || !/^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(value)) fail("INVALID_PROPOSAL_DECIMAL");
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) fail("INVALID_PROPOSAL_DECIMAL");
   const result = Number(value);
   if (!positive(result)) fail("INVALID_PROPOSAL_DECIMAL");
   return result;
