@@ -138,6 +138,8 @@ export class OkxDemoExecutionLedger {
     for (const item of abandoned) {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,next_reconcile_at=? WHERE intent_id=? AND state=?",
         STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
+      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+        this.scopeId,"SUBMISSION_RECOVERED_AS_UNKNOWN",now);
       this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
         actor:"durable-restart-recovery",fingerprint:item.fingerprint,
         details:{reason:"submission_outcome_not_persisted_no_retry"}});
