@@ -1,0 +1,35 @@
+name: OKX Demo Integrated Stack Read-only Validation
+
+on:
+  push:
+    branches:
+      - preview/validate-integrated-demo-readonly-v1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-demo-integrated-readonly-preview
+  cancel-in-progress: false
+
+jobs:
+  validate-demo-readonly:
+    # Read-only credential and account-state checks only. This workflow cannot submit orders.
+    if: github.ref == 'refs/heads/preview/validate-integrated-demo-readonly-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: preview
+    steps:
+      - name: Checkout exact Preview candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Validate read-only Demo account and persist temporary snapshots
+        env:
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+        run: node scripts/okx-demo-readonly-smoke.js
