@@ -9,10 +9,14 @@ const response=(overrides={})=>({
 });
 
 test("records a fresh observation while retaining OKX account-update timestamp separately",async()=>{
-  let event;
+  let event,baseline;
   const result=await syncOkxDemoEquitySnapshot({
     mode:"demo",accountClient:{getAccountPositionRisk:async()=>response({totalEq:"999999"})},
-    ledger:{appendEquitySnapshot:value=>{event=value;return {appended:true};}},
+    ledger:{
+      getInitialEquityBaseline:()=>null,
+      recordInitialEquityBaseline:value=>{baseline=value;return {appended:true};},
+      appendEquitySnapshot:value=>{event=value;return {appended:true};}
+    },
     clock:()=>now
   });
   assert.deepEqual(result,{appended:true});
@@ -24,6 +28,10 @@ test("records a fresh observation while retaining OKX account-update timestamp s
   assert.equal(event.details.observedAt,now);
   assert.equal(event.details.accountingField,"balData.USDT.eq");
   assert.equal(event.details.totalEqIgnored,true);
+  assert.equal(baseline.baselineId,`okx_demo_equity_baseline:${now-1000}`);
+  assert.equal(baseline.occurredAt,now-1000);
+  assert.equal(baseline.equityUsdt,48.5);
+  assert.equal(baseline.source,"OKX_DEMO_PRIVATE_REST");
 });
 
 test("fails closed for Live, untrusted, future-dated and malformed account snapshots",async()=>{
