@@ -107,7 +107,8 @@ export class OkxDemoExecutionLedger {
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_reconciliations_no_delete BEFORE DELETE ON okx_demo_execution_reconciliations BEGIN SELECT RAISE(ABORT,'execution reconciliations are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_update BEFORE UPDATE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_delete BEFORE DELETE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)"
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_scope_state (scope_id TEXT PRIMARY KEY, position_snapshot_watermark INTEGER NOT NULL DEFAULT 0)"
     ];
     for (const statement of schema) sql.exec(statement);
     const intentColumns=rows(sql.exec("PRAGMA table_info(okx_demo_execution_intents)"));
@@ -132,6 +133,9 @@ export class OkxDemoExecutionLedger {
   }
   #frozen(sql) {
     return rows(sql.exec("SELECT frozen,reason FROM okx_demo_execution_freeze WHERE scope_id=?", this.scopeId))[0];
+  }
+  #positionSnapshotWatermark(sql) {
+    return rows(sql.exec("SELECT position_snapshot_watermark FROM okx_demo_execution_scope_state WHERE scope_id=?",this.scopeId))[0]?.position_snapshot_watermark ?? 0;
   }
   #recoverAbandoned(sql, now, timeoutMs) {
     const cutoff = now - timeoutMs;
@@ -228,6 +232,7 @@ export class OkxDemoExecutionLedger {
       if (!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
       if (expiresAt <= transactionNow) fail("INVALID_EXECUTION_INTENT");
       if (transactionNow - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) || snapshot.observedAt > transactionNow) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
+      if(snapshot.observedAt < this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
       this.#expireDue(sql, transactionNow);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
@@ -327,6 +332,7 @@ export class OkxDemoExecutionLedger {
       if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
+      if(reconciledState.observedAt < this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
       const approvedPolicy = JSON.parse(row.risk_policy_json);
       if (JSON.stringify(canonicalize(policy)) !== JSON.stringify(approvedPolicy)) {
         fail("RISK_POLICY_CHANGED_AFTER_APPROVAL");
@@ -438,6 +444,7 @@ export class OkxDemoExecutionLedger {
         "SELECT observation_json FROM okx_demo_execution_reconciliations WHERE scope_id=? AND intent_id=? ORDER BY observed_at DESC,observation_id DESC LIMIT 1",
         this.scopeId,intentId
       ))[0];
+      let previousReconciledFilledUnits=0;
       if (previousObservation) {
         const previous = JSON.parse(previousObservation.observation_json);
         if (observation.cumulativeFilledNotionalUsdt < previous.cumulativeFilledNotionalUsdt ||
@@ -445,6 +452,8 @@ export class OkxDemoExecutionLedger {
             observation.reconciledFilledNotionalUsdt < previous.reconciledFilledNotionalUsdt) {
           fail("RECONCILIATION_EXPOSURE_REGRESSION");
         }
+        previousReconciledFilledUnits=moneyUnits(previous.reconciledFilledNotionalUsdt);
+        if(previousReconciledFilledUnits===null) fail("INVALID_PREVIOUS_RECONCILIATION");
       }
       const approvedUnits = moneyUnits(row.notional_usdt);
       if (cumulativeUnits === null || remainingUnits === null || positionUnits === null || reconciledFilledUnits === null || approvedUnits === null ||
@@ -479,6 +488,10 @@ export class OkxDemoExecutionLedger {
         (positionNotional === 0 || observation.protectionVerified === true);
       const unreflectedUnits = Math.max(0, cumulativeUnits - reconciledFilledUnits);
       const reservation = (remainingUnits + unreflectedUnits) / 100000000;
+      if(reconciledFilledUnits > previousReconciledFilledUnits && reservation < row.reserved_notional_usdt) {
+        sql.exec("INSERT INTO okx_demo_execution_scope_state(scope_id,position_snapshot_watermark) VALUES(?,?) ON CONFLICT(scope_id) DO UPDATE SET position_snapshot_watermark=MAX(position_snapshot_watermark,excluded.position_snapshot_watermark)",
+          this.scopeId,observation.accountSnapshotAt);
+      }
       const positionMonitoring = positionNotional > 0 ? 1 : 0;
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=?,next_reconcile_at=?,position_monitoring=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
