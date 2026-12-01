@@ -52,7 +52,7 @@ export function createOkxDemoExecutionClient({
     const proposal = intent.proposal;
     if (!proposal || proposal.mode !== "demo" || proposal.product !== "SWAP" ||
         proposal.accountScopeId === undefined || !text(proposal.orderBodyJson) ||
-        !text(proposal.clientOrderId) || !proposal.instrumentMetadata || typeof proposal.instrumentMetadata!=="object") fail("APPROVED_DEMO_PROPOSAL_INVALID");
+        !text(proposal.clientOrderId)) fail("APPROVED_DEMO_PROPOSAL_INVALID");
 
     // Fresh read-only account state is gathered before the atomic ledger claim.
     const state = await getReconciledState();
@@ -78,7 +78,6 @@ export function createOkxDemoExecutionClient({
 
     let signed;
     try {
-      const approvedPolicy = JSON.parse(intent.risk_policy_json);
       signed = await signer.signOrder({
         method:"POST",path:ORDER_PATH,body:proposal.orderBodyJson,
         proposal:{
