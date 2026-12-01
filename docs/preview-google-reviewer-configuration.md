@@ -36,4 +36,4 @@ Empty, malformed, duplicate, or oversized subject lists are rejected. Email addr
 
 ## Current state
 
-The Worker-compatible Google ID-token verifier and automated tests are present on the Draft Preview branch. No real Google OAuth client ID, reviewer subject, callback hostname, or OAuth session flow has been provisioned. The Cloudflare account has no execution Durable Object namespace or deployed Worker. The execution HTTP handler remains disabled and unwired. Demo trading is therefore still blocked.
+The Worker-compatible Google ID-token verifier, Durable Object approval re-verification, and Preview execution HTTP composition are present on the Draft Preview branch. The Worker route returns 404 unless `OKX_DEMO_EXECUTION_ENABLED=true`; the runtime additionally refuses to start unless `OKX_DEMO_ORDER_WRITES_ENABLED=true` and all Demo/Google configuration is present. No real Google OAuth client ID, reviewer subject, callback hostname, or browser OAuth/PKCE session flow has been provisioned. The Cloudflare account has no execution Durable Object namespace or deployed Worker. Demo trading is therefore still blocked.
