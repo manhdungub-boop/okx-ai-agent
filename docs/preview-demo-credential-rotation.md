@@ -23,8 +23,8 @@ If any one value is rotated, re-save all three values together in the GitHub `pr
 ## Validation sequence
 
 1. Save the matching three values in the GitHub `preview` environment.
-2. Run `OKX Demo Read-only Validation`.
-3. Require HTTP success and OKX API code `0` for account balance, positions, account config, account-position-risk and leverage-info.
+2. In GitHub Actions, dispatch `OKX Demo Read-only Validation` from the exact branch `preview/demo-execution-ledger-v1`; do not select another branch.
+3. Require the `validate-demo-readonly` job itself to complete with `success` (not merely a completed workflow run), and require HTTP success plus OKX API code `0` for account balance, positions, account config, account-position-risk and leverage-info.
 4. Confirm equity and cash-balance snapshots persist in the temporary Preview ledger.
 5. Only after the read-only check passes may the write-capable Demo integration be considered for separate review. Each order must still pass the independent risk engine and explicit human approval gate.
 
