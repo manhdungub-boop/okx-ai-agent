@@ -153,10 +153,6 @@ test("existing bounded Demo history importer writes all four streams into the Du
   assert.equal(imported.length,4);
   assert.equal(imported.every(item=>item.pagesCommitted>=1),true);
   assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
-  const imported=ledger.getStrategyImportStreams();
-  assert.equal(imported.length,4);
-  assert.equal(imported.every(item=>item.pagesCommitted>=1),true);
-  assert.equal(imported.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
   assert.equal(metrics.dailyRealizedLossUsdt,2.3);
   assert.equal(metrics.weeklyRealizedLossUsdt,2.3);
  }finally{db.close();}
