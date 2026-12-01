@@ -73,7 +73,9 @@ export function createOkxDemoHistoryRecoveryService({
 
   function replayRecovery(prior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal}={}) {
     const ticket=ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
-    if(!ticket||prior.ticketId!==ticketId||ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+    if(!ticket||prior.ticketId!==ticketId||
+       ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+       ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
        ticket.approvedBy!==principal.subject||ticket.consumedAt===null||
        ticket.payloadFingerprint!==prior.payloadFingerprint)
       fail("RECOVERY_IDEMPOTENCY_COLLISION");
