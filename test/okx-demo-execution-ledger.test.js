@@ -383,6 +383,7 @@ test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only re
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.freezeScope({intentId:"intent-1",reason:"MONITOR_FAILED",now});
   assert.deepEqual(ledger.listReconciliationCandidates({now:now+1000}),[]);
   const due=ledger.listReconciliationCandidates({now:now+16000,submissionTimeoutMs:15000});
   assert.equal(ledger.getIntent("intent-1").state,S.UNKNOWN);
@@ -391,10 +392,38 @@ test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only re
   assert.equal(due[0].state,S.UNKNOWN);
   assert.equal(due[0].nextReconcileAt,now+16000);
   assert.equal(ledger.getEvents("intent-1").some(e=>e.event_type==="SUBMISSION_RECOVERED_AS_UNKNOWN"),true);
-  assert.deepEqual(ledger.getFreeze(),{frozen:true,reason:"ABANDONED_SUBMISSION_RECOVERED_AS_UNKNOWN"});
+  assert.deepEqual(ledger.getFreeze(),{frozen:true,reason:"MONITOR_FAILED"});
  } finally {db.close();}
 });
 
+
+
+test("freeze-owning terminal intent stays scheduled until other reservations expire",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger,{intentId:"intent-a",clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
+  await prepared(ledger,{intentId:"intent-b",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-b",algoClientOrderId:"algo-b"});
+  ledger.approveIntent({intentId:"intent-a",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-a",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-a",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-a",outcome:"UNKNOWN",now});
+  const rejected={verified:true,state:"REJECTED",clOrdId:"cl-a",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,
+   filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
+   positionReconciled:true,protectionVerified:false,parentTerminal:true};
+  const first=ledger.recordReconciliation({intentId:"intent-a",observation:rejected,now:now+1000});
+  assert.equal(first.state,S.REJECTED);
+  assert.equal(first.scopeFrozen,true);
+  assert.ok(ledger.getNextReconciliationAt()!==null);
+  const dueWhileFrozen=ledger.listReconciliationCandidates({now:now+6000});
+  assert.equal(dueWhileFrozen.some(x=>x.intentId==="intent-a"),true);
+  const afterExpiry=ledger.listReconciliationCandidates({now:now+60000});
+  assert.equal(ledger.getIntent("intent-b").state,S.EXPIRED);
+  assert.equal(afterExpiry.some(x=>x.intentId==="intent-a"),true);
+  const second=ledger.recordReconciliation({intentId:"intent-a",observation:{...rejected,observedAt:now+61000,exchangeOrderUpdatedAt:now+61000,accountSnapshotAt:now+61000},now:now+61000});
+  assert.equal(second.scopeFrozen,false);
+  assert.deepEqual(ledger.getFreeze(),{frozen:false,reason:null});
+  assert.equal(ledger.getNextReconciliationAt(),null);
+ } finally {db.close();}
+});
 
 test("keeps terminal filled positions under monitoring and freezes if protection later disappears",async()=>{
  const {db,ledger,authority}=fixture();
