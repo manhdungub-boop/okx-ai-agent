@@ -9,6 +9,17 @@ test("execution monitor Cron stays inert until its dedicated Preview binding is 
  assert.equal(result.readOnly,true);
  assert.equal(result.exchangeOrderWrites,false);
 });
+test("execution monitor Cron returns not configured for invalid Preview bindings",async()=>{
+ const invalidScope=await runOkxDemoExecutionMonitorCron({
+  OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"   ",
+  OKX_DEMO_EXECUTION_LEDGER:{idFromName(){return "object-id";},get(){return {};}}
+ },()=>now);
+ assert.equal(invalidScope.status,"NOT_CONFIGURED");
+ const invalidNamespace=await runOkxDemoExecutionMonitorCron({
+  OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"demo-scope",OKX_DEMO_EXECUTION_LEDGER:{}
+ },()=>now);
+ assert.equal(invalidNamespace.status,"NOT_CONFIGURED");
+});
 test("execution monitor Cron rejects Live mode",async()=>{
  await assert.rejects(()=>runOkxDemoExecutionMonitorCron({OKX_DEMO_MODE:"live"},()=>now),/DEMO_MODE_REQUIRED/);
 });
