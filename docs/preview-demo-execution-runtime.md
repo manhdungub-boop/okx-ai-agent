@@ -39,3 +39,10 @@ Bindings:
 6. Obtain independent code review and resolve all actionable findings.
 
 Until all six checks pass, keep both execution flags disabled. Do not merge, deploy, or send a Demo order.
+
+## Incremental PnL safety invariants
+
+- The initial import baseline is passed through the normalizer to the Durable Object ledger.
+- Completed legacy imports without a baseline are backfilled conservatively from the oldest bill cursor already scanned; replay is idempotent.
+- A completed empty initial stream uses the explicit `0` bill-ID sentinel. Incremental refresh scans to the end of history before marking that first non-empty cycle complete.
+- Incremental refresh RPC calls are awaited. A completed cycle's freshness timestamp is anchored to its start/head observation, not its final page commit, so over-age scans fail closed.
