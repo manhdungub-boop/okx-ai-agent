@@ -34,7 +34,8 @@ test("caps risk capital at policy budget when Demo account equity is higher",()=
  assert.equal(result.approved,true);
  assert.equal(result.metrics.riskCapitalUsdt,50);
 });
-\ntest("fails closed when risk-state provenance or strategy loss metrics are missing", () => {
+
+test("fails closed when risk-state provenance or strategy loss metrics are missing", () => {
   assert.equal(evaluateFuturesProposal(long, { ...state, source: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "UNTRUSTED_RISK_STATE");
   const { dailyRealizedLossUsdt, ...missing } = state;
   assert.equal(evaluateFuturesProposal(long, missing, DEFAULT_FUTURES_POLICY, now).reasons[0], "STRATEGY_RISK_METRICS_REQUIRED");
