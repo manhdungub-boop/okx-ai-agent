@@ -164,7 +164,7 @@ export async function exchangeGoogleAuthorizationCode({
       return parsed;
     })();
     const result = await Promise.race([exchange, timeout]);
-
+    return result;
   } catch {
     fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
   } finally {
