@@ -334,7 +334,7 @@ export class OkxDemoExecutionLedger {
   }
 
   recordSubmissionOutcome({ intentId, outcome, exchangeOrderId = null, now = this.clock() } = {}) {
-    if (!text(intentId) || !["ACKNOWLEDGED","REJECTED","UNKNOWN"].includes(outcome) || !integer(now)) fail("INVALID_SUBMISSION_OUTCOME");
+    if (!text(intentId) || !["ACKNOWLEDGED","UNKNOWN"].includes(outcome) || !integer(now)) fail("INVALID_SUBMISSION_OUTCOME");
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
       if (!row || row.state !== STATES.SUBMITTING) fail("INTENT_NOT_SUBMITTING");
@@ -353,6 +353,7 @@ export class OkxDemoExecutionLedger {
     if (!text(intentId) || !observation || observation.verified !== true ||
         !allowedStates.includes(observation.state) ||
         !integer(observation.observedAt) || !integer(observation.accountSnapshotAt) || !integer(now) || observation.observedAt > now || observation.accountSnapshotAt > now ||
+        observation.positionReconciled === true && observation.accountSnapshotAt < observation.observedAt ||
         typeof observation.protectionVerified !== "boolean" ||
         typeof observation.positionReconciled !== "boolean" ||
         typeof observation.parentTerminal !== "boolean" ||
