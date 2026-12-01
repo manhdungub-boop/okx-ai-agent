@@ -1,7 +1,7 @@
 const DEMO_HEADER = "1";
 const ORDER_PATH = "/api/v5/trade/order";
 const ID = /^[A-Za-z0-9]{1,32}$/;
-const DECIMAL = /^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/;
+const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const ROOT_KEYS = new Set([
   "instId", "tdMode", "clOrdId", "side", "ordType", "px", "sz",
   "attachAlgoOrds", "posSide"
