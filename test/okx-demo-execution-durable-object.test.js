@@ -105,6 +105,25 @@ test("alarm propagates failure when durable fallback cannot enumerate candidates
  assert.equal(alarms.length,0);
 });
 
+test("monitor freeze write failure still blocks entries and survives DO restart",async()=>{
+ const alarms=[];
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  listReconciliationCandidates(){return [{intentId:"intent-open"}];}
+  freezeScope(){throw new Error("SQL freeze write failed");}
+  getNextReconciliationAt(){return null;}
+  createIntent(){return {created:true};}
+ }
+ const ctx={storage:storageWithAlarms(alarms)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc(ctx,{OKX_DEMO_MODE:"invalid-mode",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-freeze-failure"});
+ await assert.rejects(()=>instance.alarm(),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ await assert.rejects(()=>instance.createIntent({intentId:"blocked"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ const restarted=new Rpc(ctx,{OKX_DEMO_MODE:"invalid-mode",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-freeze-failure"});
+ await assert.rejects(()=>restarted.createIntent({intentId:"blocked-after-restart"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+});
+
 test("approval RPC fails closed when Google OIDC is not configured",async()=>{
  const calls=[];
  class Base {constructor(){}}
