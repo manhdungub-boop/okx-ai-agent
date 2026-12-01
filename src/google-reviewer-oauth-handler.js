@@ -9,6 +9,7 @@ const SESSION_IDLE_MS = 30 * 60 * 1000;
 const TRANSACTION_TTL_MS = 5 * 60 * 1000;
 const RESPONSE_HEADERS = Object.freeze({
   "cache-control": "no-store, max-age=0",
+  "pragma": "no-cache",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
