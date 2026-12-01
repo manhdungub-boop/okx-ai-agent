@@ -159,9 +159,9 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0 OR COALESCE((SELECT f.frozen FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id),0)=1) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0 OR COALESCE((SELECT f.frozen FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id),0)=1) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-        "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
+        "PROTECTION_FAILED","FILLED","CANCELED","REJECTED",now,"FILLED","CANCELED","REJECTED",limit
       )).map(row=>Object.freeze({
         intentId:row.intent_id,state:row.state,nextReconcileAt:row.next_reconcile_at,
         reservedNotionalUsdt:row.reserved_notional_usdt
@@ -497,7 +497,7 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const row=this.#intent(sql,intentId);
       if(!row||!["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-        "PROTECTION_FAILED","FILLED","CANCELED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+        "PROTECTION_FAILED","FILLED","CANCELED","REJECTED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
       const next=now+retryAfterMs;
       sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",next,intentId);
       this.#event(sql,{intentId,type:"RECONCILIATION_DEFERRED",now,actor:"read-only-reconciler",
@@ -508,8 +508,8 @@ export class OkxDemoExecutionLedger {
 
   getNextReconciliationAt() {
     const row=rows(this.ctx.storage.sql.exec(
-      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL",
-      this.scopeId
+      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?,?) AND (state NOT IN (?,?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0 OR COALESCE((SELECT f.frozen FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id),0)=1)",
+      this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","FILLED","CANCELED","REJECTED","FILLED","CANCELED","REJECTED"
     ))[0];
     return row?.next_at ?? null;
   }
