@@ -46,6 +46,18 @@ test("missing attached algo after parent fill is explicitly unprotected",async()
  assert.equal(result.protectionStatus,"MISSING");
  assert.equal(result.protectionVerified,false);
 });
+
+test("classifies a canceled parent with partial fills as terminal and unprotected",async()=>{
+ const canceled={...parent,state:"canceled",accFillSz:"0.5"};
+ const {client,paths}=clientFor([[canceled]]);
+ const order=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
+ const result=await client.reconcileProtection({proposal,order});
+ assert.equal(result.parentTerminal,true);
+ assert.equal(result.protectionStatus,"CANCELED_PARTIAL_UNPROTECTED");
+ assert.equal(result.protectionVerified,false);
+ assert.equal(paths.length,1);
+});
+
 test("rejects wrong instrument, malformed response and non-Demo signing header",async()=>{
  const {client}=clientFor([[{...parent,instId:"DOGE-USDT-SWAP"}]]);
  await assert.rejects(()=>client.getOrder({instId:"BTC-USDT-SWAP",clOrdId:proposal.clientOrderId}),/ORDER_LOOKUP_RESPONSE_INVALID/);
