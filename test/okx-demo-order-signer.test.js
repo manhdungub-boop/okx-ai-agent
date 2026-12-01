@@ -51,12 +51,12 @@ const config = {
 const signer = () => createOkxDemoOrderSigner(config);
 const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25) => signer().signOrder({
   method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
-  ...validationFor(value,instrumentMetadata,maxNotionalUsdt)
+  ...validationFor(value,instrumentMetadata,maxNotionalUsdt),authority:signingAuthority
 });
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
   const result = await signer().signOrder({
-    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)
+    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order),authority:signingAuthority
   });
   const timestamp = "2026-12-01T00:00:00.000Z";
   const expected = createHmac("sha256", config.secretKey)
@@ -140,7 +140,16 @@ test("signer independently enforces builder increments, price ordering, notional
  await assert.rejects(sign({...order,px:"50000.05"}),/PRICE_TICK_INVALID|ORDER_BUILDER_MISMATCH/);
  await assert.rejects(sign({...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"48000.0"}]}),/LONG_PROTECTIVE_PRICE_ORDER_INVALID|ORDER_BUILDER_MISMATCH/);
  const mismatched=validationFor(order);mismatched.proposal.entryPrice="51000.0";
- await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,...mismatched}),/ORDER_BUILDER_MISMATCH/);
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,...mismatched,authority:signingAuthority}),/ORDER_BUILDER_MISMATCH/);
+});
+
+
+test("signing capability is mandatory and cannot be forged",async()=>{
+ const instance=signer();
+ const valid={method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)};
+ await assert.rejects(instance.signOrder(valid),/SIGNING_AUTHORITY_REQUIRED/);
+ await assert.rejects(instance.signOrder({...valid,authority:{trustedExecutionClient:true}}),/SIGNING_AUTHORITY_REQUIRED/);
+ await assert.doesNotReject(instance.signOrder({...valid,authority:signingAuthority}));
 });
 
 test("refuses to sign without builder validation context",async()=>{
