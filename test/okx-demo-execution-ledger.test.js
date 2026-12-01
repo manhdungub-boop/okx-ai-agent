@@ -108,6 +108,20 @@ test("unprotected partial fill freezes the whole scope until terminal position a
 });
 
 
+
+test("expired pending approvals transition terminal and release their reservation",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const first=proposal("BTC-USDT-SWAP",20,"cl-expired","algo-expired");
+  await ledger.createIntent({intentId:"expired-intent",proposal:first,riskDecision:risk(),now,expiresAt:now+1000});
+  const second=proposal("BTC-USDT-SWAP",20,"cl-fresh","algo-fresh");
+  const fresh=await ledger.createIntent({intentId:"fresh-intent",proposal:second,riskDecision:risk(),now:now+1000,expiresAt:now+61000});
+  assert.equal(fresh.state,S.AWAITING_APPROVAL);
+  assert.equal(ledger.getIntent("expired-intent").state,S.EXPIRED);
+  assert.deepEqual(ledger.getEvents("expired-intent").map(e=>e.event_type),["AWAITING_APPROVAL","EXPIRED"]);
+ } finally {db.close();}
+});
+
 test("submission cannot loosen the risk policy after approval",async()=>{
  const {db,ledger}=fixture();
  try {
