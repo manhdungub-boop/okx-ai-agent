@@ -238,3 +238,24 @@ test("runtime risk metrics require a complete fresh incremental PnL cycle for ev
   assert.equal(ledger.getRiskMetrics({now}).weeklyRealizedLossUsdt,2.2);
  }finally{db.close();}
 });
+
+
+test("incremental PnL freshness is anchored to cycle start, not the last page commit",()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=NOW,staleAt=now-300001;
+  ledger.recordInitialEquityBaseline({baselineId:"cycle-age-baseline",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});
+  appendEquity(ledger,{eventId:"cycle-age-equity",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});
+  for(const streamKey of streams){
+   ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now,baselineHighWaterBillId:"100"});
+  }
+  seedCompletedIncrementalRefreshes(db,now);
+  ledger.beginIncrementalRefresh(streams[0],staleAt);
+  const event={eventId:"okx_demo_fills:BTC-USDT-SWAP:100",occurredAt:staleAt+1,pnlUsdt:-1,
+   source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:100",details:{instrumentId:"BTC-USDT-SWAP"}};
+  ledger.commitIncrementalPnlRefreshPage({streamKey:streams[0],
+   records:[{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"100"}],
+   events:[event],cursorBillId:"100",status:"COMPLETE",committedAt:now});
+  assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:300000}),/STRATEGY_PNL_INCREMENTAL_STALE/);
+ }finally{db.close();}
+});
