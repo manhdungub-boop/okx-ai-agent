@@ -71,7 +71,7 @@ export function createOkxDemoOrderReconciler({
   maxSnapshotAgeMs=5000
 }={}) {
   if(mode!=="demo") fail("DEMO_MODE_REQUIRED");
-  if(!accountClient || !["getOrderByClientId","getAlgoOrderByClientId"].every(k=>typeof accountClient[k]==="function") ||
+  if(!accountClient || !["getOrderByClientId","getAlgoOrderByClientId","getPositionsHistory"].every(k=>typeof accountClient[k]==="function") ||
       typeof getRiskState!=="function" || !ledger ||
       !["getIntent","recordReconciliation","freezeScope","deferReconciliation"].every(k=>typeof ledger[k]==="function") ||
       typeof clock!=="function" || !Number.isSafeInteger(maxSnapshotAgeMs) || maxSnapshotAgeMs<1) {
@@ -142,9 +142,26 @@ export function createOkxDemoOrderReconciler({
       const positionNotionalUsdt=matchingPositions.length ? numericMoney(matchingPositions[0].notionalUsdt) : 0;
       if(positionRisk && positionRisk.side!==proposal.direction) fail("POSITION_SIDE_DOES_NOT_MATCH_ORDER");
       const positionContracts=positionRisk ? String(positionRisk.contracts) : "0";
-      const positionReconciled=hasFills
+      let positionReconciled=hasFills
         ? !!positionRisk && compareDecimal(positionContracts,filledSize)===0
         : !positionRisk && positionNotionalUsdt===0;
+      if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
+        const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
+        if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
+        const orderCreatedAt=Number(order.cTime),orderUpdatedAt=Number(order.uTime);
+        if(!Number.isSafeInteger(orderCreatedAt)||!Number.isSafeInteger(orderUpdatedAt)||
+            orderCreatedAt<=0||orderUpdatedAt<orderCreatedAt) fail("ORDER_TIMESTAMPS_INVALID");
+        const closedMatches=historyResult.data.filter(row=>{
+          const rawPos=String(row.pos);
+          const absPos=rawPos.startsWith("-")?rawPos.slice(1):rawPos;
+          const historySide=row.posSide==="net"?(rawPos.startsWith("-")?"short":"long"):row.posSide;
+          return row.instId===proposal.instrumentId&&row.mgnMode==="isolated"&&
+            historySide===proposal.direction&&compareDecimal(absPos,filledSize)===0&&
+            Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt;
+        });
+        if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
+        positionReconciled=closedMatches.length===1;
+      }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
       const algo=algoResult.data[0]||null;
       const protectionVerified=hasFills && positionReconciled &&
