@@ -228,20 +228,26 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     }
     async touchReviewerSession(input) {
       const value = input && typeof input === "object" ? input : {};
-      const { sessionHash, now, idleExpiresAt } = value;
-      if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
-          !Number.isSafeInteger(now) || !Number.isSafeInteger(idleExpiresAt)) {
+      const { sessionHash } = value;
+      if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash)) {
         fail("INVALID_REVIEWER_SESSION_TOUCH");
       }
+      // Sample time inside the DO at the point of evaluation. A Worker timestamp
+      // captured before hashing/RPC latency must never revive an idle-expired session.
+      const operationNow = Date.now();
+      const proposedIdleExpiresAt = operationNow + 30 * 60 * 1000;
       return this.#storageTransaction(sql => {
         const record = sql.exec(
           "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
           sessionHash
         ).toArray()[0];
         if (!record || record.revoked_at !== null || !this.#allowedReviewerSubjects.has(record.subject) ||
-            now >= record.idle_expires_at || now >= record.absolute_expires_at) return null;
-        const nextIdleExpiresAt = Math.min(idleExpiresAt, record.absolute_expires_at);
-        if (nextIdleExpiresAt <= now) return null;
+            operationNow >= record.idle_expires_at || operationNow >= record.absolute_expires_at) return null;
+        const nextIdleExpiresAt = Math.max(
+          record.idle_expires_at,
+          Math.min(proposedIdleExpiresAt, record.absolute_expires_at)
+        );
+        if (nextIdleExpiresAt <= operationNow) return null;
         sql.exec(
           "UPDATE okx_demo_reviewer_sessions SET idle_expires_at = ? WHERE session_hash = ?",
           nextIdleExpiresAt,sessionHash
@@ -252,7 +258,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           absoluteExpiresAt: record.absolute_expires_at,
           idleExpiresAt: nextIdleExpiresAt
         };
-      }, now);
+      }, operationNow);
     }
     async revokeReviewerSession(input) {
       const value = input && typeof input === "object" ? input : {};
