@@ -149,16 +149,11 @@ export function createOkxDemoOrderReconciler({
       let positionReconciled=snapshotIncludesOrderUpdate && (hasFills
         ? !!positionRisk && compareDecimal(positionContracts,filledSize)===0
         : !positionRisk && positionNotionalUsdt===0);
+      // positions-history has no order/client-order identifier. A matching
+      // instrument/side/time/size row may belong to another position lifecycle,
+      // so it cannot release this intent's fill reservation.
       if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
-        const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
-        if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
-        const closedMatches=historyResult.data.filter(row=>
-          row.instType==="SWAP"&&row.instId===proposal.instrumentId&&row.mgnMode==="isolated"&&
-          row.direction===proposal.direction&&compareDecimal(row.closeTotalPos,filledSize)===0&&
-          Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt
-        );
-        if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
-        positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
+        positionReconciled=false;
       }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
       const algo=algoResult.data[0]||null;
@@ -170,7 +165,9 @@ export function createOkxDemoOrderReconciler({
         reconciledFilledNotionalUsdt,positionReconciled,protectionVerified,parentTerminal:terminal
       };
       const recorded=await ledger.recordReconciliation({intentId,observation,now});
-      return Object.freeze({status:"RECONCILED",intentId,...recorded});
+      const attentionRequired = recorded?.scopeFrozen === true ||
+        ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(recorded?.state);
+      return Object.freeze({status:attentionRequired?"ATTENTION_REQUIRED":"RECONCILED",intentId,...recorded});
     } catch (error) {
       await ledger.freezeScope({intentId,reason:"RECONCILIATION_FAILED",now:clock()});
       const code = typeof error?.message === "string" && /^[A-Z0-9_]{1,64}$/.test(error.message)
