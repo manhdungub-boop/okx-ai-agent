@@ -265,11 +265,15 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  approveIntent({ intentId, fingerprint, confirmationPhrase, reviewer, authority, now = this.clock() } = {}) {
+  approveIntent({ intentId, fingerprint, confirmationPhrase, reviewer, authority } = {}) {
     if (authority !== this.#approvalAuthority) fail("APPROVAL_AUTHORITY_REQUIRED");
-    if (!text(intentId) || !text(reviewer) || !integer(now) || !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_APPROVAL_REQUEST");
+    if (!text(intentId) || !text(reviewer) || !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_APPROVAL_REQUEST");
     return this.#tx(sql => {
-      this.#expireDue(sql, now);
+      // The ledger clock is sampled inside the atomic transaction after all
+      // external reviewer authentication has completed; caller timestamps are not trusted.
+      const transactionNow=this.clock();
+      if(!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
+      this.#expireDue(sql, transactionNow);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
@@ -277,28 +281,29 @@ export class OkxDemoExecutionLedger {
       if (row.state !== STATES.AWAITING_APPROVAL) fail("INTENT_NOT_AWAITING_APPROVAL");
       if (row.fingerprint !== fingerprint || confirmationPhrase !== "APPROVE " + intentId) fail("APPROVAL_FINGERPRINT_OR_PHRASE_MISMATCH");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,reviewer=?,approved_at=? WHERE intent_id=? AND state=? AND expires_at>?",
-        STATES.APPROVED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,now);
-      this.#event(sql,{intentId,type:"APPROVED",now,actor:reviewer,fingerprint});
-      return Object.freeze({approved:true,intentId,reviewer,approvedAt:now,fingerprint});
+        STATES.APPROVED,reviewer,transactionNow,intentId,STATES.AWAITING_APPROVAL,transactionNow);
+      this.#event(sql,{intentId,type:"APPROVED",now:transactionNow,actor:reviewer,fingerprint});
+      return Object.freeze({approved:true,intentId,reviewer,approvedAt:transactionNow,fingerprint});
     });
   }
 
-  rejectIntent({ intentId, fingerprint, confirmationPhrase, reviewer, authority, now = this.clock() } = {}) {
+  rejectIntent({ intentId, fingerprint, confirmationPhrase, reviewer, authority } = {}) {
     if (authority !== this.#approvalAuthority) fail("APPROVAL_AUTHORITY_REQUIRED");
-    if (!text(intentId) || !text(reviewer) || !integer(now) ||
-        !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_REJECTION_REQUEST");
+    if (!text(intentId) || !text(reviewer) || !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_REJECTION_REQUEST");
     return this.#tx(sql => {
-      this.#expireDue(sql, now);
+      const transactionNow=this.clock();
+      if(!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
+      this.#expireDue(sql, transactionNow);
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
       if (row.state === STATES.EXPIRED) return Object.freeze({rejected:false,reason:"APPROVAL_EXPIRED",intentId});
       if (row.state !== STATES.AWAITING_APPROVAL && row.state !== STATES.APPROVED) fail("INTENT_NOT_REJECTABLE");
-      if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
+      if (transactionNow >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint || confirmationPhrase !== "REJECT " + intentId) fail("REJECTION_FINGERPRINT_OR_PHRASE_MISMATCH");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL,reviewer=?,rejected_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
-        STATES.REJECTED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,now);
-      this.#event(sql,{intentId,type:"REJECTED",now,actor:reviewer,fingerprint,details:{reason:"human_reviewer_rejected"}});
-      return Object.freeze({rejected:true,intentId,reviewer,rejectedAt:now});
+        STATES.REJECTED,reviewer,transactionNow,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,transactionNow);
+      this.#event(sql,{intentId,type:"REJECTED",now:transactionNow,actor:reviewer,fingerprint,details:{reason:"human_reviewer_rejected"}});
+      return Object.freeze({rejected:true,intentId,reviewer,rejectedAt:transactionNow});
     });
   }
 
