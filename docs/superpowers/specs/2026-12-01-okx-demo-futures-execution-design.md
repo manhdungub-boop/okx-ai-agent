@@ -20,7 +20,7 @@ Build a strictly Demo-only execution path that can eventually place one user-app
 4. No withdraw, transfer, deposit, amend, or cancel capability in the first increment. No batch orders, market orders, bots, or autonomous entries.
 5. First supported order: one SWAP limit order, isolated margin, allowlisted instrument, explicit side and position side, bounded size/price, unique persisted client order ID.
 6. Every order must bind to an immutable proposal fingerprint, current market/account/risk snapshot, exact contract metadata, stop-loss and take-profit plan, policy version, reviewer identity, expiry, and one-use approval.
-7. Approval must be server-authenticated Google OIDC with pinned issuer/audience/subject allowlist; the browser cannot supply reviewer identity.
+7. Approval must be server-authenticated through Cloudflare Access configured with the Google identity provider; verify the Access JWT against a pinned Access issuer/JWKS, exact application audience, and reviewer email allowlist inside the Durable Object. The browser cannot supply reviewer identity.
 8. Do not consume approval in a separate SQLite transaction from the order intent/audit write. Use one durable execution ledger and atomic state transitions. A network call cannot be made inside a DB transaction; persist SUBMITTING + idempotency key first, submit once, then reconcile by clOrdId after timeout/restart before any retry.
 9. Fail closed on stale/missing market data, stale account state, unknown instrument metadata, unsupported position mode, margin mismatch, risk-limit breach, approval mismatch/expiry/replay, clock skew, ambiguous exchange response, or reconciliation gap.
 10. Production credentials, hosts, Workers, DNS, D1, DO namespaces and AI Thuc Chien resources remain untouched.
@@ -56,7 +56,7 @@ Build a strictly Demo-only execution path that can eventually place one user-app
 
 ### Phase D — Preview runtime and release gates
 - Add tests for invalid signatures, production host rejection, missing Demo header, wrong key mode, replay, duplicate clOrdId, expired approval, stale price/account, min-size/tick rounding, exchange reject, timeout-after-accept, partial fill, restart, duplicate fills, and mismatched position state.
-- Use Cloudflare Access and verified OIDC; keep public HTTP inaccessible until all gates pass.
+- Use Cloudflare Access backed by Google sign-in and independently verify the Access JWT inside the Durable Object; keep public HTTP inaccessible until all gates pass.
 - Prove actual Workers usage model is free and no billable resource is created before any deployment.
 - Provision Demo Trade credentials only in Cloudflare secret manager after code review; never paste them into chat or source.
 - First end-to-end Demo order requires the user to review and explicitly approve the exact proposal immediately before submission.
