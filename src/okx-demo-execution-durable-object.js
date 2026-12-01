@@ -1,5 +1,5 @@
 import { OkxDemoExecutionLedger as CoreLedger } from "./okx-demo-execution-ledger.js";
-import { createCloudflareAccessAuthenticator } from "./cloudflare-access-authenticator.js";
+import { createGoogleReviewerAuthenticator } from "./google-reviewer-authenticator.js";
 import { runOkxDemoExecutionMonitorCron } from "./okx-demo-execution-monitor-cron.js";
 import { getOkxDemoExecutionLedgerStub, okxDemoExecutionObjectName } from "./okx-demo-execution-ledger-binding.js";
 export { getOkxDemoExecutionLedgerStub, okxDemoExecutionObjectName } from "./okx-demo-execution-ledger-binding.js";
@@ -12,13 +12,13 @@ const validScope = value => typeof value === "string" && value.trim().length > 0
  * methods through a general-purpose proxy. The Worker coordinator must still
  * authenticate every request; this object independently verifies the Access JWT.
  */
-export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, AccessAuthenticatorFactory = createCloudflareAccessAuthenticator) {
-  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof AccessAuthenticatorFactory !== "function") {
+export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, GoogleAuthenticatorFactory = createGoogleReviewerAuthenticator) {
+  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof GoogleAuthenticatorFactory !== "function") {
     fail("INVALID_EXECUTION_DURABLE_OBJECT_CONFIGURATION");
   }
   return class OkxDemoExecutionLedgerRpc extends DurableObjectBase {
     #approvalAuthority;
-    #authenticateAccess;
+    #authenticateGoogle;
 
     constructor(ctx, env) {
       super(ctx, env);
@@ -27,15 +27,13 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       this.ctx = ctx;
       this.env = env;
       this.#approvalAuthority = Object.freeze({ capability: "trusted-reviewer-boundary" });
-      const allowedEmails = typeof env?.CLOUDFLARE_ACCESS_ALLOWED_EMAILS === "string"
-        ? env.CLOUDFLARE_ACCESS_ALLOWED_EMAILS.split(",").map(value=>value.trim()).filter(Boolean)
+      const allowedSubjects = typeof env?.GOOGLE_REVIEWER_SUBJECTS === "string"
+        ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim())
         : [];
-      this.#authenticateAccess = typeof env?.CLOUDFLARE_ACCESS_TEAM_DOMAIN === "string" &&
-        typeof env?.CLOUDFLARE_ACCESS_AUDIENCE === "string" && allowedEmails.length
-        ? AccessAuthenticatorFactory({
-            teamDomain:env.CLOUDFLARE_ACCESS_TEAM_DOMAIN,
-            audience:env.CLOUDFLARE_ACCESS_AUDIENCE,
-            allowedEmails,fetchImpl:globalThis.fetch,cryptoProvider:globalThis.crypto
+      this.#authenticateGoogle = typeof env?.GOOGLE_OAUTH_CLIENT_ID === "string" && allowedSubjects.length
+        ? GoogleAuthenticatorFactory({
+            clientId:env.GOOGLE_OAUTH_CLIENT_ID,
+            allowedSubjects,fetchImpl:globalThis.fetch,cryptoProvider:globalThis.crypto
           })
         : null;
       this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority });
@@ -68,29 +66,29 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       await this.#scheduleAlarm();
     }
     async createIntent(input) { return this.ledger.createIntent(input); }
-    async #verifiedReviewer(accessToken) {
-      if (!this.#authenticateAccess || typeof accessToken !== "string" || !accessToken.trim()) {
-        fail("ACCESS_REVIEWER_AUTHENTICATION_REQUIRED");
+    async #verifiedReviewer(idToken) {
+      if (!this.#authenticateGoogle || typeof idToken !== "string" || !idToken.trim()) {
+        fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
       const request = new Request("https://internal.invalid/okx-demo-approval", {
-        headers: { "Cf-Access-Jwt-Assertion": accessToken }
+        headers: { Authorization: "Bearer " + idToken }
       });
-      const principal = await this.#authenticateAccess(request);
+      const principal = await this.#authenticateGoogle(request);
       if (!principal || typeof principal.reviewer !== "string" || !principal.reviewer.trim()) {
-        fail("ACCESS_REVIEWER_AUTHENTICATION_REQUIRED");
+        fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
       return principal.reviewer;
     }
-    // The Durable Object independently verifies the pinned Cloudflare Access JWT.
+    // The Durable Object independently verifies the pinned Google OIDC ID token.
     // Caller-supplied reviewer fields are ignored; the private capability is injected only after verification.
     async approveIntent(input) {
-      const reviewer = await this.#verifiedReviewer(input?.accessToken);
-      const { accessToken, ...safeInput } = input;
+      const reviewer = await this.#verifiedReviewer(input?.idToken);
+      const { idToken, ...safeInput } = input;
       return this.ledger.approveIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
     async rejectIntent(input) {
-      const reviewer = await this.#verifiedReviewer(input?.accessToken);
-      const { accessToken, ...safeInput } = input;
+      const reviewer = await this.#verifiedReviewer(input?.idToken);
+      const { idToken, ...safeInput } = input;
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
     async claimSubmission(input) { const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
