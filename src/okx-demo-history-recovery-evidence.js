@@ -162,6 +162,9 @@ export function validateHistoryRecoveryEvidence({
 
   if (!(evidenceBytes instanceof Uint8Array)) fail("RECOVERY_EVIDENCE_BYTES_REQUIRED");
   const bytes = Buffer.from(evidenceBytes);
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    fail("RECOVERY_EVIDENCE_BOM_NOT_ALLOWED");
+  }
   if (sha256(bytes) !== manifest.evidence_sha256) fail("RECOVERY_EVIDENCE_DIGEST_MISMATCH");
   let records;
   try {
