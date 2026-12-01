@@ -10,6 +10,7 @@ import { createOkxDemoDurableApprovalGate } from "./okx-demo-durable-approval-ga
 import { createOkxDemoExecutionClient } from "./okx-demo-execution-client.js";
 import { createOkxDemoOrderReconciler } from "./okx-demo-order-reconciler.js";
 import { createOkxDemoExecutionHttpHandler } from "./okx-demo-execution-http-handler.js";
+import { createGoogleReviewerOAuthHandler } from "./google-reviewer-oauth-handler.js";
 import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-ledger-binding.js";
 import { DEFAULT_FUTURES_POLICY } from "./futures-risk-engine.js";
 import { syncOkxDemoPnlHistory, syncOkxDemoPnlHistoryIncremental } from "./okx-demo-history-importer.js";
@@ -36,7 +37,7 @@ export async function createOkxDemoExecutionRuntime({
 }={}){
  if(!env||env.OKX_DEMO_MODE!=="demo")fail("DEMO_MODE_REQUIRED");
  if(env.OKX_DEMO_EXECUTION_ENABLED!=="true"||env.OKX_DEMO_ORDER_WRITES_ENABLED!=="true")fail("DEMO_EXECUTION_FEATURE_FLAG_REQUIRED");
- for(const key of ["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE","GOOGLE_OAUTH_CLIENT_ID","GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
+ for(const key of ["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE","GOOGLE_OAUTH_CLIENT_ID","GOOGLE_OAUTH_CLIENT_SECRET","GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
   if(!text(env[key]))fail("PREVIEW_EXECUTION_CONFIGURATION_REQUIRED");
  }
  if(typeof fetchImpl!=="function"||!cryptoProvider?.subtle||typeof clock!=="function")fail("PREVIEW_RUNTIME_PLATFORM_REQUIRED");
@@ -80,6 +81,10 @@ export async function createOkxDemoExecutionRuntime({
   return riskStateProvider();
  }
  const authenticate=authenticateRequest;
+ const oauthHandler=createGoogleReviewerOAuthHandler({
+  env,executionLedger:ledger,authenticateGoogle:authenticateRequest,
+  fetchImpl,cryptoProvider,clock
+ });
  const approvalGate=createOkxDemoDurableApprovalGate({ledger,authenticateRequest:authenticate});
  const signerAuthority=Object.freeze({capability:"preview-demo-order-signing"});
  const orderSigner={
@@ -116,7 +121,12 @@ export async function createOkxDemoExecutionRuntime({
   getRiskState:refreshRiskState,publicClient,ledger,approvalGate,
   executionClient,reconciler,policy,cryptoProvider,clock,approvalTtlMs:60000,maxSnapshotAgeMs:5000
  });
- return createOkxDemoExecutionHttpHandler({
+ const executionHandler=createOkxDemoExecutionHttpHandler({
   enabled:true,coordinator,ledger,authenticateRequest:authenticate
  });
+ return async request=>{
+  const oauthResponse=await oauthHandler(request);
+  if(oauthResponse)return oauthResponse;
+  return executionHandler(request);
+ };
 }
