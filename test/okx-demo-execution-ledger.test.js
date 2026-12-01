@@ -277,6 +277,7 @@ test("expired pending approvals transition terminal and release their reservatio
   const first=proposal("BTC-USDT-SWAP",20,"cl-expired","algo-expired");
   await ledger.createIntent({intentId:"expired-intent",proposal:first,riskDecision:risk(),now,expiresAt:now+1000});
   const second=proposal("BTC-USDT-SWAP",20,"cl-fresh","algo-fresh");
+  ledger.clock=()=>now+1000;
   const fresh=await ledger.createIntent({intentId:"fresh-intent",proposal:second,riskDecision:risk(),now:now+1000,expiresAt:now+61000});
   assert.equal(fresh.state,S.AWAITING_APPROVAL);
   assert.equal(ledger.getIntent("expired-intent").state,S.EXPIRED);

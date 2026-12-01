@@ -218,9 +218,8 @@ export class OkxDemoExecutionLedger {
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
     return this.#tx(sql => {
-      const transactionClock = this.clock();
-      if (!integer(transactionClock)) fail("INVALID_LEDGER_CLOCK");
-      const transactionNow = Math.max(now, transactionClock);
+      const transactionNow = this.clock();
+      if (!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
       if (expiresAt <= transactionNow) fail("INVALID_EXECUTION_INTENT");
       if (transactionNow - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) || snapshot.observedAt > transactionNow) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
       this.#expireDue(sql, transactionNow);
