@@ -23,6 +23,7 @@ function validJwk(jwk, kid) {
   return jwk && typeof jwk === "object" && jwk.kid === kid &&
     jwk.kty === "RSA" && (!jwk.use || jwk.use === "sig") &&
     (!jwk.alg || jwk.alg === "RS256") &&
+    !jwk.d && !jwk.p && !jwk.q && !jwk.dp && !jwk.dq && !jwk.qi && !jwk.oth &&
     (!jwk.key_ops || Array.isArray(jwk.key_ops) && jwk.key_ops.includes("verify")) &&
     typeof jwk.n === "string" && typeof jwk.e === "string";
 }
