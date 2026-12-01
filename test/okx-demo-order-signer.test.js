@@ -153,7 +153,7 @@ test("signing capability is mandatory and cannot be forged",async()=>{
 });
 
 test("refuses to sign without builder validation context",async()=>{
- await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body}),/BUILDER_CONTEXT_REQUIRED/);
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,authority:signingAuthority}),/BUILDER_CONTEXT_REQUIRED/);
 });
 
 test("rejects malformed attached protection and duplicate client identifiers", async () => {
