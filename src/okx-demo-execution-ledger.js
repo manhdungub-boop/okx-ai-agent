@@ -703,9 +703,9 @@ export class OkxDemoExecutionLedger {
       const checkpoint=rows(sql.exec("SELECT complete,baseline_high_water_bill_id FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(!checkpoint||checkpoint.complete!==1) fail("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
       if(checkpoint.baseline_high_water_bill_id) return Object.freeze({streamKey,baselineHighWaterBillId:checkpoint.baseline_high_water_bill_id,backfilled:false});
-      const source="okx_demo_"+match[1],prefix=match[2]+"-USDT-SWAP:";
-      const prior=rows(sql.exec("SELECT source_ref FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl' AND source=? AND source_ref LIKE ? ORDER BY LENGTH(source_ref) DESC,source_ref DESC LIMIT 1",this.scopeId,source,prefix+"%"))[0];
-      const baseline=prior?.source_ref?.slice(prefix.length)??"0";
+      // The original scan completed down to cursorBillId. Replaying from that
+      // oldest scanned bill is conservative and idempotent; never guess a newer head.
+      const baseline=checkpoint.cursor_bill_id??"0";
       if(!/^\\d{1,24}$/.test(baseline)) fail("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
       sql.exec("UPDATE okx_demo_strategy_import_streams SET baseline_high_water_bill_id=? WHERE scope_id=? AND stream_key=? AND baseline_high_water_bill_id IS NULL",baseline,this.scopeId,streamKey);
       return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
