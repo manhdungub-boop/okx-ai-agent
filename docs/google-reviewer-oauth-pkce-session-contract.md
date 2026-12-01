@@ -1,102 +1,100 @@
-# Google Reviewer OAuth PKCE and Session — Preview Implementation Contract
+# Google Reviewer OAuth PKCE and Revocable Session — Preview Implementation Contract
 
-Status: design contract only; no OAuth routes or credentials are provisioned by this document.
-Target: isolated Preview branch only. This document does not authorize merge, deployment, Demo order submission, or Production changes.
+Status: implemented on an isolated Preview branch and covered by GitHub Actions. This is not deployed or provisioned in Cloudflare. PR #81 remains Draft and unmerged.
+Target: isolated Preview only. This contract does not authorize Demo order submission, Live trading, merge, deployment, or Production changes.
 
-## 1. Current boundary
+## 1. Current authentication boundary
 
-The existing `createGoogleReviewerAuthenticator` is a Google OIDC ID-token verifier. It validates a Google-signed RS256 token, fixed issuer/JWKS trust anchors, audience/authorized party, temporal claims, and an exact server-side subject allowlist. The Worker authenticates API calls using a Bearer ID token, and the execution Durable Object independently verifies that token when approving or rejecting an intent.
+The browser-facing execution API no longer accepts Google Bearer ID tokens. Browser authentication uses an opaque __Host-okx_reviewer_session cookie, backed by a hashed session record in the dedicated execution Durable Object.
 
-This is not a browser Authorization Code + PKCE flow and does not establish a revocable browser session. Do not label it “Google OAuth login complete”.
+The Google OIDC verifier remains the cryptographic trust boundary for the OAuth callback. The callback passes the nonce stored in the single-use OAuth transaction as expectedNonce; the verifier checks the signed ID-token nonce as well as its existing signature, issuer, audience/authorized-party, temporal, and exact reviewer-subject allowlist checks.
 
-## 2. Required architecture
+The execution Durable Object independently hashes and resolves the opaque session secret before approving or rejecting an intent. It derives the reviewer subject from the stored session record and rechecks the configured subject allowlist. Caller-supplied reviewer identity, role, and authority are ignored.
 
-Implement a Preview-only browser login boundary with these server-side stages:
+## 2. Implemented browser flow
 
-1. `GET /auth/google/start`
-   - Accept no caller-controlled redirect URI or arbitrary return URL.
-   - Require exact configured Preview origin and fixed callback path.
-   - Generate independent cryptographically random state, nonce, and PKCE verifier using Web Crypto.
-   - Derive S256 challenge; use Google's fixed authorization endpoint.
-   - Persist a short-lived, single-use transaction in the dedicated execution DO, keyed by a hash of state and bound to a separate high-entropy browser transaction cookie.
-   - Set transaction cookie Secure, HttpOnly, SameSite=Lax (needed for top-level OAuth callback), Path=/auth/google/callback, short Max-Age; never expose verifier/nonce in URL or client storage.
+### GET /auth/google/start
+- Requires the exact configured HTTPS Preview origin (OKX_DEMO_PREVIEW_ORIGIN).
+- Accepts no caller-controlled redirect URI or return URL.
+- Generates independent 256-bit Web Crypto state, nonce, PKCE verifier, and S256 challenge.
+- Persists a short-lived transaction before redirecting to Google's fixed authorization endpoint.
+- Stores only a domain-separated SHA-256 hash of state and a separate hash of the browser transaction-cookie secret. The nonce, PKCE verifier, fixed callback URI, and expiry are stored server-side in the dedicated execution DO.
+- Uses a fixed callback URI derived as OKX_DEMO_PREVIEW_ORIGIN + /auth/google/callback.
 
-2. `GET /auth/google/callback`
-   - Require exact callback path, expected method, transaction cookie, state and authorization code.
-   - Atomically consume transaction exactly once; reject missing, expired, mismatched, or replayed state/cookie.
-   - Exchange authorization code server-side at the fixed Google token endpoint using exact client ID, configured secret, exact redirect URI and PKCE verifier. Never log code, verifier, token response, or credentials.
-   - Validate ID token signature/issuer/audience/azp/exp/iat/nbf and bind the signed nonce to the stored nonce. Require the exact allowlisted Google subject; never accept roles or reviewer identity from request data.
-   - Create an opaque high-entropy reviewer session; store only a cryptographic hash in the dedicated DO with absolute expiry, idle expiry, creation time, and revocation status.
-   - Set session cookie Secure, HttpOnly, SameSite=Strict, Path=/api/okx-demo (or the narrowest common protected path), short Max-Age. Clear transaction cookie. Redirect only to a fixed same-origin application path.
+### GET /auth/google/callback
+- Requires exactly one code and one state query parameter and the transaction cookie.
+- Atomically consumes the transaction in a synchronous SQLite transaction before any token exchange. Wrong cookie, expiry, duplicate state, and replay fail closed.
+- Exchanges the code only at https://oauth2.googleapis.com/token, using the fixed callback URI and stored PKCE verifier. Redirects, non-200 responses, wrong content type, malformed/oversized JSON, timeout, and network errors fail with a fixed redacted error.
+- Validates the Google ID token and exact stored nonce. The reviewer subject must be in the server-side allowlist.
+- Creates a high-entropy opaque session; only its domain-separated SHA-256 hash is persisted. Session records have a 12-hour absolute lifetime, 30-minute idle lifetime, and revocation timestamp.
+- Redirects only to the fixed same-origin application path /.
 
-3. Protected API routes
-   - Resolve session server-side; enforce absolute and idle expiry and revocation.
-   - Derive reviewer subject/role from the stored server-side session record only.
-   - Keep independent authorization checks in the execution DO. Do not trust caller-supplied reviewer, roles, scope, or authority.
-   - Require exact Origin validation and CSRF token/header for every state-changing browser request. Reject cross-origin credentialed requests. No wildcard CORS.
-   - Add `Cache-Control: no-store`, `Pragma: no-cache`, and `Referrer-Policy: no-referrer` to auth responses.
+### POST /auth/logout
+- Requires exact Origin and a session-bound double-submit CSRF cookie/header.
+- Revokes the server-side session and clears both cookies. Repeated logout is idempotent.
 
-4. `POST /auth/logout`
-   - Require valid session and CSRF protection.
-   - Revoke session server-side and clear cookie with matching Path/SameSite/Secure attributes.
-   - Logout must be idempotent.
+### Protected execution API
+- Every request requires a valid opaque session cookie; there is no Bearer fallback.
+- Every state-changing POST requires exact Origin and a CSRF header matching both the CSRF cookie and the session-derived expected token.
+- The Worker resolves and touches the session. The DO independently resolves it again before approval/rejection, preventing a stale Worker-side principal from bypassing revocation.
+- Read-only GETs preserve the existing API behavior but still require a reviewer session.
+- No wildcard CORS is enabled.
 
-## 3. Durable Object storage and RPC
+## 3. Cookie and response policy
 
-- Store OAuth transaction and reviewer session records in the dedicated `OKX_DEMO_EXECUTION_LEDGER` Durable Object only; do not reuse the public snapshot ledger.
-- Add narrow, typed RPC methods for create transaction, atomically consume transaction, create session, resolve session, touch session, revoke session, and cleanup expired records.
-- Hash state, transaction-cookie secret, and session secret with a domain-separated cryptographic hash before storage; use constant-time comparison where a secret comparison is required.
-- Enforce uniqueness, single-use consumption, scope binding, TTL, and maximum record sizes inside the DO, not only in the Worker.
-- Never expose a general-purpose DO proxy or public RPC route.
+The implementation uses the __Host- cookie prefix. Browser rules for this prefix require Secure, Path=/, and no Domain attribute; therefore the cookies are intentionally not scoped to narrower paths.
 
-## 4. Configuration and secret handling
+- Transaction cookie: __Host-okx_oauth_tx; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain, 5-minute Max-Age.
+- Reviewer session cookie: __Host-okx_reviewer_session; Secure, HttpOnly, SameSite=Lax, Path=/, no Domain, 12-hour Max-Age. Lax permits the top-level OAuth callback/redirect navigation; state-changing API calls remain protected by exact Origin and CSRF checks.
+- CSRF cookie: __Host-okx_reviewer_csrf; Secure, not HttpOnly (the browser client must read it), SameSite=Strict, Path=/, no Domain, 12-hour Max-Age. The value is a domain-separated hash derived from the opaque session secret and is never persisted separately.
+- Auth and execution API responses include Cache-Control: no-store, max-age=0, Pragma: no-cache, Referrer-Policy: no-referrer, and X-Content-Type-Options: nosniff. OAuth responses also set a restrictive Content Security Policy.
 
-Preview-only variables:
-- `GOOGLE_OAUTH_CLIENT_ID`
-- `GOOGLE_OAUTH_REDIRECT_URI` (must exactly match the registered Preview callback)
-- `GOOGLE_REVIEWER_SUBJECTS` (exact immutable subject allowlist)
+## 4. Durable Object storage and RPC
+
+The dedicated OKX_DEMO_EXECUTION_LEDGER Durable Object stores the OAuth transactions and reviewer sessions in SQLite. The added narrow RPC methods are:
+- createOAuthTransaction
+- consumeOAuthTransaction
+- createReviewerSession
+- resolveReviewerSession
+- touchReviewerSession
+- revokeReviewerSession
+
+State, transaction-cookie, and session identifiers must be 64-character lowercase hex hashes. Transaction consumption and session mutations use transactionSync so concurrent callback replay has one winner. The DO validates bounded input, maximum transaction/session lifetime, allowlisted reviewer subjects, idle expiry, absolute expiry, and revocation. Storage failures fail closed; no public DO fetch route or bearer-token fallback exists.
+
+## 5. Configuration and secret handling
+
+Preview-only configuration:
+- OKX_DEMO_PREVIEW_ORIGIN — exact HTTPS origin used to derive the fixed callback.
+- GOOGLE_OAUTH_CLIENT_ID
+- GOOGLE_REVIEWER_SUBJECTS — exact immutable Google subject allowlist.
 
 Preview-only secret:
-- `GOOGLE_OAUTH_CLIENT_SECRET` stored only as a Cloudflare secret after code review and Free-tier/cost gate approval.
+- GOOGLE_OAUTH_CLIENT_SECRET — Cloudflare secret only after the separate Free-tier/cost gate and operator provisioning.
 
-No secret may appear in Git, Wrangler plaintext vars, issue/PR comments, logs, browser storage, URLs, or test fixtures. Do not request or accept credentials in chat.
+The redirect URI is derived from the configured origin and fixed callback path; there is no arbitrary GOOGLE_OAUTH_REDIRECT_URI input. No secret may appear in Git, Wrangler plaintext vars, issue/PR comments, logs, browser storage, URLs, or test fixtures. Do not request or accept credentials in chat.
 
-## 5. Mandatory tests
+## 6. Verification evidence
 
-Unit tests:
-- PKCE S256 known vector and verifier entropy/format.
-- State/nonce generation and binding.
-- Invalid/missing/expired state; wrong browser transaction cookie; replayed callback.
-- Invalid token signature, issuer, audience, azp, expiry, iat, nbf, nonce, and unapproved subject.
-- OAuth token endpoint redirect, non-200, malformed JSON, wrong content type, oversized response, and timeout/fetch failure.
-- Session fixation, duplicate session, idle/absolute expiry, revoked session, logout idempotency.
-- Cookie flags, narrow Path, no-store headers, exact Origin and CSRF checks.
+Exact-head Preview GitHub Actions runs:
+- Task 1 SQLite transaction/session primitives: run 46738743360, 547/547 tests.
+- Task 2 PKCE and bounded token exchange: run 46739362788, 554/554 tests.
+- Task 3 OAuth routes and cookies: run 46740550440, 561/561 tests.
+- Task 4 opaque session migration and Worker/DO auth boundary: run 46742837760, 572/572 tests.
+- Task 5 integrated race and ambiguous-order behavior: run 46743508878, 574/574 tests.
 
-Integrated Worker + actual DO RPC tests:
-- Unauthenticated, wrong-origin, missing CSRF, wrong audience, wrong nonce, non-allowlisted reviewer all fail closed.
-- Two simultaneous callbacks for one state: exactly one succeeds.
-- Session revocation/expiry blocks approval.
-- Approved reviewer can approve only the exact scoped intent.
-- Authentication/authorization failures produce zero exchange order POSTs.
-- Ambiguous submission outcomes never trigger a second POST; reconcile is read-only and records the observed outcome.
+Task 5 coverage includes:
+- Real Worker router + SQLite-backed DO session lookup for Bearer-only, missing/wrong CSRF, wrong Origin, expired/revoked session, and DO lookup failure; all rejected before approval or submit.
+- Three repeated simultaneous OAuth callback races against the SQLite DO; exactly one callback consumes the transaction and creates a session.
+- Instrumented ambiguous Demo order POST: exactly one POST, durable UNKNOWN, then read-only clOrdId reconciliation/defer; no automatic retry.
+- Tests use fake credentials and instrumented fetch only. They do not submit a real exchange order.
 
-## 6. Release gates
+## 7. Remaining release gates
 
-- Both `OKX_DEMO_EXECUTION_ENABLED` and `OKX_DEMO_ORDER_WRITES_ENABLED` remain disabled by default and off during auth testing.
-- Keep PR Draft and unmerged until focused tests, full relevant test suite, exact-head CI, and independent security review pass.
-- Verify Cloudflare Workers Free plan, quotas, and spending controls before creating any resources. Require `billing:read` only; never grant Billing Write or upgrade.
-- Deploy only isolated Preview after explicit operator approval and after the OAuth client/callback/allowlisted reviewer identity are owner-provisioned.
-- First runtime check is read-only Demo account verification. No Demo order without all gates and fresh per-order human approval, plus TP/SL and position reconciliation evidence.
-- No Live API, real-money trading, withdrawal, Production Worker/DNS/D1 changes, or automatic retry of ambiguous order POSTs.
+- Independent security review is still required. No free independent reviewer has approved this code; self-review is not a substitute.
+- Cloudflare Billing Usage remains HTTP 403 because the connection lacks billing:read. Workers and Durable Object namespaces currently list as empty. Reconnect Cloudflare with Billing Read only; do not grant Billing Write or upgrade.
+- Verify Free-tier quota and spend controls before creating or deploying any Worker/DO resources.
+- Keep PR #81 Draft and unmerged until independent review and cost gates pass.
+- Both OKX_DEMO_EXECUTION_ENABLED and OKX_DEMO_ORDER_WRITES_ENABLED remain off in deployed configuration. No Worker/DO has been provisioned or deployed.
+- No Demo order writes, Live API, real-money trading, withdrawals, Production Worker/DNS/D1 changes, or automatic retry of ambiguous order POSTs.
 
-## 7. Implementation order
-
-1. Add DO schema/RPC and atomic transaction/session primitives with unit tests.
-2. Add PKCE start/callback/logout routes with strict response and cookie policy.
-3. Extend the OIDC verifier to require the transaction nonce without weakening current claim validation.
-4. Replace bearer ID-token browser handling with opaque session cookies while retaining DO-side independent authorization.
-5. Add integrated Worker/DO E2E suite and verify zero exchange POSTs on every auth failure.
-6. Run focused tests, full relevant tests, exact-head CI, independent review; keep execution flags off.
-7. Only then revisit Preview resource provisioning and read-only runtime verification.
-
-No implementation is complete merely because this design contract exists.
+Completion of this OAuth/session implementation does not authorize Demo order writes, Live trading, merge, deployment, or Production changes. A separate execution release gate and fresh per-order human approval remain mandatory.

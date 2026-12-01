@@ -1,0 +1,264 @@
+import { createPkceTransaction, exchangeGoogleAuthorizationCode } from "./google-reviewer-oauth-pkce.js";
+
+const TX_COOKIE = "__Host-okx_oauth_tx";
+const SESSION_COOKIE = "__Host-okx_reviewer_session";
+const CSRF_COOKIE = "__Host-okx_reviewer_csrf";
+const AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
+const SESSION_ABSOLUTE_MS = 12 * 60 * 60 * 1000;
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+const TRANSACTION_TTL_MS = 5 * 60 * 1000;
+const RESPONSE_HEADERS = Object.freeze({
+  "cache-control": "no-store, max-age=0",
+  "pragma": "no-cache",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+});
+
+function fail(code) { throw new Error(code); }
+
+function base64Url(bytes) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let output = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const a = bytes[index], hasB = index + 1 < bytes.length, hasC = index + 2 < bytes.length;
+    const b = hasB ? bytes[index + 1] : 0, c = hasC ? bytes[index + 2] : 0;
+    output += alphabet[a >> 2] + alphabet[((a & 3) << 4) | (b >> 4)];
+    if (hasB) output += alphabet[((b & 15) << 2) | (c >> 6)];
+    if (hasC) output += alphabet[c & 63];
+  }
+  return output;
+}
+
+function randomSecret(cryptoProvider) {
+  if (!cryptoProvider || typeof cryptoProvider.getRandomValues !== "function") fail("CRYPTO_UNAVAILABLE");
+  try { return base64Url(cryptoProvider.getRandomValues(new Uint8Array(32))); }
+  catch { fail("CRYPTO_UNAVAILABLE"); }
+}
+
+async function hashHex(cryptoProvider, purpose, value) {
+  if (!cryptoProvider?.subtle || typeof cryptoProvider.subtle.digest !== "function" ||
+      typeof purpose !== "string" || typeof value !== "string") fail("CRYPTO_UNAVAILABLE");
+  try {
+    const bytes = new Uint8Array(await cryptoProvider.subtle.digest(
+      "SHA-256", new TextEncoder().encode(purpose + ":v1:" + value)
+    ));
+    return [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  } catch { fail("CRYPTO_UNAVAILABLE"); }
+}
+
+function readCookie(request, name) {
+  const header = request.headers.get("cookie") || "";
+  if (header.length > 8192) return null;
+  const matches = header.split(";").map(part => part.trim()).filter(part => part.startsWith(name + "="));
+  if (matches.length !== 1) return null;
+  const value = matches[0].slice(name.length + 1);
+  return /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null;
+}
+
+function sameSecret(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index++) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return difference === 0;
+}
+
+function clearCookie(name, sameSite, httpOnly = true) {
+  return name + "=; Path=/; Max-Age=0; Secure" + (httpOnly ? "; HttpOnly" : "") +
+    (sameSite ? "; SameSite=" + sameSite : "");
+}
+
+function json(status, error) {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" }
+  });
+}
+
+function redirect(location, cookies = []) {
+  const headers = new Headers({ ...RESPONSE_HEADERS, location });
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return new Response(null, { status: 302, headers });
+}
+
+function empty(status, cookies = []) {
+  const headers = new Headers(RESPONSE_HEADERS);
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return new Response(null, { status, headers });
+}
+
+function configuredOrigin(value) {
+  if (typeof value !== "string" || value.length > 512) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.origin !== value || url.username || url.password ||
+        url.pathname !== "/" || url.search || url.hash) return null;
+    return url.origin;
+  } catch { return null; }
+}
+
+function originAllowed(request, origin) {
+  const url = new URL(request.url);
+  const suppliedOrigin = request.headers.get("origin");
+  return url.origin === origin && (suppliedOrigin === null || suppliedOrigin === origin);
+}
+
+export function createGoogleReviewerOAuthHandler({
+  env,
+  executionLedger,
+  authenticateGoogle,
+  fetchImpl = globalThis.fetch,
+  cryptoProvider = globalThis.crypto,
+  clock = () => Date.now()
+} = {}) {
+  const origin = configuredOrigin(env?.OKX_DEMO_PREVIEW_ORIGIN);
+  const clientId = env?.GOOGLE_OAUTH_CLIENT_ID;
+  const clientSecret = env?.GOOGLE_OAUTH_CLIENT_SECRET;
+  if (!origin || typeof clientId !== "string" || !clientId.trim() || clientId.length > 512 ||
+      typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024 ||
+      !executionLedger ||
+      !["createOAuthTransaction", "consumeOAuthTransaction", "createReviewerSession",
+        "resolveReviewerSession", "revokeReviewerSession"].every(key => typeof executionLedger[key] === "function") ||
+      typeof authenticateGoogle !== "function" || typeof fetchImpl !== "function" ||
+      !cryptoProvider?.subtle || typeof clock !== "function") {
+    fail("GOOGLE_REVIEWER_OAUTH_CONFIGURATION_INVALID");
+  }
+
+  const callbackUri = origin + "/auth/google/callback";
+
+  async function start(request) {
+    if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
+    const url = new URL(request.url);
+    if (url.search || url.hash) return json(400, "OAUTH_REQUEST_INVALID");
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
+    try {
+      const pkce = await createPkceTransaction({ cryptoProvider });
+      const transactionCookie = randomSecret(cryptoProvider);
+      const stateHash = await hashHex(cryptoProvider, "okx-google-oauth-state", pkce.state);
+      const cookieHash = await hashHex(cryptoProvider, "okx-google-oauth-cookie", transactionCookie);
+      await executionLedger.createOAuthTransaction({
+        stateHash, cookieHash, nonce: pkce.nonce, codeVerifier: pkce.verifier,
+        redirectUri: callbackUri, now, expiresAt: now + TRANSACTION_TTL_MS
+      });
+      const authorizationUrl = new URL(AUTHORIZATION_ENDPOINT);
+      authorizationUrl.search = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: callbackUri,
+        response_type: "code",
+        scope: "openid email",
+        state: pkce.state,
+        nonce: pkce.nonce,
+        code_challenge: pkce.challenge,
+        code_challenge_method: "S256",
+        prompt: "select_account"
+      }).toString();
+      return redirect(authorizationUrl.toString(), [
+        TX_COOKIE + "=" + transactionCookie + "; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Lax"
+      ]);
+    } catch {
+      return json(503, "OAUTH_UNAVAILABLE");
+    }
+  }
+
+  async function callback(request) {
+    if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
+    const url = new URL(request.url);
+    const codes = url.searchParams.getAll("code");
+    const states = url.searchParams.getAll("state");
+    // OAuth 2.0 requires clients to ignore unrecognized response parameters.
+    // Keep the security-critical parameters unique while tolerating Google fields
+    // such as scope, authuser, hd, and prompt (and future extensions).
+    if (codes.length !== 1 || states.length !== 1 ||
+        !codes[0] || codes[0].length > 4096 || !/^[A-Za-z0-9_-]{43}$/.test(states[0])) {
+      return json(400, "OAUTH_CALLBACK_INVALID");
+    }
+    const transactionCookie = readCookie(request, TX_COOKIE);
+    if (!transactionCookie) return json(400, "OAUTH_TRANSACTION_REQUIRED");
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
+    try {
+      const stateHash = await hashHex(cryptoProvider, "okx-google-oauth-state", states[0]);
+      const cookieHash = await hashHex(cryptoProvider, "okx-google-oauth-cookie", transactionCookie);
+      const transaction = await executionLedger.consumeOAuthTransaction({ stateHash, cookieHash, now });
+      if (!transaction || transaction.redirectUri !== callbackUri ||
+          typeof transaction.nonce !== "string" || typeof transaction.codeVerifier !== "string") {
+        return json(400, "OAUTH_TRANSACTION_INVALID");
+      }
+      const tokenResponse = await exchangeGoogleAuthorizationCode({
+        code: codes[0], verifier: transaction.codeVerifier, redirectUri: callbackUri,
+        clientId, clientSecret, fetchImpl
+      });
+      const idTokenRequest = new Request("https://internal.invalid/google-reviewer-callback", {
+        headers: { authorization: "Bearer " + tokenResponse.id_token }
+      });
+      const principal = await authenticateGoogle(idTokenRequest, { expectedNonce: transaction.nonce });
+      if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
+          !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
+        return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
+      }
+      const sessionSecret = randomSecret(cryptoProvider);
+      const sessionHash = await hashHex(cryptoProvider, "okx-google-reviewer-session", sessionSecret);
+      const csrfToken = await hashHex(cryptoProvider, "okx-google-reviewer-csrf", sessionSecret);
+      const absoluteExpiresAt = now + SESSION_ABSOLUTE_MS;
+      const idleExpiresAt = now + SESSION_IDLE_MS;
+      await executionLedger.createReviewerSession({
+        sessionHash, subject: principal.subject, createdAt: now, now,
+        absoluteExpiresAt, idleExpiresAt
+      });
+      return redirect(origin + "/", [
+        SESSION_COOKIE + "=" + sessionSecret + "; Path=/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax",
+        CSRF_COOKIE + "=" + csrfToken + "; Path=/; Max-Age=43200; Secure; SameSite=Strict",
+        clearCookie(TX_COOKIE, "Lax")
+      ]);
+    } catch {
+      return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
+    }
+  }
+
+  async function logout(request) {
+    if (request.headers.get("origin") !== origin || !originAllowed(request, origin)) {
+      return json(403, "SAME_ORIGIN_REQUIRED");
+    }
+    if (new URL(request.url).search || new URL(request.url).hash) return json(400, "LOGOUT_REQUEST_INVALID");
+    // Logout is a bodyless command. Reject any supplied stream without buffering
+    // attacker-controlled bytes into Worker memory.
+    if (request.body !== null) return json(400, "LOGOUT_BODY_INVALID");
+    const sessionSecret = readCookie(request, SESSION_COOKIE);
+    if (!sessionSecret) {
+      return empty(204, [clearCookie(SESSION_COOKIE, "Lax"), clearCookie(CSRF_COOKIE, "Strict", false)]);
+    }
+    const cookieHeader = request.headers.get("cookie") || "";
+    const csrfMatches = cookieHeader.length <= 8192
+      ? cookieHeader.split(";").map(part => part.trim()).filter(part => part.startsWith(CSRF_COOKIE + "="))
+      : [];
+    // Reject duplicate CSRF cookie names instead of silently selecting one.
+    const csrfCookie = csrfMatches.length === 1
+      ? csrfMatches[0].slice(CSRF_COOKIE.length + 1)
+      : "";
+    const csrfHeader = request.headers.get("x-csrf-token") || "";
+    const expectedCsrf = await hashHex(cryptoProvider, "okx-google-reviewer-csrf", sessionSecret);
+    if (!/^[a-f0-9]{64}$/.test(csrfCookie) || !sameSecret(csrfCookie, csrfHeader) ||
+        !sameSecret(csrfCookie, expectedCsrf)) return json(403, "CSRF_VALIDATION_REQUIRED");
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
+    try {
+      const sessionHash = await hashHex(cryptoProvider, "okx-google-reviewer-session", sessionSecret);
+      const existing = await executionLedger.resolveReviewerSession({ sessionHash, now });
+      const revoked = await executionLedger.revokeReviewerSession({ sessionHash, now });
+      if (!existing && revoked?.revoked !== true) return json(401, "REVIEWER_SESSION_REQUIRED");
+      return empty(204, [clearCookie(SESSION_COOKIE, "Lax"), clearCookie(CSRF_COOKIE, "Strict")]);
+    } catch {
+      return json(503, "OAUTH_UNAVAILABLE");
+    }
+  }
+
+  return async function handleGoogleReviewerOAuth(request) {
+    if (!(request instanceof Request)) return null;
+    const url = new URL(request.url);
+    if (url.pathname === "/auth/google/start" && request.method === "GET") return start(request);
+    if (url.pathname === "/auth/google/callback" && request.method === "GET") return callback(request);
+    if (url.pathname === "/auth/logout" && request.method === "POST") return logout(request);
+    return null;
+  };
+}

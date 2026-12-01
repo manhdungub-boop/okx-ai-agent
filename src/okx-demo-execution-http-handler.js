@@ -1,6 +1,7 @@
 const JSON_HEADERS = Object.freeze({
   "content-type":"application/json; charset=utf-8",
   "cache-control":"no-store, max-age=0",
+  "pragma":"no-cache",
   "x-content-type-options":"nosniff",
   "referrer-policy":"no-referrer"
 });
@@ -30,6 +31,18 @@ async function readJson(request){
 }
 function exactKeys(value,allowed){
   return Object.keys(value).every(key=>allowed.has(key));
+}
+function cookieValue(request,name){
+  const header=request.headers.get("cookie")||"";
+  if(header.length>8192)return null;
+  const matches=header.split(";").map(part=>part.trim()).filter(part=>part.startsWith(name+"="));
+  return matches.length===1?matches[0].slice(name.length+1):null;
+}
+function sameSecret(left,right){
+  if(typeof left!=="string"||typeof right!=="string"||left.length!==right.length)return false;
+  let difference=0;
+  for(let index=0;index<left.length;index++)difference|=left.charCodeAt(index)^right.charCodeAt(index);
+  return difference===0;
 }
 function safeIntent(intent){
   if(!intent)return null;
@@ -71,8 +84,18 @@ export function createOkxDemoExecutionHttpHandler({
 
     let principal;
     try{principal=await authenticateRequest(request);}catch{return json(401,{error:"AUTHENTICATION_REQUIRED"});}
-    if(!principal||typeof principal.subject!=="string"||!principal.subject.trim()) {
+    if(!principal||typeof principal.subject!=="string"||!principal.subject.trim()||
+      !Array.isArray(principal.roles)||!principal.roles.includes("reviewer")||
+      typeof principal.sessionSecret!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(principal.sessionSecret)) {
       return json(401,{error:"AUTHENTICATION_REQUIRED"});
+    }
+    if(request.method==="POST"){
+      const csrfCookie=cookieValue(request,"__Host-okx_reviewer_csrf");
+      const csrfHeader=request.headers.get("x-csrf-token")||"";
+      if(!/^[a-f0-9]{64}$/.test(csrfCookie||"")||
+          !sameSecret(csrfCookie,csrfHeader)||!sameSecret(csrfCookie,principal.csrfToken)) {
+        return json(403,{error:"CSRF_VALIDATION_REQUIRED"});
+      }
     }
 
     try{
