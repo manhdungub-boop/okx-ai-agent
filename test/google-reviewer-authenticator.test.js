@@ -78,6 +78,24 @@ test("verifies a Google OIDC token and derives reviewer role from server-side su
  assert.equal(calls[0].options.redirect,"error");
 });
 
+test("refreshes cached Google JWKS once when a token uses a newly rotated kid",async()=>{
+ const first=await keys();
+ const second=await keys();
+ second.jwk.kid="google-preview-key-2";
+ let fetchCount=0;
+ const auth=createGoogleReviewerAuthenticator({
+  clientId,allowedSubjects:["google-reviewer-subject"],
+  fetchImpl:async()=>{
+   fetchCount++;
+   return response({keys:fetchCount===1?[first.jwk]:[first.jwk,second.jwk]});
+  },cryptoProvider,clock:()=>now
+ });
+ assert.deepEqual(await auth(request(await token(first.pair))),{subject:"google-reviewer-subject",roles:["reviewer"]});
+ const rotated=await token(second.pair,{}, {kid:"google-preview-key-2"});
+ assert.deepEqual(await auth(request(rotated)),{subject:"google-reviewer-subject",roles:["reviewer"]});
+ assert.equal(fetchCount,2);
+});
+
 test("rejects unlisted subjects even when the token claims reviewer role",async()=>{
  const {pair,auth}=await fixture();
  assert.equal(await auth(request(await token(pair,{sub:"attacker-subject",roles:["reviewer"]}))),null);
