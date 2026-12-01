@@ -26,6 +26,28 @@ test("all callers for a configured account scope resolve the same Durable Object
  assert.throws(()=>getOkxDemoExecutionLedgerStub({}),/EXECUTION_LEDGER_BINDING_REQUIRED/);
 });
 
+
+test("RPC adapter schedules a durable alarm after a submission claim",async()=>{
+ const alarms=[];
+ class Base { constructor(){} }
+ class Ledger {
+  constructor(){ }
+  claimSubmission(){return {claimed:true};}
+  getNextReconciliationAt(){return Date.now()+5000;}
+ }
+ const ctx={storage:{
+  async setAlarm(value){alarms.push(value);},
+  async deleteAlarm(){alarms.push("deleted");}
+ }};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm"});
+ const result=await instance.claimSubmission({intentId:"i"});
+ assert.deepEqual(result,{claimed:true});
+ assert.equal(alarms.length,1);
+ assert.equal(typeof alarms[0],"number");
+ assert.ok(alarms[0]>Date.now());
+});
+
 test("RPC adapter fixes the scope from trusted Worker environment and delegates only ledger methods",async()=>{
  const calls=[];
  class Base { constructor(ctx,env){calls.push(["base",ctx,env]);} }
