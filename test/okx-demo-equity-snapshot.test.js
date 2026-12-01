@@ -31,7 +31,8 @@ test("records a fresh observation while retaining OKX account-update timestamp s
   assert.equal(baseline.baselineId,`okx_demo_equity_baseline:${now-1000}`);
   assert.equal(baseline.occurredAt,now-1000);
   assert.equal(baseline.equityUsdt,48.5);
-  assert.equal(baseline.source,"OKX_DEMO_PRIVATE_REST");\n  assert.equal(baseline.sourceRef,String(now-1000));
+  assert.equal(baseline.source,"OKX_DEMO_PRIVATE_REST");
+  assert.equal(baseline.sourceRef,String(now-1000));
 });
 
 test("fails closed for Live, untrusted, future-dated and malformed account snapshots",async()=>{
@@ -62,4 +63,15 @@ test("requires a durable equity ledger and valid clock configuration",async()=>{
     ledger:{appendEquitySnapshot(){}},clock:()=>Number.NaN
   }),/INVALID_EQUITY_SNAPSHOT_CLOCK/);
 });
-\n\ntest("same exchange timestamp creates distinct receipt observations",async()=>{\n  const events=[];\n  const ledger={appendEquitySnapshot:value=>{events.push(value);return {appended:true};}};\n  let tick=0;\n  const clock=()=>now+(++tick);\n  await syncOkxDemoEquitySnapshot({mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},ledger,clock});\n  await syncOkxDemoEquitySnapshot({mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},ledger,clock});\n  assert.notEqual(events[0].sourceRef,events[1].sourceRef);\n  assert.equal(events[0].details.accountSnapshotTimestamp,events[1].details.accountSnapshotTimestamp);\n});\n
+
+
+test("same exchange timestamp creates distinct receipt observations",async()=>{
+  const events=[];
+  const ledger={appendEquitySnapshot:value=>{events.push(value);return {appended:true};}};
+  let tick=0;
+  const clock=()=>now+(++tick);
+  await syncOkxDemoEquitySnapshot({mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},ledger,clock});
+  await syncOkxDemoEquitySnapshot({mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},ledger,clock});
+  assert.notEqual(events[0].sourceRef,events[1].sourceRef);
+  assert.equal(events[0].details.accountSnapshotTimestamp,events[1].details.accountSnapshotTimestamp);
+});
