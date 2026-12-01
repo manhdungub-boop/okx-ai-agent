@@ -8,6 +8,8 @@ const ROOT_KEYS = new Set([
 ]);
 const ALLOWED_INSTRUMENTS = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
 
+import { prepareOkxDemoSwapLimitOrder } from "./okx-demo-swap-order-payload.js";
+
 function fail(code) { throw new Error(code); }
 function nonempty(value) { return typeof value === "string" && value.trim().length > 0; }
 
@@ -84,9 +86,18 @@ export function createOkxDemoOrderSigner({
     fail("WEB_CRYPTO_UNAVAILABLE");
   }
 
-  async function signOrder({ method, path, body } = {}) {
+  async function signOrder({ method, path, body, proposal, instrument, positionMode, maxNotionalUsdt } = {}) {
     if (method !== "POST" || path !== ORDER_PATH) fail("OKX_DEMO_WRITE_PATH_NOT_ALLOWED");
     validateOrderBody(body);
+    if (!proposal || !instrument || typeof proposal !== "object" || typeof instrument !== "object" ||
+        !["net_mode","long_short_mode"].includes(positionMode) ||
+        !(typeof maxNotionalUsdt === "string" || typeof maxNotionalUsdt === "number")) {
+      fail("OKX_DEMO_BUILDER_CONTEXT_REQUIRED");
+    }
+    const rebuilt = prepareOkxDemoSwapLimitOrder({
+      mode:"demo",positionMode,proposal,instrument,maxNotionalUsdt
+    });
+    if (JSON.stringify(rebuilt.body) !== body) fail("OKX_DEMO_ORDER_BUILDER_MISMATCH");
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_CLOCK");
     const timestamp = new Date(now).toISOString();
