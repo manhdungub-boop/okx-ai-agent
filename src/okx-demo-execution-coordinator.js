@@ -1,4 +1,5 @@
 import { createOkxDemoExecutionProposal } from "./okx-demo-execution-proposal-service.js";
+import { DEFAULT_FUTURES_POLICY } from "./futures-risk-engine.js";
 
 function fail(code) { throw new Error(code); }
 const ALLOWED = new Set(["BTC-USDT-SWAP","ETH-USDT-SWAP"]);
@@ -16,7 +17,7 @@ function makeId(cryptoProvider,prefix="") {
  */
 export function createOkxDemoExecutionCoordinator({
   mode,accountScopeId,getRiskState,publicClient,ledger,approvalGate,
-  executionClient,reconciler,policy,cryptoProvider=globalThis.crypto,
+  executionClient,reconciler,policy=DEFAULT_FUTURES_POLICY,cryptoProvider=globalThis.crypto,
   clock=()=>Date.now(),approvalTtlMs=60000,maxSnapshotAgeMs=5000
 }={}) {
   if(mode!=="demo") fail("DEMO_MODE_REQUIRED");
@@ -46,7 +47,7 @@ export function createOkxDemoExecutionCoordinator({
         !Number.isFinite(marketSnapshot.markPrice)||marketSnapshot.markPrice<=0||
         !Number.isSafeInteger(marketSnapshot.marketDataTimestamp)||
         marketSnapshot.marketDataTimestamp>now||
-        now-marketSnapshot.marketDataTimestamp>policy?.maxMarketDataAgeMs) {
+        now-marketSnapshot.marketDataTimestamp>policy.maxMarketDataAgeMs) {
       fail("FRESH_PUBLIC_MARKET_SNAPSHOT_REQUIRED");
     }
     const intentId=makeId(cryptoProvider,"demo-");
