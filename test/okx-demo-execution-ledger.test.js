@@ -223,6 +223,22 @@ test("expired pending approvals transition terminal and release their reservatio
  } finally {db.close();}
 });
 
+
+test("human rejection atomically releases a pending reservation",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger,{notionalUsdt:40});
+  const rejected=ledger.rejectIntent({intentId:"intent-1",fingerprint:result.fingerprint,
+   confirmationPhrase:"REJECT intent-1",reviewer:"reviewer@example.test",now});
+  assert.equal(rejected.rejected,true);
+  assert.equal(ledger.getIntent("intent-1").state,S.REJECTED);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  const next=await prepared(ledger,{intentId:"intent-next",instrumentId:"ETH-USDT-SWAP",notionalUsdt:40,clientOrderId:"cl-next",algoClientOrderId:"algo-next"});
+  assert.equal(next.result.state,S.AWAITING_APPROVAL);
+  assert.deepEqual(ledger.getEvents("intent-1").map(e=>e.event_type),["AWAITING_APPROVAL","REJECTED"]);
+ } finally {db.close();}
+});
+
 test("submission cannot loosen the risk policy after approval",async()=>{
  const {db,ledger}=fixture();
  try {
