@@ -113,10 +113,9 @@ export class OkxDemoExecutionLedger {
     for (const statement of schema) sql.exec(statement);
     // Upgrade legacy frozen scopes conservatively: preserve an owner for each
     // unresolved intent until a fresh read-only reconciliation proves it safe.
-    sql.exec("INSERT OR IGNORE INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) SELECT i.scope_id,i.intent_id,'LEGACY_SCOPE_FREEZE',COALESCE(i.last_reconciled_at,i.created_at) FROM okx_demo_execution_intents i JOIN okx_demo_execution_freeze f ON f.scope_id=i.scope_id WHERE i.scope_id=? AND f.frozen=1 AND (i.state IN (?,?,?,?,?,?,?,?) OR i.state IN (?,?,?) OR i.reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=i.scope_id AND r.intent_id=i.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0)",
-      this.scopeId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
-      STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED,
-      STATES.FILLED,STATES.CANCELED,STATES.REJECTED);
+    sql.exec("INSERT OR IGNORE INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) SELECT i.scope_id,i.intent_id,'LEGACY_SCOPE_FREEZE',COALESCE(i.last_reconciled_at,i.created_at) FROM okx_demo_execution_intents i JOIN okx_demo_execution_freeze f ON f.scope_id=i.scope_id WHERE i.scope_id=? AND f.frozen=1 AND (i.state IN (?,?,?,?,?,?,?,?) OR (i.state=? AND i.submission_claimed_at IS NOT NULL) OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=i.scope_id AND r.intent_id=i.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0)",
+      this.scopeId,STATES.SUBMITTING,STATES.UNKNOWN,STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,
+      STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED,STATES.FILLED,STATES.CANCELED,STATES.REJECTED);
   }
 
   #tx(operation) {
