@@ -310,6 +310,24 @@ test("expired approvals are excluded from reconciliation and release reservation
  } finally {db.close();}
 });
 
+
+test("unresolved order lookups persist a retry deadline for the Durable Object alarm",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  const deferred=ledger.deferReconciliation({intentId:"intent-1",reason:"ORDER_LOOKUP_NOT_FOUND",now,retryAfterMs:15000});
+  assert.equal(deferred.nextReconcileAt,now+15000);
+  assert.equal(ledger.getNextReconciliationAt(),now+15000);
+  assert.deepEqual(ledger.listReconciliationCandidates({now:now+5000}),[]);
+  const due=ledger.listReconciliationCandidates({now:now+15000});
+  assert.equal(due.length,1);
+  assert.equal(due[0].intentId,"intent-1");
+ } finally {db.close();}
+});
+
 test("append-only event history rejects update and delete",async()=>{
  const {db,ledger}=fixture();
  try {
