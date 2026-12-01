@@ -32,7 +32,8 @@ export async function syncOkxDemoEquitySnapshot({
   }
   const accountSnapshotTimestamp = Number(snapshot.ts);
   if (!Number.isSafeInteger(accountSnapshotTimestamp) || accountSnapshotTimestamp <= 0 ||
-      accountSnapshotTimestamp > observedAt) fail("EQUITY_SNAPSHOT_TIMESTAMP_INVALID");\n  if (observedAt - accountSnapshotTimestamp > maxExchangeSnapshotAgeMs) fail("EQUITY_SNAPSHOT_EXCHANGE_DATA_STALE");
+      accountSnapshotTimestamp > observedAt) fail("EQUITY_SNAPSHOT_TIMESTAMP_INVALID");
+  if (observedAt - accountSnapshotTimestamp > maxExchangeSnapshotAgeMs) fail("EQUITY_SNAPSHOT_EXCHANGE_DATA_STALE");
   const rows = snapshot.balData.filter(row => row && row.ccy === "USDT");
   if (rows.length !== 1 || typeof rows[0].eq !== "string" || !rows[0].eq.trim()) {
     fail("USDT_EQUITY_MISSING_OR_AMBIGUOUS");
