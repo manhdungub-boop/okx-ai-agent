@@ -120,8 +120,8 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
  assert.deepEqual(await instance.approveIntent({intentId:"i",idToken:"verified-test-token",reviewer:"spoofed@example.test"}),{approved:true});
  assert.deepEqual(await instance.rejectIntent({intentId:"i",idToken:"verified-test-token",reviewer:"spoofed@example.test"}),{rejected:true});
- assert.equal(calls.find(x=>x[0]==="approveIntent")[1].reviewer,"owner@example.test");
- assert.equal(calls.find(x=>x[0]==="rejectIntent")[1].reviewer,"owner@example.test");
+ assert.equal(calls.find(x=>x[0]==="approveIntent")[1].reviewer,"verified-subject");
+ assert.equal(calls.find(x=>x[0]==="rejectIntent")[1].reviewer,"verified-subject");
  assert.equal(calls.find(x=>x[0]==="approveIntent")[1].authority.capability,"trusted-reviewer-boundary");
  assert.deepEqual(await instance.claimSubmission({intentId:"i"}),{claimed:true});
  assert.equal(await instance.recoverAbandonedSubmissions({now:1}),1);
