@@ -74,7 +74,11 @@ export function createGoogleReviewerAuthenticator({
     return cachedJwks;
   }
 
-  return async function authenticateGoogleReviewer(request) {
+  return async function authenticateGoogleReviewer(request, { expectedNonce } = {}) {
+    // OAuth callback callers must pass the nonce stored in the server-side, single-use transaction.
+    // Existing non-browser internal token-verification callers may omit this context.
+    if (expectedNonce !== undefined &&
+        (typeof expectedNonce !== "string" || !/^[A-Za-z0-9._~-]{16,256}$/.test(expectedNonce))) return null;
     const authorization = request?.headers?.get?.("Authorization");
     if (typeof authorization !== "string" || authorization.length > MAX_TOKEN_CHARS + 7) return null;
     const match = authorization.match(/^Bearer ([A-Za-z0-9_.-]+)$/);
@@ -127,7 +131,8 @@ export function createGoogleReviewerAuthenticator({
         !Number.isFinite(claims.exp) || claims.exp <= now - tolerance ||
         !Number.isFinite(claims.iat) || claims.iat > now + tolerance ||
         claims.exp <= claims.iat ||
-        (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now + tolerance))) return null;
+        (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now + tolerance)) ||
+        (expectedNonce !== undefined && claims.nonce !== expectedNonce)) return null;
 
     return Object.freeze({ subject: claims.sub, roles: Object.freeze(["reviewer"]) });
   };
