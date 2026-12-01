@@ -50,6 +50,33 @@ test("Workers account client reads only Demo balance and account-position-risk e
   assert.equal(typeof client.cancelOrder, "undefined");
 });
 
+
+test("Workers client exposes fixed read-only risk, order and attached-algo reconciliation calls",async()=>{
+ const {calls,client}=createClient(async url=>{
+  const parsed=new URL(url);
+  if(parsed.pathname.endsWith("/account/positions")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",pos:"0"}]);
+  if(parsed.pathname.endsWith("/account/config")) return response([{acctLv:"2",posMode:"net_mode"}]);
+  if(parsed.pathname.endsWith("/account/leverage-info")) return response([{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]);
+  if(parsed.pathname.endsWith("/trade/order")) return response([{instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-1",state:"live",accFillSz:"0",sz:"1"}]);
+  if(parsed.pathname.endsWith("/trade/order-algo")) return response([{instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",state:"effective"}]);
+  throw new Error("UNEXPECTED_ENDPOINT");
+ });
+ assert.equal((await client.getPositions()).data[0].instId,"BTC-USDT-SWAP");
+ assert.equal((await client.getAccountConfig()).data[0].posMode,"net_mode");
+ assert.equal((await client.getLeverageInfo("BTC-USDT-SWAP")).data[0].lever,"2");
+ assert.equal((await client.getOrderByClientId("BTC-USDT-SWAP","demoOrder0001")).data[0].ordId,"order-1");
+ assert.equal((await client.getAlgoOrderByClientId("demoProtect0001")).data[0].state,"effective");
+ assert.deepEqual(calls,[
+  "/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP",
+  "/api/v5/account/config",
+  "/api/v5/account/leverage-info?instId=BTC-USDT-SWAP&mgnMode=isolated",
+  "/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=demoOrder0001",
+  "/api/v5/trade/order-algo?algoClOrdId=demoProtect0001"
+ ]);
+ assert.equal(typeof client.placeOrder,"undefined");
+ assert.equal(typeof client.cancelOrder,"undefined");
+});
+
 test("Workers account client rejects Live mode, invalid responses and non-JSON payloads", async () => {
   const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
   assert.throws(() => createOkxDemoWorkerAccountClient({
