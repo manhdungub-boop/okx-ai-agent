@@ -91,7 +91,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const { sessionSecret, ...safeInput } = input;
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
-    #storageTransaction(callback) {
+    #storageTransaction(callback, cleanupNow = Date.now()) {
       const storage = this.ctx?.storage;
       if (!storage?.sql || typeof storage.sql.exec !== "function" ||
           typeof storage.transactionSync !== "function") {
@@ -116,7 +116,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_okx_demo_oauth_transactions_expires_at ON okx_demo_oauth_transactions(expires_at)");
       storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_okx_demo_reviewer_sessions_absolute_expires_at ON okx_demo_reviewer_sessions(absolute_expires_at)");
       return storage.transactionSync(() => {
-        const now = Date.now();
+        const now = cleanupNow;
         // Bound cleanup work on every storage transaction; never prune a live transaction
         // or a session before its absolute expiry (idle expiry alone is not sufficient).
         storage.sql.exec(
@@ -154,7 +154,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           stateHash,cookieHash,nonce,codeVerifier,redirectUri,expiresAt
         );
         return { created: true };
-      });
+      }, now);
     }
     async consumeOAuthTransaction(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -179,7 +179,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           redirectUri: record.redirect_uri,
           expiresAt: record.expires_at
         };
-      });
+      }, now);
     }
     async createReviewerSession(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -204,7 +204,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           sessionHash,subject,createdAt,absoluteExpiresAt,idleExpiresAt
         );
         return { created: true };
-      });
+      }, now);
     }
     async resolveReviewerSession(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -224,7 +224,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           absoluteExpiresAt: record.absolute_expires_at,
           idleExpiresAt: record.idle_expires_at
         };
-      });
+      }, now);
     }
     async touchReviewerSession(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -252,7 +252,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           absoluteExpiresAt: record.absolute_expires_at,
           idleExpiresAt: nextIdleExpiresAt
         };
-      });
+      }, now);
     }
     async revokeReviewerSession(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -269,7 +269,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           sql.exec("UPDATE okx_demo_reviewer_sessions SET revoked_at = ? WHERE session_hash = ?",now,sessionHash);
         }
         return { revoked: true };
-      });
+      }, now);
     }
     async claimSubmission(input) { const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
     async recordSubmissionOutcome(input) { const result=await this.ledger.recordSubmissionOutcome(input); await this.#scheduleAlarm(); return result; }
