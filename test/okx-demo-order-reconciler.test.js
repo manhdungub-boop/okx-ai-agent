@@ -171,21 +171,22 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
  assert.equal(observation.accountSnapshotAt,now-1500);
 });
 
-test("terminal flat position is reconciled from matching read-only position history",async()=>{
+test("unattributed positions-history row cannot prove this intent's position is flat",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
- const history=[{instId:proposal.instrumentId,posSide:"long",mgnMode:"isolated",
-  pos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+ const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"net",direction:"long",
+  mgnMode:"isolated",type:"2",openMaxPos:"1",closeTotalPos:"1",
+  cTime:String(now-1500),uTime:String(now-500)}];
  const {reconciler,calls}=setup({order,history,state:riskState()});
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
  const observation=calls.recorded[0].observation;
  assert.equal(observation.state,"CANCELED");
  assert.equal(observation.positionNotionalUsdt,0);
- assert.equal(observation.positionReconciled,true);
- assert.equal(observation.reconciledFilledNotionalUsdt,5);
+ assert.equal(observation.positionReconciled,false);
+ assert.equal(observation.reconciledFilledNotionalUsdt,0);
  assert.equal(observation.protectionVerified,false);
- assert.equal(calls.historyLookups,1);
+ assert.equal(calls.historyLookups,0);
  assert.equal(calls.frozen.length,0);
 });
 
