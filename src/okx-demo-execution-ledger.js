@@ -209,6 +209,24 @@ export class OkxDemoExecutionLedger {
     });
   }
 
+  rejectIntent({ intentId, fingerprint, confirmationPhrase, reviewer, now = this.clock() } = {}) {
+    if (!text(intentId) || !text(reviewer) || !integer(now) ||
+        !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_REJECTION_REQUEST");
+    return this.#tx(sql => {
+      this.#expireDue(sql, now);
+      const row = this.#intent(sql,intentId);
+      if (!row) fail("INTENT_NOT_FOUND");
+      if (row.state === STATES.EXPIRED) return Object.freeze({rejected:false,reason:"APPROVAL_EXPIRED",intentId});
+      if (row.state !== STATES.AWAITING_APPROVAL && row.state !== STATES.APPROVED) fail("INTENT_NOT_REJECTABLE");
+      if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
+      if (row.fingerprint !== fingerprint || confirmationPhrase !== "REJECT " + intentId) fail("REJECTION_FINGERPRINT_OR_PHRASE_MISMATCH");
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,reviewer=?,approved_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
+        STATES.REJECTED,reviewer,now,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,now);
+      this.#event(sql,{intentId,type:"REJECTED",now,actor:reviewer,fingerprint,details:{reason:"human_reviewer_rejected"}});
+      return Object.freeze({rejected:true,intentId,reviewer,rejectedAt:now});
+    });
+  }
+
   claimSubmission({ intentId, fingerprint, reconciledState, policy, now = this.clock() } = {}) {
     if (!text(intentId) || !/^[a-f0-9]{64}$/.test(fingerprint || "") || !integer(now) ||
         !reconciledState || !policy || !integer(reconciledState.observedAt) ||
