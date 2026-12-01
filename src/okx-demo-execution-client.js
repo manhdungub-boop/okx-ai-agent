@@ -99,7 +99,6 @@ export function createOkxDemoExecutionClient({
 
     const controller = new AbortController();
     let timer;
-    let postStarted = false;
     try {
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => {
@@ -108,7 +107,6 @@ export function createOkxDemoExecutionClient({
         }, timeoutMs);
       });
       const operation = (async () => {
-        postStarted = true;
         const response = await fetchImpl(API_BASE + ORDER_PATH, {
           method:"POST",headers:signed.headers,body:signed.body,
           redirect:"error",signal:controller.signal
@@ -138,10 +136,10 @@ export function createOkxDemoExecutionClient({
       // Once fetch has started, any timeout, disconnect, malformed response, or
       // body-read failure is ambiguous. Never send a second POST automatically.
       await ledger.recordSubmissionOutcome({
-        intentId,outcome:postStarted ? "UNKNOWN" : "REJECTED",now:clock()
+        intentId,outcome:"UNKNOWN",now:clock()
       });
       return Object.freeze({
-        submitted:false,status:postStarted ? "UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION" : "LOCAL_EXECUTION_REJECTED",
+        submitted:false,status:"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION",
         intentId
       });
     } finally {
