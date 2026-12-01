@@ -473,8 +473,9 @@ test("does not clear a scope freeze while another terminal intent still owns an 
   for(const [id,value] of [["intent-a",a],["intent-b",b]]){
    ledger.approveIntent({intentId:id,fingerprint:value.result.fingerprint,confirmationPhrase:"APPROVE "+id,reviewer:"reviewer",authority,now});
    ledger.claimSubmission({intentId:id,fingerprint:value.result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
-   ledger.recordSubmissionOutcome({intentId:id,outcome:"UNKNOWN",now});
   }
+  ledger.recordSubmissionOutcome({intentId:"intent-a",outcome:"UNKNOWN",now});
+  ledger.recordSubmissionOutcome({intentId:"intent-b",outcome:"UNKNOWN",now});
   const rejected=id=>({verified:true,state:"REJECTED",clOrdId:id==="intent-a"?"cl-a":"cl-b",
    observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,
    filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,
