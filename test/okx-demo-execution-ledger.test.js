@@ -293,10 +293,26 @@ test("submission cannot loosen the risk policy after approval",async()=>{
    intentId:"intent-1",fingerprint:result.fingerprint,
    reconciledState:{observedAt:now,openPositions:[]},
    policy:{...policy,maxAggregateExposureUsdt:100},now
-  }),/RISK_POLICY_LOOSENED/);
+  }),/RISK_POLICY_CHANGED_AFTER_APPROVAL/);
  } finally {db.close();}
 });
 
+
+
+test("any approved risk-policy field change invalidates the one-time approval",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,
+   confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  assert.throws(()=>ledger.claimSubmission({
+   intentId:"intent-1",fingerprint:result.fingerprint,
+   reconciledState:{observedAt:now,openPositions:[]},
+   policy:{...policy,maxDailyLossUsdt:1},now
+  }),/RISK_POLICY_CHANGED_AFTER_APPROVAL/);
+  assert.equal(ledger.getIntent("intent-1").state,S.APPROVED);
+ } finally {db.close();}
+});
 
 test("rejects stale position snapshots and regressing cumulative fills",async()=>{
  const {db,ledger}=fixture();
