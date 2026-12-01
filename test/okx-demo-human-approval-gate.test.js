@@ -41,7 +41,7 @@ test("only verified reviewer principal can reject and release a pending intent",
 
 test("rejects malformed approval request before authentication",async()=>{
  let called=false;
- const gate=createOkxDemoHumanApprovalGate({authenticateRequest:async()=>{called=true;return null;},ledger:{approveIntent(){}},clock:()=>1});
+ const gate=createOkxDemoHumanApprovalGate({authenticateRequest:async()=>{called=true;return null;},ledger:{approveIntent(){},rejectIntent(){}},clock:()=>1});
  await assert.rejects(()=>gate.approve({request:{},intentId:"intent-1",fingerprint:"bad",confirmationPhrase:"APPROVE intent-1"}),/INVALID_HUMAN_APPROVAL_REQUEST/);
  assert.equal(called,false);
 });
