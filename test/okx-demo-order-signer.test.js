@@ -22,6 +22,23 @@ const order = {
   }]
 };
 const body = JSON.stringify(order);
+const instrument = {
+  instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",
+  ctVal:"0.0001",ctValCcy:"BTC",settleCcy:"USDT",
+  lotSz:"1",minSz:"1",tickSz:"0.1"
+};
+const validationFor = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => ({
+  proposal:{
+    instrumentId:value.instId,direction:value.side==="buy"?"long":"short",
+    contracts:value.sz,entryPrice:value.px,markPrice:value.px,
+    stopLossPrice:value.attachAlgoOrds?.[0]?.slTriggerPx,
+    takeProfitPrice:value.attachAlgoOrds?.[0]?.tpTriggerPx,
+    clientOrderId:value.clOrdId,
+    attachAlgoClientOrderId:value.attachAlgoOrds?.[0]?.attachAlgoClOrdId,
+    marginMode:value.tdMode,orderType:value.ordType
+  },
+  instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt
+});
 const config = {
   mode: "demo",
   writeEnabled: true,
@@ -32,13 +49,14 @@ const config = {
   clock: () => Date.parse("2026-12-01T00:00:00.000Z")
 };
 const signer = () => createOkxDemoOrderSigner(config);
-const sign = value => signer().signOrder({
-  method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(value)
+const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25) => signer().signOrder({
+  method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
+  ...validationFor(value,instrumentMetadata,maxNotionalUsdt)
 });
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
   const result = await signer().signOrder({
-    method: "POST", path: "/api/v5/trade/order", body
+    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)
   });
   const timestamp = "2026-12-01T00:00:00.000Z";
   const expected = createHmac("sha256", config.secretKey)
@@ -82,7 +100,7 @@ test("rejects zero sizes while preserving tiny positive decimal strings", async 
   for (const sz of ["0", "0.0", "0.000"]) {
     await assert.rejects(sign({ ...order, sz }), /BODY_NOT_ALLOWED/);
   }
-  await assert.doesNotReject(sign({ ...order, sz: "0.00000001" }));
+  await assert.doesNotReject(sign({ ...order, sz:"0.00000001" },{...instrument,lotSz:"0.00000001",minSz:"0.00000001"}));
 });
 
 test("rejects non-string identifiers and decimal fields before regex validation", async () => {
@@ -117,6 +135,20 @@ test("rejects zero-valued order and protection prices while preserving tiny posi
       slTriggerPx: "0.00000002"
     }]
   }));
+});
+
+
+test("signer independently enforces builder increments, price ordering, notional cap and body binding",async()=>{
+ await assert.rejects(sign(order,{...instrument,lotSz:"2",minSz:"2"}),/BELOW_MINIMUM_CONTRACT_SIZE|CONTRACT_SIZE_STEP_INVALID/);
+ await assert.rejects(sign(order,instrument,1),/NOTIONAL_LIMIT_EXCEEDED/);
+ await assert.rejects(sign({...order,px:"50000.05"}),/PRICE_TICK_INVALID|ORDER_BUILDER_MISMATCH/);
+ await assert.rejects(sign({...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"48000.0"}]}),/LONG_PROTECTIVE_PRICE_ORDER_INVALID|ORDER_BUILDER_MISMATCH/);
+ const mismatched=validationFor(order);mismatched.proposal.entryPrice="51000.0";
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,...mismatched}),/ORDER_BUILDER_MISMATCH/);
+});
+
+test("refuses to sign without builder validation context",async()=>{
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body}),/BUILDER_CONTEXT_REQUIRED/);
 });
 
 test("rejects malformed attached protection and duplicate client identifiers", async () => {
