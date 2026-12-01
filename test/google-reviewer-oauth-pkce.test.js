@@ -68,6 +68,39 @@ test("Google token exchange rejects non-success status and non-JSON content type
   }), /GOOGLE_TOKEN_EXCHANGE_FAILED/);
 });
 
+test("Google token exchange cancels rejected response bodies", async () => {
+  let canceled = false;
+  const body = new ReadableStream({
+    cancel() { canceled = true; }
+  });
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret",
+    fetchImpl: async () => new Response(body, {
+      status: 401, headers: { "content-type": "text/plain" }
+    })
+  }), /GOOGLE_TOKEN_EXCHANGE_FAILED/);
+  assert.equal(canceled, true);
+});
+
+test("Google token exchange deadline covers a stalled response body", async () => {
+  let canceled = false;
+  const body = new ReadableStream({
+    start() {},
+    cancel() { canceled = true; }
+  });
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret", timeoutMs: 10,
+    fetchImpl: async () => new Response(body, {
+      status: 200, headers: { "content-type": "application/json" }
+    })
+  }), /GOOGLE_TOKEN_EXCHANGE_FAILED/);
+  assert.equal(canceled, true);
+});
+
 test("Google token exchange rejects malformed and oversized JSON without exposing response content", async () => {
   const base = {
     code: "code", verifier: "v".repeat(43),
@@ -81,9 +114,9 @@ test("Google token exchange rejects malformed and oversized JSON without exposin
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && !error.message.includes("secret"));
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, maxResponseBytes: 64,
-    fetchImpl: async () => new Response(JSON.stringify({ payload: "x".repeat(200) }), {
-      status: 200, headers: { "content-type": "application/json" }
-    })
+    fetchImpl: async () => new Response(JSON.stringify({
+      id_token: "valid-token", padding: "x".repeat(200)
+    }), { status: 200, headers: { "content-type": "application/json" } })
   }), /GOOGLE_TOKEN_EXCHANGE_FAILED/);
 });
 
@@ -93,12 +126,14 @@ test("Google token exchange rejects redirects, timeouts and network errors with 
     redirectUri: "https://preview.example.test/auth/google/callback",
     clientId: "client", clientSecret: "secret"
   };
+  let observedRedirect;
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, fetchImpl: async (_url, init) => {
-      assert.equal(init.redirect, "error");
+      observedRedirect = init.redirect;
       throw new TypeError("redirect blocked with secret response");
     }
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED");
+  assert.equal(observedRedirect, "error");
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, timeoutMs: 1,
     fetchImpl: async (_url, init) => new Promise((resolve, reject) => {
