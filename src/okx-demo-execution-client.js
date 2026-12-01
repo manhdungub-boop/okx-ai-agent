@@ -88,9 +88,6 @@ export function createOkxDemoExecutionClient({
           clientOrderId:proposal.clientOrderId,attachAlgoClientOrderId:proposal.algoClientOrderId,
           marginMode:proposal.marginMode,orderType:proposal.orderType
         },
-        instrument:proposal.instrumentMetadata,
-        positionMode:proposal.positionMode,
-        maxNotionalUsdt:approvedPolicy.maxPositionNotionalUsdt,
         authority:signerAuthority
       });
       if (!signed || signed.mode !== "demo" || signed.writeEnabled !== true ||
