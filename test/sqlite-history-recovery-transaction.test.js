@@ -98,10 +98,10 @@ test("fill recovery counts newly appended events above and below the persisted c
 
 test("legacy attestations without exact recovered row counts fail closed on idempotent replay",()=>{
  const f=fixture();try{
-  f.commit();
   const db=new DatabaseSyncRef(f.directory+"/ledger.sqlite");
-  db.prepare("UPDATE demo_history_recovery_attestations SET recovered_rows=NULL WHERE idempotency_key=?")
-    .run("recovery-approval-0001");
+  db.prepare("INSERT INTO demo_history_recovery_attestations (attestation_id,ticket_id,stream_key,account_scope,payload_fingerprint,evidence_sha256,from_bill_id_exclusive,to_bill_id_inclusive,row_count,reviewer_subject,committed_at,idempotency_key,recovered_rows) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)")
+   .run("legacy-attestation-0001","recovery-ticket-0001",streamKey,"demo-account-scope-01",fingerprint,
+    "b".repeat(64),"100","102",2,principal.subject,39,"recovery-approval-0001");
   db.close();
   assert.throws(()=>f.commit(),/RECOVERY_REPLAY_LEGACY_COUNTS_UNAVAILABLE/);
  }finally{f.close();}
