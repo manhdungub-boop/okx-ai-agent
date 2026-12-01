@@ -15,11 +15,12 @@ const riskState=(overrides={})=>({
  accountSnapshotTimestamp:now,openPositions:[],positionRisk:[],...overrides
 });
 function setup({order,algo=[],state=riskState(),orderRows=[order]}={}){
- const calls={risk:0,recorded:[],frozen:[]};
+ const calls={risk:0,recorded:[],frozen:[],deferred:[]};
  const ledger={
   async getIntent(){return {intent_id:"intent-1",state:"UNKNOWN",proposal};},
   async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",state:input.observation.state,scopeFrozen:false};},
-  async freezeScope(input){calls.frozen.push(input);return {frozen:true};}
+  async freezeScope(input){calls.frozen.push(input);return {frozen:true};},
+  async deferReconciliation(input){calls.deferred.push(input);return {nextReconcileAt:input.now+input.retryAfterMs};}
  };
  const accountClient={
   async getOrderByClientId(instId,clOrdId){assert.equal(instId,proposal.instrumentId);assert.equal(clOrdId,proposal.clientOrderId);return tagged(orderRows);},
@@ -95,6 +96,8 @@ test("one missing order lookup remains UNKNOWN and does not release the reservat
  assert.equal(result.status,"ORDER_NOT_FOUND_UNRESOLVED");
  assert.equal(calls.recorded.length,0);
  assert.equal(calls.frozen.length,0);
+ assert.equal(calls.deferred.length,1);
+ assert.equal(calls.deferred[0].reason,"ORDER_LOOKUP_NOT_FOUND");
  assert.equal(calls.risk,0);
 });
 
