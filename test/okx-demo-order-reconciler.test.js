@@ -93,6 +93,23 @@ test("partial fill without active protection is recorded for fail-closed freeze"
 });
 
 
+
+test("position snapshot predating exchange order update cannot reconcile a fill",async()=>{
+ const order={...filledOrder,cTime:String(now-2000),uTime:String(now-1000)};
+ const {reconciler,calls}=setup({order,algo:[liveAlgo],state:riskState({
+  accountSnapshotTimestamp:now-1500,
+  openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:5.2,marginUsdt:2.6}],
+  positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:1}]
+ })});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ const observation=calls.recorded[0].observation;
+ assert.equal(observation.positionReconciled,false);
+ assert.equal(observation.reconciledFilledNotionalUsdt,0);
+ assert.equal(observation.exchangeOrderUpdatedAt,now-1000);
+ assert.equal(observation.accountSnapshotAt,now-1500);
+});
+
 test("terminal flat position is reconciled from matching read-only position history",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
