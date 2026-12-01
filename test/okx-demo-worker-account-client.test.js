@@ -77,6 +77,46 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
  assert.equal(typeof client.cancelOrder,"undefined");
 });
 
+
+test("Workers account client imports validated Demo fills and funding history through fixed GET endpoints",async()=>{
+ const {calls,client}=createClient(async url=>{
+  const parsed=new URL(url);
+  if(parsed.pathname==="/api/v5/trade/fills-history")return response([{
+   instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"9001",tradeId:"trade-1",
+   fillTime:"1800000000000",fillPnl:"-1.25",fee:"-0.05",feeCcy:"USDT",posSide:"net",subType:"1"
+  }]);
+  if(parsed.pathname==="/api/v5/account/bills-archive")return response([{
+   instType:"SWAP",instId:"ETH-USDT-SWAP",billId:"8001",type:"8",ccy:"USDT",
+   mgnMode:"isolated",subType:"173",ts:"1800000000000",balChg:"-0.02",pnl:"-0.02"
+  }]);
+  throw new Error("UNEXPECTED_HISTORY_ENDPOINT");
+ });
+ const fills=await client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"9002",limit:100});
+ const funding=await client.getFundingBillsHistory({instId:"ETH-USDT-SWAP",after:"8002",limit:50});
+ assert.equal(fills.source,"OKX_DEMO_PRIVATE_REST");
+ assert.equal(fills.readOnly,true);
+ assert.equal(fills.data[0].billId,"9001");
+ assert.equal(funding.data[0].subType,"173");
+ assert.deepEqual(calls,[
+  "/api/v5/trade/fills-history?instType=SWAP&instId=BTC-USDT-SWAP&limit=100&after=9002",
+  "/api/v5/account/bills-archive?instType=SWAP&instId=ETH-USDT-SWAP&ccy=USDT&mgnMode=isolated&ctType=linear&type=8&limit=50&after=8002"
+ ]);
+});
+
+test("Workers account client rejects malformed fills and funding history records",async()=>{
+ const badFill=createClient(async()=>response([{
+  instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"bad",tradeId:"trade-1",
+  fillTime:"1800000000000",fillPnl:"-1",fee:"-0.1",feeCcy:"USDT",posSide:"net",subType:"1"
+ }]));
+ await assert.rejects(()=>badFill.client.getFillsHistory({instId:"BTC-USDT-SWAP"}),/OKX_DEMO_FILL_HISTORY_INVALID/);
+ const badFunding=createClient(async()=>response([{
+  instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"9001",type:"8",ccy:"USDT",
+  mgnMode:"isolated",subType:"173",ts:"1800000000000",balChg:"0.02",pnl:"0.02"
+ }]));
+ await assert.rejects(()=>badFunding.client.getFundingBillsHistory({instId:"BTC-USDT-SWAP"}),/OKX_DEMO_FUNDING_SIGN_MISMATCH/);
+ await assert.rejects(()=>badFill.client.getFillsHistory({instId:"BTC-USDT-SWAP",after:"bad"}),/INVALID_HISTORY_CURSOR/);
+});
+
 test("Workers account client rejects Live mode, invalid responses and non-JSON payloads", async () => {
   const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
   assert.throws(() => createOkxDemoWorkerAccountClient({
