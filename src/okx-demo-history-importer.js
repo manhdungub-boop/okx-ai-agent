@@ -87,7 +87,7 @@ export async function syncOkxDemoPnlHistory({
         });
         const committed = await commitOkxDemoPnlImportPage({
           streamKey, page: pageEnvelope, ledger,
-          cursorBillId, complete, committedAt: clock()
+          cursorBillId, complete, committedAt: clock(),\n          baselineHighWaterBillId: checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId
         });
         pagesThisRun += 1;
         appendedThisRun += committed.appended;
