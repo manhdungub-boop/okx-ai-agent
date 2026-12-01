@@ -20,6 +20,7 @@ const RESERVED = Object.freeze([
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
+const positiveDecimalString = value => typeof value === "string" && /^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(value) && /[1-9]/.test(value);
 const moneyUnits = value => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
   const units = Math.round(value * 100000000);
@@ -132,7 +133,7 @@ export class OkxDemoExecutionLedger {
     if (canonical.mode !== "demo" || canonical.product !== "SWAP" || canonical.marginMode !== "isolated" ||
         canonical.orderType !== "limit" || canonical.accountScopeId !== this.scopeId ||
         !text(canonical.instrumentId) || !text(canonical.clientOrderId) ||
-        !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt) ||
+        !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt) || !positiveDecimalString(canonical.contractValue) ||
         !["long","short"].includes(canonical.direction) || !["net_mode","long_short_mode"].includes(canonical.positionMode) ||
         canonical.posSide !== (canonical.positionMode === "net_mode" ? "net" : canonical.direction) ||
         !text(canonical.orderBodyJson)) fail("INVALID_DEMO_PROPOSAL");
