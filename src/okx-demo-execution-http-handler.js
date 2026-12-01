@@ -1,6 +1,7 @@
 const JSON_HEADERS = Object.freeze({
   "content-type":"application/json; charset=utf-8",
   "cache-control":"no-store, max-age=0",
+  "pragma":"no-cache",
   "x-content-type-options":"nosniff",
   "referrer-policy":"no-referrer"
 });
