@@ -30,7 +30,7 @@ function fixture({ session = {
     async touchReviewerSession(input) {
       calls.push(["touch", input]);
       if (fail) throw new Error("storage secret detail");
-      return session ? { ...session, idleExpiresAt: Math.min(input.idleExpiresAt, session.absoluteExpiresAt) } : null;
+      return session ? { ...session, idleExpiresAt: Math.min(NOW + 30 * 60 * 1000, session.absoluteExpiresAt) } : null;
     }
   };
   const authenticate = createGoogleReviewerSessionAuthenticator({
