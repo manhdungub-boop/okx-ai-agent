@@ -28,7 +28,7 @@ const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1
  const body={instId:instrumentId,tdMode:"isolated",clOrdId:clientOrderId,side:"buy",ordType:"limit",px:"20000",sz:"1",
   attachAlgoOrds:[{attachAlgoClOrdId:algoClientOrderId,tpTriggerPx:"22000",tpTriggerPxType:"mark",tpOrdPx:"-1",slTriggerPx:"19000",slTriggerPxType:"mark",slOrdPx:"-1"}]};
  return {mode:"demo",product:"SWAP",marginMode:"isolated",orderType:"limit",direction:"long",
-  accountScopeId:"demo-account-scope-1",instrumentId,notionalUsdt,clientOrderId,algoClientOrderId,positionMode:"net_mode",posSide:"net",
+  accountScopeId:"demo-account-scope-1",instrumentId,notionalUsdt,contractValue:"0.0001",clientOrderId,algoClientOrderId,positionMode:"net_mode",posSide:"net",
   side:"long",sz:"1",px:"20000",tpTriggerPx:"22000",slTriggerPx:"19000",triggerPxType:"mark",
   orderBodyJson:JSON.stringify(body)};
 };
