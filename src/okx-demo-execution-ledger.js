@@ -793,8 +793,11 @@ export class OkxDemoExecutionLedger {
       const pages=current.pages_committed+1,rowsCommitted=current.rows_committed+records.length;
       const cycleMax=current.cycle_max_bill_id??ids[0]??state.targetHighWaterBillId;
       const lastSuccessful=status==="COMPLETE"?cycleMax:current.last_successful_high_water_bill_id;
+      // Freshness is anchored to the cycle's head observation, not its final page commit.
+      // A long/resumed scan must not make old coverage appear newly observed.
+      const freshnessAt=status==="COMPLETE"?current.cycle_started_at:committedAt;
       sql.exec("UPDATE okx_demo_incremental_refresh_state SET last_successful_high_water_bill_id=?,in_progress_after_bill_id=?,cycle_max_bill_id=?,status=?,updated_at=?,pages_committed=?,rows_committed=? WHERE scope_id=? AND stream_key=?",
-        lastSuccessful,status==="COMPLETE"?null:oldest,cycleMax,status,committedAt,pages,rowsCommitted,this.scopeId,streamKey);
+        lastSuccessful,status==="COMPLETE"?null:oldest,cycleMax,status,freshnessAt,pages,rowsCommitted,this.scopeId,streamKey);
       sql.exec("INSERT INTO okx_demo_incremental_refresh_audit(scope_id,stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed) VALUES(?,?,?,?,?,?,?,?,?)",
         this.scopeId,streamKey,oldest,state.targetHighWaterBillId,status,committedAt,records.length,pages,rowsCommitted);
       if(status==="COMPLETE") sql.exec("UPDATE okx_demo_strategy_import_streams SET updated_at=? WHERE scope_id=? AND stream_key=?",committedAt,this.scopeId,streamKey);
