@@ -85,6 +85,23 @@ test("acknowledged unfilled parent remains reserved without false TP/SL failure"
  assert.equal(calls.frozen.length,0);
 });
 
+test("reconciles a partially reduced same-side position when the remaining quantity stays protected",async()=>{
+ const {reconciler,calls}=setup({
+  order:filledOrder,algo:[{...liveAlgo,sz:"0.5"}],
+  state:riskState({
+   openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:2.6,marginUsdt:1.3}],
+   positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:"0.5"}]
+  })
+ });
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ const observation=calls.recorded[0].observation;
+ assert.equal(observation.positionReconciled,true);
+ assert.equal(observation.protectionVerified,true);
+ assert.equal(observation.reconciledFilledNotionalUsdt,observation.cumulativeFilledNotionalUsdt);
+ assert.equal(observation.positionNotionalUsdt,2.6);
+ assert.equal(calls.frozen.length,0);
+});
 test("partial fill without active protection is recorded for fail-closed freeze",async()=>{
  const order={...liveOrder,accFillSz:"0.4",avgPx:"50000",state:"partially_filled"};
  const {reconciler,calls}=setup({

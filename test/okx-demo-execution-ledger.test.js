@@ -57,6 +57,17 @@ test("persists immutable Demo intent, approval, and one-time submission claim",a
  } finally {db.close();}
 });
 
+test("rechecks approval expiry against the ledger clock after async fingerprinting",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  ledger.clock=()=>now+1000;
+  await assert.rejects(()=>ledger.createIntent({
+   intentId:"late-intent",proposal:proposal(),riskDecision:risk(),now,expiresAt:now+500
+  }),/EXECUTION_INTENT_EXPIRED/);
+  assert.equal(ledger.getIntent("late-intent"),null);
+ } finally {db.close();}
+});
+
 test("reserves aggregate exposure and instrument slots before approval",async()=>{
  const {db,ledger,authority}=fixture();
  try {
@@ -75,6 +86,34 @@ test("submission claim rechecks aggregate positions plus other active reservatio
   assert.throws(()=>ledger.claimSubmission({intentId:"first",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[{instrumentId:"SOL-USDT-SWAP",notionalUsdt:15}]},policy:{...policy,maxAggregateExposureUsdt:50},now}),/AGGREGATE_EXPOSURE_LIMIT/);
   assert.equal(ledger.getIntent("first").state,S.APPROVED);
   assert.equal(ledger.getIntent("second").state,S.AWAITING_APPROVAL);
+ } finally {db.close();}
+});
+
+test("submission claim rejects snapshots older than a committed position reconciliation",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const first=await prepared(ledger,{intentId:"first",instrumentId:"BTC-USDT-SWAP",clientOrderId:"cl-first",algoClientOrderId:"algo-first"});
+  const second=await prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-second",algoClientOrderId:"algo-second"});
+  ledger.approveIntent({intentId:"first",fingerprint:first.result.fingerprint,confirmationPhrase:"APPROVE first",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"first",fingerprint:first.result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"first",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-first",now:now+500});
+  ledger.recordReconciliation({intentId:"first",now:now+3000,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-first",observedAt:now+2000,
+   exchangeOrderUpdatedAt:now+2000,accountSnapshotAt:now+2000,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,
+   reconciledFilledNotionalUsdt:20,positionReconciled:true,protectionVerified:true,parentTerminal:true
+  }});
+  ledger.approveIntent({intentId:"second",fingerprint:second.result.fingerprint,confirmationPhrase:"APPROVE second",reviewer:"reviewer",authority,now:now+3000});
+  assert.throws(()=>ledger.claimSubmission({
+   intentId:"second",fingerprint:second.result.fingerprint,
+   reconciledState:{observedAt:now+1000,openPositions:[]},policy,now:now+3000
+  }),/RISK_SNAPSHOT_PRECEDES_LEDGER_RECONCILIATION/);
+  const fresh=ledger.claimSubmission({
+   intentId:"second",fingerprint:second.result.fingerprint,
+   reconciledState:{observedAt:now+3000,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:20}]},
+   policy,now:now+3000
+  });
+  assert.equal(fresh.claimed,true);
  } finally {db.close();}
 });
 
@@ -139,6 +178,7 @@ test("position reconciliation cannot use a snapshot taken before the fill observ
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  assert.equal(ledger.getNextReconciliationAt(),now+15000);
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   assert.throws(()=>ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,exchangeOrderUpdatedAt:now,accountSnapshotAt:now-1,
@@ -423,6 +463,66 @@ test("freeze-owning terminal intent stays scheduled until other reservations exp
   assert.deepEqual(ledger.getFreeze(),{frozen:false,reason:null});
   assert.equal(ledger.getNextReconciliationAt(),null);
  } finally {db.close();}
+});
+
+test("does not clear a scope freeze while another terminal intent still owns an unresolved failure",async()=>{
+ const {db,ledger,authority}=fixture();
+ try{
+  const a=await prepared(ledger,{intentId:"intent-a",clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
+  const b=await prepared(ledger,{intentId:"intent-b",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-b",algoClientOrderId:"algo-b"});
+  for(const [id,value] of [["intent-a",a],["intent-b",b]]){
+   ledger.approveIntent({intentId:id,fingerprint:value.result.fingerprint,confirmationPhrase:"APPROVE "+id,reviewer:"reviewer",authority,now});
+   ledger.claimSubmission({intentId:id,fingerprint:value.result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  }
+  ledger.recordSubmissionOutcome({intentId:"intent-a",outcome:"UNKNOWN",now});
+  ledger.recordSubmissionOutcome({intentId:"intent-b",outcome:"UNKNOWN",now});
+  const rejected=id=>({verified:true,state:"REJECTED",clOrdId:id==="intent-a"?"cl-a":"cl-b",
+   observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,
+   filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,positionReconciled:true,
+   protectionVerified:false,parentTerminal:true});
+  ledger.recordReconciliation({intentId:"intent-a",observation:rejected("intent-a"),now:now+1000});
+  assert.equal(ledger.getIntent("intent-a").state,S.REJECTED);
+  assert.equal(ledger.getFreeze().frozen,true);
+  ledger.recordReconciliation({intentId:"intent-b",observation:rejected("intent-b"),now:now+1000});
+  assert.deepEqual(ledger.getFreeze(),{frozen:false,reason:null});
+ }finally{db.close();}
+});
+
+test("schedules a null-deadline terminal position for immediate alarm recovery",async()=>{
+ const {db,ledger,authority}=fixture();
+ try{
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"ord-1",now});
+  ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,
+   accountSnapshotAt:now+1000,filledSize:"1",cumulativeFilledNotionalUsdt:20,
+   remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,
+   positionReconciled:true,protectionVerified:true,parentTerminal:true
+  }});
+  db.prepare("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=?").run("intent-1");
+  assert.equal(ledger.getNextReconciliationAt(),now);
+  assert.equal(ledger.listReconciliationCandidates({now}).some(x=>x.intentId==="intent-1"),true);
+ }finally{db.close();}
+});
+
+test("does not keep an alarm for a flat terminal intent without a freeze owner",async()=>{
+ const {db,ledger,authority}=fixture();
+ try{
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"ACKNOWLEDGED",exchangeOrderId:"ord-1",now});
+  ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"REJECTED",clOrdId:"cl-1",observedAt:now+1000,exchangeOrderUpdatedAt:now+1000,
+   accountSnapshotAt:now+1000,filledSize:"0",cumulativeFilledNotionalUsdt:0,
+   remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,
+   positionReconciled:true,protectionVerified:false,parentTerminal:true
+  }});
+  assert.equal(ledger.getNextReconciliationAt(),null);
+ }finally{db.close();}
 });
 
 test("keeps terminal filled positions under monitoring and freezes if protection later disappears",async()=>{

@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createOkxDemoDurableApprovalGate } from "../src/okx-demo-durable-approval-gate.js";
 
-const accessToken="test-access-jwt";
-const request=()=>new Request("https://preview.example.test/api/approve",{headers:{"Cf-Access-Jwt-Assertion":accessToken}});
+const idToken="test-google-id-token";
+const request=()=>new Request("https://preview.example.test/api/approve",{headers:{Authorization:"Bearer "+idToken}});
 const intentId="intent-1",fingerprint="a".repeat(64);
-function fixture({principal={subject:"google-sub",reviewer:"manhdungub@gmail.com"},authenticateRequest}={}){
+function fixture({principal={subject:"google-sub",roles:["reviewer"]},authenticateRequest}={}){
  const calls=[];
  const ledger={
   async approveIntent(input){calls.push(["approve",input]);return {approved:true,reviewer:input.reviewer};},
@@ -15,12 +15,12 @@ function fixture({principal={subject:"google-sub",reviewer:"manhdungub@gmail.com
  return {gate,calls};
 }
 
-test("derives reviewer only from verified Access principal and ignores caller reviewer",async()=>{
+test("forwards a verified Google ID token and ignores caller-supplied reviewer identity",async()=>{
  const {gate,calls}=fixture();
  const result=await gate.approve({request:request(),intentId,fingerprint,
   confirmationPhrase:"APPROVE intent-1",reviewer:"attacker@example.test"});
- assert.deepEqual(result,{approved:true,reviewer:"manhdungub@gmail.com"});
- assert.deepEqual(calls,[["approve",{intentId,fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"manhdungub@gmail.com",accessToken}]]);
+ assert.deepEqual(result,{approved:true,reviewer:undefined});
+ assert.deepEqual(calls,[["approve",{intentId,fingerprint,confirmationPhrase:"APPROVE intent-1",idToken}]]);
 });
 
 test("requires a verified principal for both approval and rejection",async()=>{
@@ -44,7 +44,7 @@ test("authentication exceptions and missing request fail closed",async()=>{
 test("durable ledger failures do not report successful approval or rejection",async()=>{
  const gate=createOkxDemoDurableApprovalGate({
   ledger:{async approveIntent(){throw new Error("db");},async rejectIntent(){throw new Error("db");}},
-  authenticateRequest:async()=>({subject:"sub",reviewer:"manhdungub@gmail.com"})
+  authenticateRequest:async()=>({subject:"sub",roles:["reviewer"]})
  });
  assert.deepEqual(await gate.approve({request:request(),intentId,fingerprint,confirmationPhrase:"APPROVE intent-1"}),
   {approved:false,reason:"DURABLE_APPROVAL_FAILED"});

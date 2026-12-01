@@ -27,8 +27,9 @@ export async function runOkxDemoExecutionMonitor({
   }
   try {
    results.push(await reconciler.reconcileIntent(candidate.intentId));
-  } catch {
-   results.push({status:"ATTENTION_REQUIRED",intentId:candidate.intentId});
+  } catch (error) {
+   // Propagate to the Durable Object alarm so it can persist a freeze and retry deadline.
+   throw error;
   }
  }
  const attention=results.some(result=>result?.status==="ATTENTION_REQUIRED");
