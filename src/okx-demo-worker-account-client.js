@@ -94,6 +94,17 @@ export function createOkxDemoWorkerAccountClient({
     }
     return tagged(data);
   }
+  async function getPositionsHistory(instId) {
+    if (!ALLOWED_INSTRUMENTS.has(instId)) fail("INSTRUMENT_NOT_ALLOWED");
+    const data = await get("/api/v5/account/positions-history?instType=SWAP&instId=" + instId + "&limit=100");
+    if (data.some(row => !row || row.instId !== instId ||
+        !["net","long","short"].includes(row.posSide) || row.mgnMode !== "isolated" ||
+        typeof row.pos !== "string" || !/^-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.pos) ||
+        !/^\d{13}$/.test(String(row.cTime)) || !/^\d{13}$/.test(String(row.uTime)))) {
+      fail("OKX_DEMO_POSITION_HISTORY_INVALID");
+    }
+    return tagged(data);
+  }
   async function getAccountConfig() {
     const data = await get(ENDPOINTS.accountConfig);
     if (data.length !== 1 || !data[0] || typeof data[0].acctLv !== "string" ||
@@ -152,6 +163,7 @@ export function createOkxDemoWorkerAccountClient({
       return tagged(data);
     },
     getPositions,
+    getPositionsHistory,
     getAccountConfig,
     getLeverageInfo,
     getOrderByClientId,
