@@ -48,6 +48,26 @@ test("RPC adapter schedules a durable alarm after a submission claim",async()=>{
  assert.ok(alarms[0]>Date.now());
 });
 
+
+test("alarm freezes due intents when Demo credentials are unavailable and applies retry backoff",async()=>{
+ const calls=[],alarms=[];
+ class Base { constructor(){} }
+ class Ledger {
+  constructor(){}
+  listReconciliationCandidates(input){calls.push(["list",input]);return [{intentId:"intent-a"}];}
+  freezeScope(input){calls.push(["freeze",input]);return {frozen:true};}
+  deferReconciliation(input){calls.push(["defer",input]);return {nextReconcileAt:input.now+input.retryAfterMs};}
+  getNextReconciliationAt(){return Date.now()+30000;}
+ }
+ const ctx={storage:{async setAlarm(value){alarms.push(value);},async deleteAlarm(){}}};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc(ctx,{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm"});
+ await instance.alarm();
+ assert.equal(calls.some(x=>x[0]==="freeze"&&x[1].reason==="MONITOR_FAILED"),true);
+ assert.equal(calls.some(x=>x[0]==="defer"&&x[1].retryAfterMs===30000),true);
+ assert.equal(alarms.length,1);
+});
+
 test("RPC adapter fixes the scope from trusted Worker environment and delegates only ledger methods",async()=>{
  const calls=[];
  class Base { constructor(ctx,env){calls.push(["base",ctx,env]);} }
