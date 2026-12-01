@@ -64,19 +64,31 @@ test("network failure after POST starts records UNKNOWN and never retries",async
  assert.equal(calls.outcomes.length,1);
  assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
 });
-test("local signer failure is rejected before any network request",async()=>{
+test("local signer failure remains UNKNOWN until read-only reconciliation proves no order exists",async()=>{
  const signer={mode:"demo",writeEnabled:true,async signOrder(){throw new Error("signing failed");}};
  const {client,calls}=setup({signerOverride:signer});
  const result=await client.submitApprovedIntent({intentId:"intent-3",fingerprint:"a".repeat(64)});
- assert.equal(result.status,"LOCAL_SIGNING_REJECTED");
+ assert.equal(result.status,"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION");
  assert.equal(calls.requests.length,0);
- assert.equal(calls.outcomes[0].outcome,"REJECTED");
+ assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
 });
+
+test("exchange error response remains UNKNOWN until independent order lookup",async()=>{
+ const {client,calls}=setup({fetchImpl:async()=>({
+  status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
+  async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"1",msg:"exchange rejected",data:[{sCode:"51000",sMsg:"invalid"}]})).buffer;}
+ })});
+ const result=await client.submitApprovedIntent({intentId:"intent-exchange-error",fingerprint:"a".repeat(64)});
+ assert.equal(result.status,"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION");
+ assert.equal(calls.requests.length,1);
+ assert.equal(calls.outcomes.at(-1).outcome,"UNKNOWN");
+});
+
 test("rejects a signer result without the Demo header before network access",async()=>{
  const signer={mode:"demo",writeEnabled:true,async signOrder(){return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers:{...headers,"x-simulated-trading":"0"}};}};
  const {client,calls}=setup({signerOverride:signer});
  const result=await client.submitApprovedIntent({intentId:"intent-4",fingerprint:"a".repeat(64)});
- assert.equal(result.status,"LOCAL_SIGNING_REJECTED");
+ assert.equal(result.status,"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION");
  assert.equal(calls.requests.length,0);
- assert.equal(calls.outcomes[0].outcome,"REJECTED");
+ assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
 });
