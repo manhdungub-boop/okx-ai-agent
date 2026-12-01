@@ -173,6 +173,9 @@ test("bounded storage maintenance prunes expired OAuth transactions and absolute
  const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
  const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-prune",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
  const now=Date.now();
+ await instance.createOAuthTransaction({stateHash:"9".repeat(64),cookieHash:"a".repeat(64),
+  nonce:"nonce-schema-init",codeVerifier:"y".repeat(43),
+  redirectUri:"https://preview.example.test/callback",now,expiresAt:now+300000});
  const expiredHash="1".repeat(64),liveHash="2".repeat(64);
  db.prepare("INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)")
   .run(expiredHash,"3".repeat(64),"nonce-expired","v".repeat(43),"https://preview.example.test/callback",now-1);
