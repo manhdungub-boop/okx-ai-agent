@@ -50,9 +50,12 @@ function mapOrderState(state) {
   if(state==="order_failed") return "REJECTED";
   fail("UNKNOWN_EXCHANGE_ORDER_STATE");
 }
-function protectionMatches(algo,proposal,positionContracts) {
-  if(!algo || !["live","effective"].includes(algo.state) ||
+function protectionMatches(algo,proposal,positionContracts,parentOrder) {
+  const closingSide=parentOrder?.side==="buy"?"sell":parentOrder?.side==="sell"?"buy":null;
+  if(!algo || algo.state!=="live" || !closingSide ||
       algo.instId!==proposal.instrumentId || algo.algoClOrdId!==proposal.algoClientOrderId ||
+      algo.side!==closingSide || algo.posSide!==(parentOrder.posSide??"net") ||
+      algo.tdMode!=="isolated" ||
       typeof algo.tpTriggerPx!=="string" || typeof algo.slTriggerPx!=="string" ||
       !DECIMAL.test(algo.tpTriggerPx) || !DECIMAL.test(algo.slTriggerPx) ||
       compareDecimal(algo.tpTriggerPx,proposal.tpTriggerPx)!==0 ||
@@ -104,7 +107,8 @@ export function createOkxDemoOrderReconciler({
       if(!Number.isSafeInteger(orderCreatedAt)||!Number.isSafeInteger(orderUpdatedAt)||
           orderCreatedAt<=0||orderUpdatedAt<orderCreatedAt||orderUpdatedAt>clock()) fail("ORDER_TIMESTAMPS_INVALID");
       if(order.instId!==proposal.instrumentId||order.clOrdId!==proposal.clientOrderId||
-          order.side!==(proposal.direction==="long"?"buy":"sell")||order.tdMode!=="isolated"||order.ordType!=="limit"||
+          order.side!==(proposal.direction==="long"?"buy":"sell")||
+          order.posSide!==(proposal.posSide??"net")||order.tdMode!=="isolated"||order.ordType!=="limit"||
           compareDecimal(order.sz,proposal.sz)!==0||compareDecimal(order.px,proposal.px)!==0||
           (order.attachAlgoClOrdId && order.attachAlgoClOrdId!==proposal.algoClientOrderId)) {
         fail("EXCHANGE_ORDER_DOES_NOT_MATCH_APPROVED_INTENT");
@@ -129,8 +133,14 @@ export function createOkxDemoOrderReconciler({
       const remainingOrderNotionalUsdt=terminal ? 0 :
         moneyProduct([remainingContracts,proposal.contractValue,proposal.px]);
 
-      const algoResult=await accountClient.getAlgoOrderByClientId(proposal.algoClientOrderId);
-      if(!trusted(algoResult,"OKX_DEMO_PRIVATE_REST")||algoResult.data.length>1) fail("UNTRUSTED_ALGO_LOOKUP");
+      // OKX only generates attached TP/SL after the parent is fully filled.
+      // Do not let an expected missing algo block recording an unfilled or partial order.
+      let algoRows=[];
+      if(state==="FILLED"&&hasFills) {
+        const algoResult=await accountClient.getAlgoOrderByClientId(proposal.algoClientOrderId);
+        if(!trusted(algoResult,"OKX_DEMO_PRIVATE_REST")||algoResult.data.length>1) fail("UNTRUSTED_ALGO_LOOKUP");
+        algoRows=algoResult.data;
+      }
       const riskState=await getRiskState();
       const now=clock();
       if(!riskState||riskState.mode!=="demo"||riskState.readOnly!==true||
@@ -170,16 +180,18 @@ export function createOkxDemoOrderReconciler({
         positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
       }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
-      const algo=algoResult.data[0]||null;
+      const algo=algoRows[0]||null;
       const protectionVerified=hasFills && positionReconciled &&
-        protectionMatches(algo,proposal,positionContracts);
+        protectionMatches(algo,proposal,positionContracts,order);
       const observation={
         verified:true,state,clOrdId:proposal.clientOrderId,observedAt:now,exchangeOrderUpdatedAt:orderUpdatedAt,accountSnapshotAt:riskState.accountSnapshotTimestamp,
         filledSize,cumulativeFilledNotionalUsdt,remainingOrderNotionalUsdt,positionNotionalUsdt,
         reconciledFilledNotionalUsdt,positionReconciled,protectionVerified,parentTerminal:terminal
       };
       const recorded=await ledger.recordReconciliation({intentId,observation,now});
-      return Object.freeze({status:"RECONCILED",intentId,...recorded});
+      const attentionRequired=recorded?.scopeFrozen===true||
+        ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(recorded?.state);
+      return Object.freeze({status:attentionRequired?"ATTENTION_REQUIRED":"RECONCILED",intentId,...recorded});
     } catch (error) {
       await ledger.freezeScope({intentId,reason:"RECONCILIATION_FAILED",now:clock()});
       const code = typeof error?.message === "string" && /^[A-Z0-9_]{1,64}$/.test(error.message)
