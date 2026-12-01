@@ -34,7 +34,8 @@ function createHarness({ failTransactions = false } = {}) {
     }
   };
   class Base { constructor() {} }
-  const Rpc = createOkxDemoExecutionLedgerRpcClass(Base);
+  class LedgerStub { constructor() {} }
+  const Rpc = createOkxDemoExecutionLedgerRpcClass(Base, LedgerStub);
   const instance = new Rpc({ storage }, { OKX_DEMO_EXECUTION_SCOPE_ID: "oauth-test-scope" });
   return { instance, db };
 }
