@@ -231,6 +231,22 @@ test("logout requires same Origin and session-bound double-submit CSRF then revo
     method: "POST", headers: { origin: ORIGIN, cookie: cookies }
   }));
   assert.equal(missingCsrf.status, 403);
+  const duplicateCsrf = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST",
+    headers: {
+      origin: ORIGIN,
+      cookie: cookies + "; __Host-okx_reviewer_csrf=" + csrf,
+      "x-csrf-token": csrf
+    }
+  }));
+  assert.equal(duplicateCsrf.status, 403);
+  const unexpectedBody = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST",
+    headers: { origin: ORIGIN, cookie: cookies, "x-csrf-token": csrf },
+    body: "unexpected"
+  }));
+  assert.equal(unexpectedBody.status, 400);
+  assert.equal([...ledger.sessions.values()][0].revokedAt, null);
   const accepted = await handler(new Request(ORIGIN + "/auth/logout", {
     method: "POST", headers: { origin: ORIGIN, cookie: cookies, "x-csrf-token": csrf }
   }));
