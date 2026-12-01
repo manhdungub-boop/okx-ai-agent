@@ -181,3 +181,29 @@ test("account-bills retention gap preserves last successful high-water and canno
   assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_account_bills:USDT",20),/OPERATOR_RECOVERY/);
  } finally { f.close(); }
 });
+
+test("awaits asynchronous Durable Object RPCs for PnL refresh state and commits",async()=>{
+ const f=fixture();try{
+  for(const instId of ["BTC-USDT-SWAP","ETH-USDT-SWAP"]){
+   seedPnl(f.ledger,"fills",instId,fill(instId,"100"));
+   seedPnl(f.ledger,"funding",instId,funding(instId,"100"));
+  }
+  const rpcCalls=[];
+  const ledger={
+   beginIncrementalRefresh:async(...args)=>{rpcCalls.push("begin");return f.ledger.beginIncrementalRefresh(...args);},
+   getIncrementalRefreshState:async(...args)=>{rpcCalls.push("read");return f.ledger.getIncrementalRefreshState(...args);},
+   commitIncrementalPnlRefreshPage:async(...args)=>{rpcCalls.push("commit");return f.ledger.commitIncrementalPnlRefreshPage(...args);}
+  };
+  const client={
+   getFillsHistory:async({instId})=>tagged([fill(instId,"102"),fill(instId,"101"),fill(instId,"100")]),
+   getFundingBillsHistory:async({instId})=>tagged([funding(instId,"102","173"),funding(instId,"101","173"),funding(instId,"100","173")])
+  };
+  const result=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:client,ledger,limit:3,maxPagesPerStream:2,clock:()=>50});
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.equal(result.streams.every(x=>x.status==="COMPLETE"),true);
+  assert.equal(rpcCalls.filter(x=>x==="begin").length,4);
+  assert.equal(rpcCalls.filter(x=>x==="commit").length,4);
+  assert.ok(rpcCalls.includes("read"));
+ }finally{f.close();}
+});
