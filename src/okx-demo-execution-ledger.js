@@ -254,7 +254,7 @@ export class OkxDemoExecutionLedger {
         !nonNegative(observation.cumulativeFilledNotionalUsdt) ||
         !nonNegative(observation.remainingOrderNotionalUsdt) ||
         !nonNegative(observation.positionNotionalUsdt) ||
-        !text(observation.filledSize) || !/^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
+        !text(observation.filledSize) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
       const reconcilable = ["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"];
