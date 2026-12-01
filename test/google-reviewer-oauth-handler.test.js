@@ -58,13 +58,13 @@ function cookieValue(headers, name) {
   return match?.[1] || null;
 }
 
-function makeHarness({ clock = () => 1_800_000_000_000, authResult = true } = {}) {
+function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true } = {}) {
   const ledger = makeLedger();
   const exchangeCalls = [];
   let observedNonce = null;
   const authenticateGoogle = async (_request, { expectedNonce } = {}) => {
     observedNonce = expectedNonce;
-    if (authResult !== true || typeof expectedNonce !== "string") return null;
+    if (authResult !== true || !nonceMatches || typeof expectedNonce !== "string") return null;
     return { subject: "google-subject-123", roles: ["reviewer"] };
   };
   const fetchImpl = async (url, init) => {
@@ -141,8 +141,11 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   const csrfCookie = cookieValue(callback.headers, "__Host-okx_reviewer_csrf");
   assert.ok(sessionCookie);
   assert.ok(csrfCookie);
-  assert.match(callback.headers.get("set-cookie"), /SameSite=Lax/);
-  assert.match(callback.headers.get("set-cookie"), /SameSite=Strict/);
+  const cookies = callback.headers.get("set-cookie");
+  assert.match(cookies, /__Host-okx_reviewer_session=.*; Path=\\/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax/);
+  assert.match(cookies, /__Host-okx_reviewer_csrf=.*; Path=\\/; Max-Age=43200; Secure; SameSite=Strict/);
+  assert.match(cookies, /__Host-okx_oauth_tx=; Path=\\/; Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
+  assert.doesNotMatch(cookies, /Domain=/i);
   assert.equal(callback.headers.get("cache-control"), "no-store, max-age=0");
   assert.equal([...ledger.sessions.values()][0].subject, "google-subject-123");
   assert.equal([...ledger.sessions.values()][0].absoluteExpiresAt, clock() + 12 * 60 * 60 * 1000);
@@ -159,6 +162,20 @@ test("OAuth callback replay is rejected before a second token exchange", async (
   assert.equal((await handler(request())).status, 302);
   assert.equal((await handler(request())).status, 400);
   assert.equal(exchangeCalls.length, 1);
+});
+
+test("callback rejects nonce mismatch or an unapproved reviewer without creating a session", async () => {
+  for (const options of [{ nonceMatches: false }, { authResult: false }]) {
+    const { handler, ledger } = makeHarness(options);
+    const start = await startLogin(handler);
+    const state = start.location.searchParams.get("state");
+    const response = await handler(new Request(
+      ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+      { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
+    ));
+    assert.equal(response.status, 401);
+    assert.equal(ledger.sessions.size, 0);
+  }
 });
 
 test("OAuth callback rejects wrong origin, missing cookie and duplicate parameters without exchange", async () => {
@@ -204,6 +221,14 @@ test("logout requires same Origin and session-bound double-submit CSRF then revo
   assert.equal(accepted.status, 204);
   assert.equal([...ledger.sessions.values()][0].revokedAt !== null, true);
   assert.match(accepted.headers.get("set-cookie"), /Max-Age=0/);
+  const repeated = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST", headers: { origin: ORIGIN, cookie: cookies, "x-csrf-token": csrf }
+  }));
+  assert.equal(repeated.status, 204);
+  const alreadyLoggedOut = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST", headers: { origin: ORIGIN }
+  }));
+  assert.equal(alreadyLoggedOut.status, 204);
 });
 
 test("unknown paths are not captured by the OAuth handler", async () => {
