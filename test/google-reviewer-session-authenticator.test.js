@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { createGoogleReviewerSessionAuthenticator } from "../src/google-reviewer-session-authenticator.js";
 
 const SESSION_SECRET = "s".repeat(43);
-const SESSION_HASH = "a".repeat(64);
-const CSRF_HASH = "b".repeat(64);
+async function hashHex(purpose, value) {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(purpose + ":v1:" + value));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+const SESSION_HASH = await hashHex("okx-google-reviewer-session", SESSION_SECRET);
 const NOW = 1_800_000_000_000;
 
 function cookie(value = SESSION_SECRET) {
