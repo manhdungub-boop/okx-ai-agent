@@ -44,9 +44,9 @@ export function createOkxDemoPositionSnapshotProvider({
       !trusted(detailedPositions)||!trusted(accountConfig)||accountConfig.data.length!==1) {
    fail("UNTRUSTED_DEMO_ACCOUNT_RESPONSE");
   }
-  const snapshot=accountPositionRisk.data[0],now=clock(),snapshotTimestamp=Number(snapshot.ts);
-  if(!Number.isSafeInteger(now)||!Number.isSafeInteger(snapshotTimestamp)||snapshotTimestamp<=0||
-      snapshotTimestamp>now||now-snapshotTimestamp>maxAccountSnapshotAgeMs)fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
+  const snapshot=accountPositionRisk.data[0],accountReadNow=clock(),snapshotTimestamp=Number(snapshot.ts);
+  if(!Number.isSafeInteger(accountReadNow)||!Number.isSafeInteger(snapshotTimestamp)||snapshotTimestamp<=0||
+      snapshotTimestamp>accountReadNow||accountReadNow-snapshotTimestamp>maxAccountSnapshotAgeMs)fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
   if(!Array.isArray(snapshot.balData)||!Array.isArray(snapshot.posData)||
       positionSignature(snapshot.posData)!==positionSignature(detailedPositions.data)) {
    fail("ACCOUNT_POSITION_SNAPSHOT_MISMATCH");
@@ -70,6 +70,11 @@ export function createOkxDemoPositionSnapshotProvider({
    instruments[instId]=instrument;
    marketSnapshots[instId]=marketSnapshot;
   }));
+  // Sample the validation clock after all market requests. Recheck account freshness
+  // at this later point so slow market reads cannot make the account snapshot stale.
+  const now=clock();
+  if(!Number.isSafeInteger(now)||now<accountReadNow||snapshotTimestamp>now||
+      now-snapshotTimestamp>maxAccountSnapshotAgeMs)fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
   const balance=Object.freeze({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data:[{details:snapshot.balData}]});
   const state=buildOkxDemoFuturesRiskState({
    mode,balance,positions:detailedPositions,accountConfig,instruments,marketSnapshots,
