@@ -629,7 +629,7 @@ export class OkxDemoExecutionLedger {
       const prior=rows(sql.exec("SELECT * FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(prior?.complete===1) fail("STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE");
       if(prior?.baseline_high_water_bill_id&&baselineHighWaterBillId!==undefined&&prior.baseline_high_water_bill_id!==baselineHighWaterBillId) fail("STRATEGY_IMPORT_BASELINE_HIGH_WATER_IMMUTABLE");
-      if(!prior&&complete&&baselineHighWaterBillId===undefined) fail("STRATEGY_IMPORT_BASELINE_HIGH_WATER_REQUIRED");
+
       if(prior?.cursor_bill_id&&cursorBillId&&BigInt(cursorBillId)>=BigInt(prior.cursor_bill_id)) fail("STRATEGY_IMPORT_CURSOR_NOT_ADVANCING");
       if(prior?.cursor_bill_id&&cursorBillId===null&&!complete) fail("STRATEGY_IMPORT_CURSOR_REQUIRED");
       let appended=0,duplicates=0;
@@ -807,7 +807,7 @@ export class OkxDemoExecutionLedger {
     const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
     const streams=this.getStrategyImportStreams();
     if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
-    if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");
+    if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");\n    if(requireIncrementalRefresh){\n      const refreshes=required.map(key=>this.getIncrementalRefreshState(key));\n      if(!refreshes.every(item=>item?.status==="COMPLETE"&&Number.isSafeInteger(item.updatedAt)&&item.updatedAt<=now)) fail("STRATEGY_PNL_INCREMENTAL_INCOMPLETE");\n      if(!refreshes.every(item=>now-item.updatedAt<=maxPnlAgeMs)) fail("STRATEGY_PNL_INCREMENTAL_STALE");\n    }
     const sql=this.ctx.storage.sql;
     const baseline=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
     if(!baseline) fail("STRATEGY_EQUITY_BASELINE_REQUIRED");
