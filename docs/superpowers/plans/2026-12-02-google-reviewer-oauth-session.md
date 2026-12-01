@@ -73,6 +73,8 @@
 
 ### Task 3: OAuth start, callback, logout, and response policy
 
+**Status:** Complete on Preview head `5701120be438d804568d9978b6f6168e6894314e`; exact-head CI run `46740550440` passed all 561 tests.
+
 **Files:**
 - Create: `src/google-reviewer-oauth-handler.js`
 - Modify: `src/okx-demo-worker.js`
@@ -85,8 +87,8 @@
 - Logout requires valid session + CSRF, revokes it, and clears the cookie idempotently.
 
 - [ ] Test fixed origin/callback, state and transaction-cookie binding, callback replay, nonce mismatch, unapproved subject, fixed return path, cookie flags/path, no-store/referrer policy, logout idempotency, and error redaction.
-- [ ] Verify RED, implement handler and Worker routing, verify GREEN.
-- [ ] Keep all auth responses no-store and fail closed on missing bindings/configuration.
+- [x] Verify RED, implement handler and Worker routing, verify GREEN.
+- [x] Keep all auth responses no-store and fail closed on missing bindings/configuration.
 
 ### Task 4: Replace bearer browser auth with opaque session auth
 
