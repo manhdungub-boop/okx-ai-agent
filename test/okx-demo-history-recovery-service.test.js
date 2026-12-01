@@ -104,37 +104,36 @@ test("exact approval replay still returns the stored approval after another tick
 
 test("concurrent exact recovery retry returns the persisted receipt after the live gap closes",async()=>{
  const f=fixture();
- let secondLedger;
  try{
   const ticket=f.service.prepare({manifest,evidenceBytes});
   await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
    manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
-  secondLedger=new SqliteStrategyLedger({filename:f.filename,clock:()=>40,recoveryAuthority:f.recoveryAuthority});
-  const secondService=createOkxDemoHistoryRecoveryService({ledger:secondLedger,recoveryAuthority:f.recoveryAuthority,
-   authenticatePrincipal:async request=>request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null,
-   trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
-  const originalGetState=f.ledger.getIncrementalRefreshState.bind(f.ledger);
-  let raced=false;
-  f.ledger.getIncrementalRefreshState=(key)=>{
-   if(!raced){
-    raced=true;
-    secondService.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
-     manifest,evidenceBytes,request:"valid-reviewer"});
+  const originalLookup=f.ledger.getHistoryRecoveryAttestationByIdempotencyKey.bind(f.ledger);
+  let committedBetweenReads=false;
+  f.ledger.getHistoryRecoveryAttestationByIdempotencyKey=(key)=>{
+   if(!committedBetweenReads){
+    committedBetweenReads=true;
+    const storedTicket=f.ledger.getHistoryRecoveryApprovalTicket(ticket.ticketId);
+    f.ledger.commitApprovedHistoryRecovery({
+     authority:f.recoveryAuthority,ticketId:ticket.ticketId,payloadFingerprint:ticket.payloadFingerprint,
+     approvalIdempotencyKey:ticket.approvalIdempotencyKey,principal:{subject:"reviewer-sub",roles:["reviewer"]},
+     expectedState:storedTicket.expectedState,records,events:records.map(normalizeOkxDemoFill),
+     accountScope:manifest.account_scope,evidenceSha256:manifest.evidence_sha256,
+     attestationId:"recovery-"+ticket.ticketId,
+     fromBillIdExclusive:manifest.coverage.from_bill_id_exclusive,
+     toBillIdInclusive:manifest.coverage.to_bill_id_inclusive,committedAt:20
+    });
+    return null;
    }
-   return originalGetState(key);
+   return originalLookup(key);
   };
-  // Start the concurrent writer before the primary read reaches the now-closed gap.
-  const concurrent=secondService.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
-   manifest,evidenceBytes,request:"valid-reviewer"});
-  await concurrent;
   const replay=await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
    manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(committedBetweenReads,true);
   assert.equal(replay.duplicate,true);
   assert.equal(replay.status,"COMPLETE");
- }finally{
-  secondLedger?.close();
-  f.close();
- }
+  assert.equal(replay.recoveredRows,2);
+ }finally{f.close();}
 });
 
 test("recover uses a private evidence snapshot across reviewer authentication",async()=>{
