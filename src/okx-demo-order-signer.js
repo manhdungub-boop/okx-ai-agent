@@ -12,6 +12,24 @@ import { prepareOkxDemoSwapLimitOrder } from "./okx-demo-swap-order-payload.js";
 
 function fail(code) { throw new Error(code); }
 function nonempty(value) { return typeof value === "string" && value.trim().length > 0; }
+function decimalString(value) {
+  if (typeof value === "string") return DECIMAL.test(value) && /[1-9]/.test(value) ? value : null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  const raw = String(value);
+  if (!/[eE]/.test(raw)) return DECIMAL.test(raw) && /[1-9]/.test(raw) ? raw : null;
+  const [mantissa, exponentText] = raw.toLowerCase().split("e");
+  const exponent = Number(exponentText);
+  if (!Number.isSafeInteger(exponent)) return null;
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = whole + fraction;
+  const decimalIndex = whole.length + exponent;
+  const expanded = decimalIndex <= 0
+    ? "0." + "0".repeat(-decimalIndex) + digits
+    : decimalIndex >= digits.length
+      ? digits + "0".repeat(decimalIndex - digits.length)
+      : digits.slice(0, decimalIndex) + "." + digits.slice(decimalIndex);
+  return DECIMAL.test(expanded) && /[1-9]/.test(expanded) ? expanded : null;
+}
 
 function validateOrderBody(rawBody) {
   if (typeof rawBody !== "string" || rawBody.length < 2 || rawBody.length > 8192) {
@@ -117,7 +135,7 @@ export function createOkxDemoOrderSigner({
     if (!marketSnapshot || marketSnapshot.source !== "OKX_PUBLIC_REST" ||
         marketSnapshot.authenticated !== false ||
         marketSnapshot.instrumentId !== trustedInstrument.instrumentId ||
-        !Number.isFinite(marketSnapshot.markPrice) || marketSnapshot.markPrice <= 0 ||
+        !decimalString(marketSnapshot.markPrice) ||
         !Number.isSafeInteger(marketSnapshot.marketDataTimestamp) ||
         marketSnapshot.marketDataTimestamp > now ||
         now - marketSnapshot.marketDataTimestamp > trustedMaxMarketDataAgeMs) {
@@ -125,7 +143,7 @@ export function createOkxDemoOrderSigner({
     }
     const trustedProposal = {
       ...proposal,
-      markPrice:String(marketSnapshot.markPrice),
+      markPrice:decimalString(marketSnapshot.markPrice),
       marketDataTimestamp:marketSnapshot.marketDataTimestamp
     };
     const rebuilt = prepareOkxDemoSwapLimitOrder({
