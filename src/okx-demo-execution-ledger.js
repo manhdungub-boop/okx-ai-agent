@@ -218,8 +218,10 @@ export class OkxDemoExecutionLedger {
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
     return this.#tx(sql => {
-      const committedAt = this.clock();
-      if (!integer(committedAt)) fail("INVALID_LEDGER_CLOCK");
+      const ledgerNow = this.clock();
+      if (!integer(ledgerNow)) fail("INVALID_LEDGER_CLOCK");
+      // Never allow a caller-supplied timestamp to backdate the durable commit.
+      const committedAt = Math.max(now,ledgerNow);
       if (expiresAt <= committedAt) fail("EXECUTION_INTENT_EXPIRED");
       if (committedAt - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
           snapshot.observedAt > committedAt) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
