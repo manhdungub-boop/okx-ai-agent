@@ -1,0 +1,143 @@
+const API_BASE = "https://openapi.okx.com";
+const ORDER_PATH = "/api/v5/trade/order";
+const MAX_RESPONSE_BYTES = 32768;
+function fail(code) { throw new Error(code); }
+const text = value => typeof value === "string" && value.trim().length > 0;
+
+async function readJson(response) {
+  if (!response || response.status !== 200 || response.ok !== true) fail("OKX_DEMO_ORDER_HTTP_UNRESOLVED");
+  const contentType = response.headers?.get?.("content-type") ?? "";
+  if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("OKX_DEMO_ORDER_CONTENT_TYPE_INVALID");
+  const length = response.headers?.get?.("content-length");
+  if (length !== null && length !== undefined) {
+    const n = Number(length);
+    if (!Number.isSafeInteger(n) || n < 0 || n > MAX_RESPONSE_BYTES) fail("OKX_DEMO_ORDER_RESPONSE_TOO_LARGE");
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_DEMO_ORDER_RESPONSE_TOO_LARGE");
+  try { return JSON.parse(new TextDecoder().decode(bytes)); }
+  catch { fail("OKX_DEMO_ORDER_RESPONSE_INVALID"); }
+}
+
+/**
+ * The only network write client in the Preview execution path.
+ * Exactly one POST is possible per durable SUBMITTING claim; every ambiguous
+ * outcome is UNKNOWN and must be resolved by read-only clOrdId reconciliation.
+ */
+export function createOkxDemoExecutionClient({
+  mode, writeEnabled, signer, ledger, getReconciledState,
+  policy, fetchImpl = globalThis.fetch, timeoutMs = 8000,
+  clock = () => Date.now()
+} = {}) {
+  if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
+  if (writeEnabled !== true) fail("DEMO_ORDER_WRITES_DISABLED");
+  if (!signer || signer.mode !== "demo" || signer.writeEnabled !== true ||
+      typeof signer.signOrder !== "function" ||
+      !ledger || !["getIntent","claimSubmission","recordSubmissionOutcome"].every(k => typeof ledger[k] === "function") ||
+      typeof getReconciledState !== "function" || !policy ||
+      typeof fetchImpl !== "function" || typeof clock !== "function" ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) {
+    fail("INVALID_OKX_DEMO_EXECUTION_CLIENT");
+  }
+
+  async function submitApprovedIntent({ intentId, fingerprint } = {}) {
+    if (!text(intentId) || typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint)) {
+      fail("INVALID_SUBMISSION_REQUEST");
+    }
+    const intent = await ledger.getIntent(intentId);
+    if (!intent || intent.state !== "APPROVED" || intent.fingerprint !== fingerprint) {
+      fail("APPROVED_INTENT_REQUIRED");
+    }
+    const proposal = intent.proposal;
+    if (!proposal || proposal.mode !== "demo" || proposal.product !== "SWAP" ||
+        proposal.accountScopeId === undefined || !text(proposal.orderBodyJson) ||
+        !text(proposal.clientOrderId)) fail("APPROVED_DEMO_PROPOSAL_INVALID");
+
+    // Fresh read-only account state is gathered before the atomic ledger claim.
+    const state = await getReconciledState();
+    if (!state || state.mode !== "demo" || state.readOnly !== true ||
+        state.source !== "OKX_DEMO_RECONCILIATION" ||
+        !Number.isSafeInteger(state.accountSnapshotTimestamp) ||
+        !Array.isArray(state.openPositions)) fail("FRESH_DEMO_RISK_STATE_REQUIRED");
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_EXECUTION_CLOCK");
+    const claim = await ledger.claimSubmission({
+      intentId, fingerprint,
+      reconciledState:{observedAt:state.accountSnapshotTimestamp,openPositions:state.openPositions},
+      policy, now
+    });
+    if (!claim?.claimed || claim.state !== "SUBMITTING" || claim.clOrdId !== proposal.clientOrderId) {
+      return Object.freeze({submitted:false,status:claim?.reason || "SUBMISSION_CLAIM_REJECTED"});
+    }
+
+    let signed;
+    try {
+      signed = await signer.signOrder({method:"POST",path:ORDER_PATH,body:proposal.orderBodyJson});
+      if (!signed || signed.mode !== "demo" || signed.writeEnabled !== true ||
+          signed.method !== "POST" || signed.path !== ORDER_PATH ||
+          signed.body !== proposal.orderBodyJson ||
+          signed.headers?.["x-simulated-trading"] !== "1" ||
+          signed.headers?.["content-type"] !== "application/json" ||
+          !text(signed.headers?.["OK-ACCESS-KEY"]) ||
+          !text(signed.headers?.["OK-ACCESS-SIGN"]) ||
+          !text(signed.headers?.["OK-ACCESS-TIMESTAMP"]) ||
+          !text(signed.headers?.["OK-ACCESS-PASSPHRASE"])) {
+        fail("SIGNED_DEMO_REQUEST_INVARIANT_FAILED");
+      }
+    } catch {
+      await ledger.recordSubmissionOutcome({intentId,outcome:"REJECTED",now:clock()});
+      return Object.freeze({submitted:false,status:"LOCAL_SIGNING_REJECTED"});
+    }
+
+    const controller = new AbortController();
+    let timer;
+    let postStarted = false;
+    try {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("OKX_DEMO_ORDER_TIMEOUT"));
+        }, timeoutMs);
+      });
+      const operation = (async () => {
+        postStarted = true;
+        const response = await fetchImpl(API_BASE + ORDER_PATH, {
+          method:"POST",headers:signed.headers,body:signed.body,
+          redirect:"error",signal:controller.signal
+        });
+        return await readJson(response);
+      })();
+      const body = await Promise.race([operation, timeout]);
+      if (!body || typeof body.code !== "string" || !Array.isArray(body.data) || body.data.length !== 1) {
+        fail("OKX_DEMO_ORDER_RESPONSE_INVALID");
+      }
+      const result = body.data[0];
+      if (body.code === "0" && result?.sCode === "0" &&
+          result.clOrdId === proposal.clientOrderId && text(result.ordId)) {
+        await ledger.recordSubmissionOutcome({
+          intentId,outcome:"ACKNOWLEDGED",exchangeOrderId:result.ordId,now:clock()
+        });
+        return Object.freeze({submitted:true,status:"ACKNOWLEDGED",intentId,exchangeOrderId:result.ordId});
+      }
+      if (body.code !== "0" || (typeof result?.sCode === "string" && result.sCode !== "0")) {
+        await ledger.recordSubmissionOutcome({intentId,outcome:"REJECTED",now:clock()});
+        return Object.freeze({submitted:false,status:"REJECTED",intentId});
+      }
+      fail("OKX_DEMO_ORDER_RESPONSE_AMBIGUOUS");
+    } catch {
+      // Once fetch has started, any timeout, disconnect, malformed response, or
+      // body-read failure is ambiguous. Never send a second POST automatically.
+      await ledger.recordSubmissionOutcome({
+        intentId,outcome:postStarted ? "UNKNOWN" : "REJECTED",now:clock()
+      });
+      return Object.freeze({
+        submitted:false,status:postStarted ? "UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION" : "LOCAL_EXECUTION_REJECTED",
+        intentId
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return Object.freeze({mode:"demo",writeEnabled:true,submitApprovedIntent});
+}
