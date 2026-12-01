@@ -1,7 +1,9 @@
 name: Preview CI
 on:
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - "preview/**"
   push:
     branches: ["preview/**"]
 permissions:
