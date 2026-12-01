@@ -686,6 +686,11 @@ export class OkxDemoExecutionLedger {
     return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}):null;
   }
 
+  getLatestEquitySnapshotAt() {
+    const row=rows(this.ctx.storage.sql.exec("SELECT occurred_at FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",this.scopeId))[0];
+    return row?.occurred_at??null;
+  }
+
   getInitialEquityBaseline() {
     const row=rows(this.ctx.storage.sql.exec("SELECT baseline_id,occurred_at,equity_usdt,source,source_ref FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
     return row?Object.freeze({baselineId:row.baseline_id,occurredAt:row.occurred_at,equityUsdt:row.equity_usdt,source:row.source,sourceRef:row.source_ref}):null;
