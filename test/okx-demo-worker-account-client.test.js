@@ -57,7 +57,7 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
   if(parsed.pathname.endsWith("/account/positions")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",pos:"0"}]);
   if(parsed.pathname.endsWith("/account/config")) return response([{acctLv:"2",posMode:"net_mode"}]);
   if(parsed.pathname.endsWith("/account/leverage-info")) return response([{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]);
-  if(parsed.pathname.endsWith("/account/positions-history")) return response([{instId:"BTC-USDT-SWAP",posSide:"net",mgnMode:"isolated",pos:"1",cTime:"1800000000000",uTime:"1800000000000"}]);
+  if(parsed.pathname.endsWith("/account/positions-history")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",posSide:"net",direction:"long",mgnMode:"isolated",closeTotalPos:"1",cTime:"1800000000000",uTime:"1800000000000"}]);
   if(parsed.pathname.endsWith("/trade/order")) return response([{instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-1",state:"live",accFillSz:"0",sz:"1"}]);
   if(parsed.pathname.endsWith("/trade/order-algo")) return response([{instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",state:"effective"}]);
   throw new Error("UNEXPECTED_ENDPOINT");
@@ -80,6 +80,16 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
  assert.equal(typeof client.cancelOrder,"undefined");
 });
 
+test("positions history validates OKX closeTotalPos and direction fields, not nonexistent pos",async()=>{
+ const valid={instType:"SWAP",instId:"BTC-USDT-SWAP",posSide:"net",direction:"long",mgnMode:"isolated",closeTotalPos:"1",cTime:"1800000000000",uTime:"1800000000000"};
+ const {client}=createClient(async()=>response([valid]));
+ assert.equal((await client.getPositionsHistory("BTC-USDT-SWAP")).data[0].closeTotalPos,"1");
+ const malformed=createOkxDemoWorkerAccountClient({mode:"demo",readOnly:true,
+  signer:{mode:"demo",readOnly:true,signGet:async()=>"signed"},
+  fetchImpl:async()=>response([{...valid,closeTotalPos:undefined}])});
+ await assert.rejects(()=>malformed.getPositionsHistory("BTC-USDT-SWAP"),/OKX_DEMO_POSITION_HISTORY_INVALID/);
+});
+ 
 test("Workers account client rejects Live mode, invalid responses and non-JSON payloads", async () => {
   const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
   assert.throws(() => createOkxDemoWorkerAccountClient({
