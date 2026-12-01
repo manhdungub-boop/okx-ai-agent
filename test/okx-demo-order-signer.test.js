@@ -27,17 +27,14 @@ const instrument = {
   ctVal:"0.0001",ctValCcy:"BTC",settleCcy:"USDT",
   lotSz:"1",minSz:"1",tickSz:"0.1"
 };
-const validationFor = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => ({
-  proposal:{
-    instrumentId:value.instId,direction:value.side==="buy"?"long":"short",
-    contracts:value.sz,entryPrice:value.px,markPrice:value.px,
-    stopLossPrice:value.attachAlgoOrds?.[0]?.slTriggerPx,
-    takeProfitPrice:value.attachAlgoOrds?.[0]?.tpTriggerPx,
-    clientOrderId:value.clOrdId,
-    attachAlgoClientOrderId:value.attachAlgoOrds?.[0]?.attachAlgoClOrdId,
-    marginMode:value.tdMode,orderType:value.ordType
-  },
-  instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt
+const validationFor = value => ({
+  instrumentId:value.instId,direction:value.side==="buy"?"long":"short",
+  contracts:value.sz,entryPrice:value.px,markPrice:value.px,
+  stopLossPrice:value.attachAlgoOrds?.[0]?.slTriggerPx,
+  takeProfitPrice:value.attachAlgoOrds?.[0]?.tpTriggerPx,
+  clientOrderId:value.clOrdId,
+  attachAlgoClientOrderId:value.attachAlgoOrds?.[0]?.attachAlgoClOrdId,
+  marginMode:value.tdMode,orderType:value.ordType
 });
 const signingAuthority = Object.freeze({});
 const config = {
@@ -47,18 +44,21 @@ const config = {
   apiKey: "demo-api-key",
   secretKey: "demo-secret-key",
   passphrase: "demo-passphrase",
+  trustedPolicy:{instrument,positionMode:"net_mode",maxNotionalUsdt:25},
   cryptoProvider: webcrypto,
   clock: () => Date.parse("2026-12-01T00:00:00.000Z")
 };
-const signer = () => createOkxDemoOrderSigner(config);
-const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25) => signer().signOrder({
+const signer = (instrumentMetadata=instrument,maxNotionalUsdt=25) => createOkxDemoOrderSigner({
+  ...config,trustedPolicy:{instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt}
+});
+const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25) => signer(instrumentMetadata,maxNotionalUsdt).signOrder({
   method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
-  ...validationFor(value,instrumentMetadata,maxNotionalUsdt),authority:signingAuthority
+  proposal:validationFor(value),authority:signingAuthority
 });
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
   const result = await signer().signOrder({
-    method:"POST",path:"/api/v5/trade/order",body,...validationFor(order),authority:signingAuthority
+    method:"POST",path:"/api/v5/trade/order",body,proposal:validationFor(order),authority:signingAuthority
   });
   const timestamp = "2026-12-01T00:00:00.000Z";
   const expected = createHmac("sha256", config.secretKey)
@@ -141,17 +141,27 @@ test("signer independently enforces builder increments, price ordering, notional
  await assert.rejects(sign(order,instrument,1),/NOTIONAL_LIMIT_EXCEEDED/);
  await assert.rejects(sign({...order,px:"50000.05"}),/PRICE_TICK_INVALID|ORDER_BUILDER_MISMATCH/);
  await assert.rejects(sign({...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"48000.0"}]}),/LONG_PROTECTIVE_PRICE_ORDER_INVALID|ORDER_BUILDER_MISMATCH/);
- const mismatched=validationFor(order);mismatched.proposal.entryPrice="51000.0";
- await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,...mismatched,authority:signingAuthority}),/ORDER_BUILDER_MISMATCH/);
+ const mismatched={...validationFor(order),entryPrice:"51000.0"};
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,proposal:mismatched,authority:signingAuthority}),/ORDER_BUILDER_MISMATCH/);
 });
 
 
 test("signing capability is mandatory and cannot be forged",async()=>{
  const instance=signer();
- const valid={method:"POST",path:"/api/v5/trade/order",body,...validationFor(order)};
+ const valid={method:"POST",path:"/api/v5/trade/order",body,proposal:validationFor(order)};
  await assert.rejects(instance.signOrder(valid),/SIGNING_AUTHORITY_REQUIRED/);
  await assert.rejects(instance.signOrder({...valid,authority:{trustedExecutionClient:true}}),/SIGNING_AUTHORITY_REQUIRED/);
  await assert.doesNotReject(instance.signOrder({...valid,authority:signingAuthority}));
+});
+
+test("per-order callers cannot override the signer trusted policy",async()=>{
+ const instance=signer();
+ await assert.doesNotReject(instance.signOrder({
+  method:"POST",path:"/api/v5/trade/order",body,proposal:validationFor(order),
+  instrument:{...instrument,lotSz:"2",minSz:"2"},
+  positionMode:"long_short_mode",maxNotionalUsdt:100000,
+  authority:signingAuthority
+ }));
 });
 
 test("refuses to sign without builder validation context",async()=>{
