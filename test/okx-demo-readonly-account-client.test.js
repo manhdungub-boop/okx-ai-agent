@@ -135,8 +135,11 @@ test("rejects unexpected instruments in the positions response", async () => {
 });
 
 test("fails closed on HTTP, content-type, and exchange API errors", async () => {
-  await assert.rejects(() => makeClient(async () => response([], { status: 401 })).getBalance(),
-    /OKX_DEMO_HTTP_ERROR/);
+  await assert.rejects(
+    () => makeClient(async () => response([], { status: 401, code: "50111" })).getBalance(),
+    error => error?.message === "OKX_DEMO_HTTP_ERROR" &&
+      error.statusCode === 401 && error.apiCode === "50111"
+  );
   await assert.rejects(() => makeClient(async () => response([], { contentType: "text/html" })).getBalance(),
     /OKX_DEMO_CONTENT_TYPE_INVALID/);
   await assert.rejects(() => makeClient(async () => response([], { code: "50000" })).getBalance(),
