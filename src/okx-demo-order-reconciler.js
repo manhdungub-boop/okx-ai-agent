@@ -147,7 +147,7 @@ export function createOkxDemoOrderReconciler({
       const protectionVerified=hasFills && positionReconciled &&
         protectionMatches(algo,proposal,positionContracts);
       const observation={
-        verified:true,state,clOrdId:proposal.clientOrderId,observedAt:riskState.accountSnapshotTimestamp,
+        verified:true,state,clOrdId:proposal.clientOrderId,observedAt:now,accountSnapshotAt:riskState.accountSnapshotTimestamp,
         filledSize,cumulativeFilledNotionalUsdt,remainingOrderNotionalUsdt,positionNotionalUsdt,
         reconciledFilledNotionalUsdt,positionReconciled,protectionVerified,parentTerminal:terminal
       };
