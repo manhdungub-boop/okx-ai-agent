@@ -611,7 +611,7 @@ export class OkxDemoExecutionLedger {
     const normalized=events.map(event=>{
       if(!event||event.source!==(kind==="fills"?"okx_demo_fills":"okx_demo_funding")||
         event.details?.instrumentId!==instrumentId||!text(event.eventId)||!text(event.sourceRef)||
-        !integer(event.occurredAt)||typeof event.pnlUsdt!=="number"||!Number.isFinite(event.pnlUsdt)||
+        !integer(event.occurredAt)||event.occurredAt>committedAt||typeof event.pnlUsdt!=="number"||!Number.isFinite(event.pnlUsdt)||
         !event.details||typeof event.details!=="object"||Array.isArray(event.details)) fail("STRATEGY_IMPORT_EVENT_INVALID");
       const details=JSON.stringify(event.details);
       if(new TextEncoder().encode(details).byteLength>8192) fail("STRATEGY_IMPORT_EVENT_TOO_LARGE");
@@ -636,9 +636,11 @@ export class OkxDemoExecutionLedger {
           event.eventId,this.scopeId,event.occurredAt,event.pnlUsdt,event.source,event.sourceRef,event.details);
         appended++;
       }
+      // A terminal empty page marks completion without erasing the last durable high-water cursor.
+      const effectiveCursorBillId=cursorBillId??prior?.cursor_bill_id??null;
       sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at",
-        this.scopeId,streamKey,cursorBillId??null,complete?1:0,committedAt);
-      return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:cursorBillId??null});
+        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt);
+      return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:effectiveCursorBillId});
     });
   }
 
