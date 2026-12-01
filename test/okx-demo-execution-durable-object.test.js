@@ -91,7 +91,7 @@ test("alarm propagates failure when durable fallback cannot enumerate candidates
   claimSubmission(){return {claimed:true};}
   getNextReconciliationAt(){return null;}
  }
- const ctx={storage:{async setAlarm(value){alarms.push(value);},async deleteAlarm(){}}};
+ const ctx={storage:storageWithAlarms(alarms)};
  const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
  const instance=new Rpc(ctx,{OKX_DEMO_MODE:"invalid-mode",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
  await assert.rejects(()=>instance.alarm(),/EXECUTION_MONITOR_FAIL_CLOSED/);
