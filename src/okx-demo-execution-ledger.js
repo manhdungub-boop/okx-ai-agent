@@ -697,7 +697,7 @@ export class OkxDemoExecutionLedger {
   }
 
   getStrategyImportStreams() {
-    return rows(this.ctx.storage.sql.exec("SELECT stream_key,cursor_bill_id,complete,updated_at FROM okx_demo_strategy_import_streams WHERE scope_id=? ORDER BY stream_key",this.scopeId))
+    return rows(this.ctx.storage.sql.exec("SELECT stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed FROM okx_demo_strategy_import_streams WHERE scope_id=? ORDER BY stream_key",this.scopeId))
       .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}));
   }
 
@@ -705,7 +705,7 @@ export class OkxDemoExecutionLedger {
     if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0) fail("INVALID_STRATEGY_RISK_WINDOW");
     const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
     const streams=this.getStrategyImportStreams();
-    if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
+    if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");\n    if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");
     const sql=this.ctx.storage.sql;
     const baseline=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
     if(!baseline) fail("STRATEGY_EQUITY_BASELINE_REQUIRED");
