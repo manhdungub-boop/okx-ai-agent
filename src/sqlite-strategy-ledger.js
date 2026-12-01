@@ -135,9 +135,11 @@ export class SqliteStrategyLedger {
           updated_at=excluded.updated_at, pages_committed=excluded.pages_committed,
           rows_committed=excluded.rows_committed
       `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
-      if (!priorBaseline && baselineHighWaterBillId !== undefined) {
+      const effectiveBaselineHighWaterBillId=baselineHighWaterBillId??priorBaseline?.bill_id??
+        (!prior&&complete&&events.length===0?"0":undefined);
+      if (!priorBaseline && effectiveBaselineHighWaterBillId !== undefined) {
         this.#db.prepare("INSERT INTO strategy_import_baseline_high_water (stream_key,bill_id) VALUES (?,?)")
-          .run(streamKey, baselineHighWaterBillId);
+          .run(streamKey, effectiveBaselineHighWaterBillId);
       }
       this.#db.prepare(`
         INSERT INTO strategy_import_checkpoint_audit
@@ -471,6 +473,24 @@ export class SqliteStrategyLedger {
       baselineHighWaterBillId: this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key = ?").get(streamKey)?.bill_id ?? null,
       complete: row.complete === 1, updatedAt: row.updated_at,
       pagesCommitted: row.pages_committed, rowsCommitted: row.rows_committed
+    });
+  }
+
+  backfillImportBaselineHighWater(streamKey,committedAt=Date.now()) {
+    if(!validText(streamKey)||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||!validTime(committedAt))
+      throw new Error("INVALID_IMPORT_BASELINE_BACKFILL");
+    return this.#transaction(()=>{
+      const checkpoint=this.#db.prepare("SELECT complete FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey);
+      if(!checkpoint||checkpoint.complete!==1) throw new Error("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
+      const existing=this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key=?").get(streamKey);
+      if(existing) return Object.freeze({streamKey,baselineHighWaterBillId:existing.bill_id,backfilled:false});
+      const [,source,instrument]=streamKey.match(/^(okx_demo_(?:fills|funding)):(BTC|ETH)-USDT-SWAP$/);
+      const prefix=instrument+"-USDT-SWAP:";
+      const prior=this.#db.prepare("SELECT source_ref FROM strategy_ledger_events WHERE event_type='realized_pnl' AND source=? AND source_ref LIKE ? ORDER BY LENGTH(source_ref) DESC,source_ref DESC LIMIT 1").get(source,prefix+"%");
+      const baseline=prior?.source_ref?.slice(prefix.length)??"0";
+      if(!/^\\d{1,24}$/.test(baseline)) throw new Error("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
+      this.#db.prepare("INSERT INTO strategy_import_baseline_high_water(stream_key,bill_id) VALUES(?,?)").run(streamKey,baseline);
+      return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
     });
   }
 
