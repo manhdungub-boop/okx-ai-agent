@@ -244,9 +244,9 @@ export function createGoogleReviewerOAuthHandler({
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
       const sessionHash = await hashHex(cryptoProvider, "okx-google-reviewer-session", sessionSecret);
-      const existing = await executionLedger.resolveReviewerSession({ sessionHash, now });
-      const revoked = await executionLedger.revokeReviewerSession({ sessionHash, now });
-      if (!existing && revoked?.revoked !== true) return json(401, "REVIEWER_SESSION_REQUIRED");
+      // After Origin and CSRF validation, logout is idempotent even if expiry
+      // cleanup has already removed the session row.
+      await executionLedger.revokeReviewerSession({ sessionHash, now });
       return empty(204, [clearCookie(SESSION_COOKIE, "Lax"), clearCookie(CSRF_COOKIE, "Strict")]);
     } catch {
       return json(503, "OAUTH_UNAVAILABLE");
