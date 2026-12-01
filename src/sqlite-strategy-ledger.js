@@ -1100,12 +1100,13 @@ export class SqliteStrategyLedger {
           recoveredRows += 1;
         }
       } else {
+        const match=state.streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
+        if(!match) throw new Error("RECOVERY_PNL_STREAM_INVALID");
+        const kind=match[1],instrument=match[2]+"-USDT-SWAP";
         // Fill recovery progress counts only newly appended realized-PnL events.
         // Funding rows remain raw evidence rows and are counted by the persisted cursor.
         const committedCursor=BigInt(state.inProgressAfterBillId);
         if(kind!=="fills") recoveredRows=records.filter(row=>BigInt(row.billId)<committedCursor).length;
-        const match=state.streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
-        const kind=match[1],instrument=match[2]+"-USDT-SWAP";
         const expected=new Set();
         for(const row of records) {
           if(row.instType!=="SWAP"||row.instId!==instrument||typeof row.billId!=="string")
