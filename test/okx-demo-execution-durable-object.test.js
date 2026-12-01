@@ -210,8 +210,9 @@ test("Durable Object alarm freezes and retries a due intent using the real SQLit
    Date.now()-1,"intent-do-sqlite");
   await instance.alarm();
   assert.equal((await instance.getFreeze()).frozen,true);
-  assert.equal(instance.getEvents("intent-do-sqlite").some(event=>event.event_type==="SCOPE_FROZEN"),true);
-  assert.equal(instance.getEvents("intent-do-sqlite").some(event=>event.event_type==="RECONCILIATION_DEFERRED"),true);
+  const events=await instance.getEvents("intent-do-sqlite");
+  assert.equal(events.some(event=>event.event_type==="SCOPE_FROZEN"),true);
+  assert.equal(events.some(event=>event.event_type==="RECONCILIATION_DEFERRED"),true);
   assert.equal(alarms.some(value=>typeof value==="number"&&value>Date.now()),true);
  }finally{
   db.close();
