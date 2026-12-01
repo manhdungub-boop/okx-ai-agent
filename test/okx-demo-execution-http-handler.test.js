@@ -84,6 +84,11 @@ test("requires session-bound CSRF cookie and header for every state-changing rou
   "x-csrf-token":"d".repeat(64)
  }}));
  assert.equal(mismatch.status,403);
+ const matchingButUnbound=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{
+  cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+"d".repeat(64),
+  "x-csrf-token":"d".repeat(64)
+ }}));
+ assert.equal(matchingButUnbound.status,403);
  assert.equal(calls.length,0);
 });
 
