@@ -80,7 +80,12 @@ export async function createOkxDemoExecutionProposal({
     liquidationPrice:proposal.liquidationPrice,
     orderBodyJson:bodyJson,
     marketDataTimestamp:proposal.marketDataTimestamp,
-    accountSnapshotTimestamp:riskState.accountSnapshotTimestamp
+    accountSnapshotTimestamp:riskState.accountSnapshotTimestamp,
+    instrumentMetadata:{
+      instrumentId:instrument.instrumentId,instType:instrument.instType,ctType:instrument.ctType,
+      ctVal:instrument.ctVal,ctValCcy:instrument.ctValCcy,settleCcy:instrument.settleCcy,
+      lotSz:instrument.lotSz,minSz:instrument.minSz,tickSz:instrument.tickSz
+    }
   };
   const ledgerPolicy = { ...policy, maxSnapshotAgeMs };
   const intent = await ledger.createIntent({
