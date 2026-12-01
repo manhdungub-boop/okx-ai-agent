@@ -5,6 +5,12 @@ const ALLOWED_GET_PATHS = new Set([
 ]);
 
 function fail(code) { throw new Error(code); }
+function allowedGetPath(value) {
+  if (ALLOWED_GET_PATHS.has(value)) return true;
+  if (typeof value !== "string") return false;
+  return /^\\/api\\/v5\\/trade\\/order\\?instId=(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value) ||
+    /^\\/api\\/v5\\/trade\\/order-algo\\?algoClOrdId=[A-Za-z0-9]{1,32}$/.test(value);
+}
 function validSecret(value) { return typeof value === "string" && value.trim().length > 0; }
 
 function toBase64(bytes) {
@@ -35,7 +41,7 @@ export function createOkxDemoWebCryptoSigner({
   }
 
   async function signGet(requestPath) {
-    if (typeof requestPath !== "string" || !ALLOWED_GET_PATHS.has(requestPath)) {
+    if (typeof requestPath !== "string" || !allowedGetPath(requestPath)) {
       fail("OKX_DEMO_GET_PATH_NOT_ALLOWED");
     }
     const now = clock();
