@@ -287,6 +287,7 @@ export class OkxDemoExecutionLedger {
         !nonNegative(observation.cumulativeFilledNotionalUsdt) ||
         !nonNegative(observation.remainingOrderNotionalUsdt) ||
         !nonNegative(observation.positionNotionalUsdt) ||
+        !nonNegative(observation.reconciledFilledNotionalUsdt) ||
         !text(observation.filledSize) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
@@ -305,9 +306,12 @@ export class OkxDemoExecutionLedger {
       const cumulativeUnits = moneyUnits(observation.cumulativeFilledNotionalUsdt);
       const remainingUnits = moneyUnits(observation.remainingOrderNotionalUsdt);
       const positionUnits = moneyUnits(observation.positionNotionalUsdt);
+      const reconciledFilledUnits = moneyUnits(observation.reconciledFilledNotionalUsdt);
       const approvedUnits = moneyUnits(row.notional_usdt);
-      if (cumulativeUnits === null || remainingUnits === null || positionUnits === null || approvedUnits === null ||
-          cumulativeUnits + remainingUnits > approvedUnits || positionUnits > cumulativeUnits) fail("RECONCILIATION_NOTIONAL_MISMATCH");
+      if (cumulativeUnits === null || remainingUnits === null || positionUnits === null || reconciledFilledUnits === null || approvedUnits === null ||
+          cumulativeUnits + remainingUnits > approvedUnits || positionUnits > cumulativeUnits ||
+          reconciledFilledUnits > cumulativeUnits ||
+          observation.positionReconciled === true && reconciledFilledUnits !== cumulativeUnits) fail("RECONCILIATION_NOTIONAL_MISMATCH");
       const cumulativeFilled = cumulativeUnits / 100000000;
       const remainingOrder = remainingUnits / 100000000;
       const positionNotional = positionUnits / 100000000;
@@ -325,7 +329,7 @@ export class OkxDemoExecutionLedger {
           ["ACKNOWLEDGED","FILLED","CANCELED"].includes(next)) next = "PROTECTION_FAILED";
       const safeToUnfreeze = ["FILLED","CANCELED","REJECTED"].includes(next) &&
         observation.parentTerminal === true &&
-        observation.positionReconciled === true &&
+        observation.positionReconciled === true && reconciledFilledUnits === cumulativeUnits &&
         (positionNotional === 0 || observation.protectionVerified === true);
       const terminalFlatReconciled = observation.parentTerminal === true && observation.positionReconciled === true && positionUnits === 0;
       const unreflectedUnits = terminalFlatReconciled ? 0 :
@@ -353,7 +357,7 @@ export class OkxDemoExecutionLedger {
       this.#event(sql,{intentId,type:"RECONCILED_"+next,now,actor:"read-only-exchange-observation",fingerprint:row.fingerprint,
         details:{observedAt:observation.observedAt,filledSize:observation.filledSize,
           cumulativeFilledNotionalUsdt:cumulativeFilled,remainingOrderNotionalUsdt:remainingOrder,
-          positionNotionalUsdt:positionNotional,positionReconciled:observation.positionReconciled,
+          positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
         const remaining = rows(sql.exec("SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?)",
