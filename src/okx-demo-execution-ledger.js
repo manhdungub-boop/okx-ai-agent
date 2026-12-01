@@ -621,19 +621,21 @@ export class OkxDemoExecutionLedger {
       if(prior?.complete===1) fail("STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE");
       if(prior?.cursor_bill_id&&cursorBillId&&BigInt(cursorBillId)>=BigInt(prior.cursor_bill_id)) fail("STRATEGY_IMPORT_CURSOR_NOT_ADVANCING");
       if(prior?.cursor_bill_id&&cursorBillId===null&&!complete) fail("STRATEGY_IMPORT_CURSOR_REQUIRED");
+      let appended=0,duplicates=0;
       for(const event of normalized){
         const existing=rows(sql.exec("SELECT event_id,occurred_at,pnl_usdt,details_json FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl' AND source=? AND source_ref=?",this.scopeId,event.source,event.sourceRef))[0];
         if(existing){
           if(existing.event_id!==event.eventId||existing.occurred_at!==event.occurredAt||
             existing.pnl_usdt!==event.pnlUsdt||existing.details_json!==event.details) fail("STRATEGY_IMPORT_EVENT_COLLISION");
-          continue;
+          duplicates++;continue;
         }
         sql.exec("INSERT INTO okx_demo_strategy_risk_events(event_id,scope_id,event_type,occurred_at,pnl_usdt,equity_usdt,source,source_ref,details_json) VALUES(?,?,'realized_pnl',?,?,NULL,?,?,?)",
           event.eventId,this.scopeId,event.occurredAt,event.pnlUsdt,event.source,event.sourceRef,event.details);
+        appended++;
       }
       sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at",
         this.scopeId,streamKey,cursorBillId??null,complete?1:0,committedAt);
-      return Object.freeze({streamKey,appended:normalized.length,complete,cursorBillId:cursorBillId??null});
+      return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:cursorBillId??null});
     });
   }
 
