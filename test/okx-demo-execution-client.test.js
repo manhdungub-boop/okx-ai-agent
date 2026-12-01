@@ -18,10 +18,10 @@ const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAg
 const signerAuthority=Object.freeze({trustedExecutionClient:true});
 const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",ctVal:"0.0001",
  ctValCcy:"BTC",settleCcy:"USDT",lotSz:"1",minSz:"1",tickSz:"0.1"};
-function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
+function setup({fetchImpl,signerOverride,marketDataTimestamp=now,leverageResult}={}){
  const calls={claims:[],outcomes:[],requests:[]};
  const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
-  direction:"long",positionMode:"net_mode",marginMode:"isolated",orderType:"limit",
+  direction:"long",positionMode:"net_mode",marginMode:"isolated",orderType:"limit",leverage:2,
   clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",
   sz:"1",px:"50000.0",markPrice:"50000.0",slTriggerPx:"49000.0",tpTriggerPx:"52000.0",
   instrumentMetadata,orderBodyJson:body,marketDataTimestamp};
@@ -42,6 +42,7 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const client=createOkxDemoExecutionClient({
   mode:"demo",writeEnabled:true,signer,signerAuthority,ledger,
   getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,openPositions:[]}),
+  getLeverageInfo:async instId=>leverageResult||({mode:"demo",readOnly:true,source:"OKX_DEMO_PRIVATE_REST",data:[{instId,mgnMode:"isolated",posSide:"net",lever:"2"}]}),
   policy,
   fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):{
    status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
@@ -72,6 +73,14 @@ test("stale approved market data is rejected before the durable submission claim
  assert.equal(calls.outcomes.length,0);
 });
 
+test("rejects actual isolated leverage mismatch before claiming or submitting",async()=>{
+ const {client,calls}=setup({leverageResult:{mode:"demo",readOnly:true,source:"OKX_DEMO_PRIVATE_REST",
+  data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"3"}]}});
+ await assert.rejects(()=>client.submitApprovedIntent({intentId:"intent-leverage",fingerprint:"a".repeat(64)}),/APPROVED_LEVERAGE_MISMATCH/);
+ assert.equal(calls.claims.length,0);
+ assert.equal(calls.requests.length,0);
+ assert.equal(calls.outcomes.length,0);
+});
 test("network failure after POST starts records UNKNOWN and never retries",async()=>{
  const {client,calls}=setup({fetchImpl:async()=>{throw new Error("connection reset");}});
  const result=await client.submitApprovedIntent({intentId:"intent-2",fingerprint:"a".repeat(64)});
