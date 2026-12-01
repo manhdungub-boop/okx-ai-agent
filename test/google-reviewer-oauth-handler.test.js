@@ -135,6 +135,7 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   assert.equal(callback.headers.get("location"), ORIGIN + "/");
   assert.equal(exchangeCalls.length, 1);
   assert.match(harness.observedNonce, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(harness.observedNonce, start.location.searchParams.get("nonce"));
   assert.equal(exchangeCalls[0].url, "https://oauth2.googleapis.com/token");
   assert.equal(new URLSearchParams(exchangeCalls[0].init.body).get("code_verifier") !== null, true);
   assert.equal(ledger.transactions.size, 0);
@@ -267,6 +268,12 @@ test("logout requires same Origin and session-bound double-submit CSRF then revo
     method: "POST", headers: { origin: ORIGIN }
   }));
   assert.equal(alreadyLoggedOut.status, 204);
+  ledger.sessions.clear();
+  const afterExpiryCleanup = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST", headers: { origin: ORIGIN, cookie: cookies, "x-csrf-token": csrf }
+  }));
+  assert.equal(afterExpiryCleanup.status, 204);
+  assert.match(afterExpiryCleanup.headers.get("set-cookie"), /Max-Age=0/);
 });
 
 test("unknown paths are not captured by the OAuth handler", async () => {
