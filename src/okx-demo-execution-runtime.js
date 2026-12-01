@@ -11,6 +11,7 @@ import { createOkxDemoExecutionClient } from "./okx-demo-execution-client.js";
 import { createOkxDemoOrderReconciler } from "./okx-demo-order-reconciler.js";
 import { createOkxDemoExecutionHttpHandler } from "./okx-demo-execution-http-handler.js";
 import { createGoogleReviewerOAuthHandler } from "./google-reviewer-oauth-handler.js";
+import { createGoogleReviewerSessionAuthenticator } from "./google-reviewer-session-authenticator.js";
 import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-ledger-binding.js";
 import { DEFAULT_FUTURES_POLICY } from "./futures-risk-engine.js";
 import { syncOkxDemoPnlHistory, syncOkxDemoPnlHistoryIncremental } from "./okx-demo-history-importer.js";
@@ -43,10 +44,13 @@ export async function createOkxDemoExecutionRuntime({
  if(typeof fetchImpl!=="function"||!cryptoProvider?.subtle||typeof clock!=="function")fail("PREVIEW_RUNTIME_PLATFORM_REQUIRED");
  const allowedSubjects=env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim());
  if(!allowedSubjects.length||allowedSubjects.some(value=>!value)||new Set(allowedSubjects).size!==allowedSubjects.length)fail("GOOGLE_REVIEWER_CONFIGURATION_INVALID");
- const authenticateRequest=createGoogleReviewerAuthenticator({
+ const ledger=getOkxDemoExecutionLedgerStub(env);
+ const authenticateGoogle=createGoogleReviewerAuthenticator({
   clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,fetchImpl,cryptoProvider,clock
  });
- const ledger=getOkxDemoExecutionLedgerStub(env);
+ const authenticateRequest=createGoogleReviewerSessionAuthenticator({
+  executionLedger:ledger,cryptoProvider,clock
+ });
  const readSigner=createOkxDemoWebCryptoSigner({
   mode:"demo",readOnly:true,apiKey:env.OKX_DEMO_API_KEY,
   secretKey:env.OKX_DEMO_SECRET_KEY,passphrase:env.OKX_DEMO_PASSPHRASE,
@@ -82,7 +86,7 @@ export async function createOkxDemoExecutionRuntime({
  }
  const authenticate=authenticateRequest;
  const oauthHandler=createGoogleReviewerOAuthHandler({
-  env,executionLedger:ledger,authenticateGoogle:authenticateRequest,
+  env,executionLedger:ledger,authenticateGoogle,
   fetchImpl,cryptoProvider,clock
  });
  const approvalGate=createOkxDemoDurableApprovalGate({ledger,authenticateRequest:authenticate});
