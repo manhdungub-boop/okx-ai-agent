@@ -138,7 +138,7 @@ export class OkxDemoExecutionLedger {
     for (const item of abandoned) {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,next_reconcile_at=? WHERE intent_id=? AND state=?",
         STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
-      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=CASE WHEN okx_demo_execution_freeze.frozen=1 AND okx_demo_execution_freeze.reason IS NOT NULL THEN okx_demo_execution_freeze.reason ELSE excluded.reason END,updated_at=excluded.updated_at",
         this.scopeId,"ABANDONED_SUBMISSION_RECOVERED_AS_UNKNOWN",now);
       this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
         actor:"durable-restart-recovery",fingerprint:item.fingerprint,
@@ -159,9 +159,9 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0 OR COALESCE((SELECT f.frozen FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id),0)=1) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-        "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
+        "PROTECTION_FAILED","FILLED","CANCELED","REJECTED",now,"FILLED","CANCELED","REJECTED",limit
       )).map(row=>Object.freeze({
         intentId:row.intent_id,state:row.state,nextReconcileAt:row.next_reconcile_at,
         reservedNotionalUsdt:row.reserved_notional_usdt
@@ -352,7 +352,7 @@ export class OkxDemoExecutionLedger {
       this.#event(sql,{intentId,type:outcome,now,fingerprint:row.fingerprint,
         details:{exchangeOrderId:exchangeOrderId || null}});
       if (outcome === "UNKNOWN") {
-        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=CASE WHEN okx_demo_execution_freeze.frozen=1 AND okx_demo_execution_freeze.reason IS NOT NULL THEN okx_demo_execution_freeze.reason ELSE excluded.reason END,updated_at=excluded.updated_at",
           this.scopeId,"SUBMISSION_OUTCOME_UNKNOWN",now);
       }
       return Object.freeze({intentId,state:outcome,scopeFrozen:this.#frozen(sql)?.frozen===1});
@@ -452,7 +452,7 @@ export class OkxDemoExecutionLedger {
         (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || positionNotional>0 || this.#frozen(sql)?.frozen===1) ? now+5000 : null,intentId);
       if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) ||
           !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
-        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=CASE WHEN okx_demo_execution_freeze.frozen=1 AND okx_demo_execution_freeze.reason IS NOT NULL THEN okx_demo_execution_freeze.reason ELSE excluded.reason END,updated_at=excluded.updated_at",
           this.scopeId,next,now);
       }
       const observationId = this.cryptoProvider?.randomUUID?.();
@@ -474,12 +474,16 @@ export class OkxDemoExecutionLedger {
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
         const remaining = rows(sql.exec(
-          "SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0)",
+          "SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0)",
           this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
           STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
         ));
-        if (remaining.length === 0) sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
-          this.scopeId,now);
+        if (remaining.length === 0) {
+           sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
+             this.scopeId,now);
+           sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE scope_id=? AND state IN (?,?) AND reserved_notional_usdt=0 AND COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)=0",
+             this.scopeId,STATES.FILLED,STATES.CANCELED);
+         }
       }
       return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
     });
@@ -493,7 +497,7 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const row=this.#intent(sql,intentId);
       if(!row||!["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-        "PROTECTION_FAILED","FILLED","CANCELED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+        "PROTECTION_FAILED","FILLED","CANCELED","REJECTED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
       const next=now+retryAfterMs;
       sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",next,intentId);
       this.#event(sql,{intentId,type:"RECONCILIATION_DEFERRED",now,actor:"read-only-reconciler",
@@ -504,8 +508,8 @@ export class OkxDemoExecutionLedger {
 
   getNextReconciliationAt() {
     const row=rows(this.ctx.storage.sql.exec(
-      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL",
-      this.scopeId
+      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?,?) AND (state NOT IN (?,?,?) OR reserved_notional_usdt>0 OR COALESCE((SELECT json_extract(r.observation_json,'$.positionNotionalUsdt') FROM okx_demo_execution_reconciliations r WHERE r.scope_id=okx_demo_execution_intents.scope_id AND r.intent_id=okx_demo_execution_intents.intent_id ORDER BY r.observed_at DESC,r.observation_id DESC LIMIT 1),0)>0 OR COALESCE((SELECT f.frozen FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id),0)=1)",
+      this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","FILLED","CANCELED","REJECTED","FILLED","CANCELED","REJECTED"
     ))[0];
     return row?.next_at ?? null;
   }
@@ -517,7 +521,7 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
-      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=CASE WHEN okx_demo_execution_freeze.frozen=1 AND okx_demo_execution_freeze.reason IS NOT NULL THEN okx_demo_execution_freeze.reason ELSE excluded.reason END,updated_at=excluded.updated_at",
         this.scopeId,reason,now);
       sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",now+5000,intentId);
       this.#event(sql,{intentId,type:"SCOPE_FROZEN",now,actor:"execution-monitor",fingerprint:row.fingerprint,details:{reason}});
