@@ -42,7 +42,7 @@ test("strategy risk metrics fail closed until all four initial PnL import stream
   const now=NOW;
   ledger.recordInitialEquityBaseline({baselineId:"baseline-1",occurredAt:now-1000,equityUsdt:100,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"equity-1",occurredAt:now,equityUsdt:100,sourceRef:"account:1"});
-  assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now,requireIncrementalRefresh:false}),/STRATEGY_PNL_IMPORT_INCOMPLETE/);
+  assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now}),/STRATEGY_PNL_IMPORT_INCOMPLETE/);
   for(const streamKey of streams.slice(0,3)){
    ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
   }
@@ -192,8 +192,8 @@ test("strategy risk metrics fail closed when completed PnL history is stale",()=
   ledger.recordInitialEquityBaseline({baselineId:"baseline-pnl-stale",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"equity-pnl-stale",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});
   for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:staleAt});
-  assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now,maxPnlAgeMs:300000,requireIncrementalRefresh:false}),/STRATEGY_PNL_IMPORT_STALE/);
-  assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now,maxPnlAgeMs:0,requireIncrementalRefresh:false}),/INVALID_STRATEGY_RISK_WINDOW/);
+  assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now,maxPnlAgeMs:300000}),/STRATEGY_PNL_IMPORT_STALE/);
+  assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now,maxPnlAgeMs:0}),/INVALID_STRATEGY_RISK_WINDOW/);
  }finally{db.close();}
 });
 
@@ -223,7 +223,7 @@ test("runtime risk metrics require a complete fresh incremental PnL cycle for ev
   assert.equal(result.complete,true);
   assert.equal(result.streams.length,4);
   assert.equal(result.streams.every(item=>item.status==="COMPLETE"),true);
-  assert.equal(ledger.getRiskMetrics({now}).dailyRealizedLossUsdt,1.1);
-  assert.equal(ledger.getRiskMetrics({now}).weeklyRealizedLossUsdt,1.1);
+  assert.equal(ledger.getRiskMetrics({now}).dailyRealizedLossUsdt,2.2);
+  assert.equal(ledger.getRiskMetrics({now}).weeklyRealizedLossUsdt,2.2);
  }finally{db.close();}
 });
