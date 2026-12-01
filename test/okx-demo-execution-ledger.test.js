@@ -551,6 +551,7 @@ test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only re
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.markPostStarted({intentId:"intent-1",now:now+1});
   assert.deepEqual(ledger.listReconciliationCandidates({now:now+1000}),[]);
   const due=ledger.listReconciliationCandidates({now:now+16000,submissionTimeoutMs:15000});
   assert.equal(ledger.getIntent("intent-1").state,S.UNKNOWN);
