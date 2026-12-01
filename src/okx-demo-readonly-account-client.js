@@ -11,6 +11,12 @@ async function requestJson(ctx,path){
   if(!response||response.status!==200||response.ok!==true){
    const error=new Error("OKX_DEMO_HTTP_ERROR");
    if(Number.isInteger(response?.status))error.statusCode=response.status;
+   // Preserve only the numeric exchange error code for safe diagnostics.
+   // Never include the response message or request headers in thrown errors.
+   try{
+    const failureBody=await response.clone().json();
+    if(typeof failureBody?.code==="string"&&/^\d{1,8}$/.test(failureBody.code))error.apiCode=failureBody.code;
+   }catch{}
    throw error;
   }
   const len=response.headers?.get?.("content-length");if(len!=null){const n=Number(len);if(!Number.isSafeInteger(n)||n<0||n>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");}
