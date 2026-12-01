@@ -25,7 +25,7 @@ async function readJson(response) {
  * outcome is UNKNOWN and must be resolved by read-only clOrdId reconciliation.
  */
 export function createOkxDemoExecutionClient({
-  mode, writeEnabled, signer, ledger, getReconciledState,
+  mode, writeEnabled, signer, signerAuthority, ledger, getReconciledState,
   policy, fetchImpl = globalThis.fetch, timeoutMs = 8000,
   clock = () => Date.now()
 } = {}) {
@@ -33,6 +33,7 @@ export function createOkxDemoExecutionClient({
   if (writeEnabled !== true) fail("DEMO_ORDER_WRITES_DISABLED");
   if (!signer || signer.mode !== "demo" || signer.writeEnabled !== true ||
       typeof signer.signOrder !== "function" ||
+      !signerAuthority || typeof signerAuthority !== "object" ||
       !ledger || !["getIntent","claimSubmission","recordSubmissionOutcome"].every(k => typeof ledger[k] === "function") ||
       typeof getReconciledState !== "function" || !policy ||
       typeof fetchImpl !== "function" || typeof clock !== "function" ||
@@ -89,7 +90,8 @@ export function createOkxDemoExecutionClient({
         },
         instrument:proposal.instrumentMetadata,
         positionMode:proposal.positionMode,
-        maxNotionalUsdt:approvedPolicy.maxPositionNotionalUsdt
+        maxNotionalUsdt:approvedPolicy.maxPositionNotionalUsdt,
+        authority:signerAuthority
       });
       if (!signed || signed.mode !== "demo" || signed.writeEnabled !== true ||
           signed.method !== "POST" || signed.path !== ORDER_PATH ||
