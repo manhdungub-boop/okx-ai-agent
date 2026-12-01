@@ -159,7 +159,7 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
         "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
       )).map(row=>Object.freeze({
@@ -507,8 +507,13 @@ export class OkxDemoExecutionLedger {
           this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
           STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
         ));
-        if (remaining.length === 0) sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
-          this.scopeId,now);
+        if (remaining.length === 0) {
+          sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
+            this.scopeId,now);
+          // Once the freeze is cleared, a flat terminal intent no longer needs
+          // a retry alarm; otherwise its stale deadline can wake the DO forever.
+          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0",intentId);
+        }
       }
       return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
     });
