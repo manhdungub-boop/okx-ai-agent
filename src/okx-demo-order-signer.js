@@ -28,7 +28,7 @@ function validateOrderBody(rawBody) {
       typeof body.clOrdId !== "string" || !ID.test(body.clOrdId) ||
       !["buy", "sell"].includes(body.side) || body.ordType !== "limit" ||
       typeof body.px !== "string" || !DECIMAL.test(body.px) || !/[1-9]/.test(body.px) ||
-      typeof body.sz !== "string" || !DECIMAL.test(body.sz) ||
+      typeof body.sz !== "string" || !DECIMAL.test(body.sz) || !/[1-9]/.test(body.sz) ||
       !/[1-9]/.test(body.sz)) fail("OKX_DEMO_ORDER_BODY_NOT_ALLOWED");
   if (body.posSide !== undefined &&
       !((body.posSide === "long" && body.side === "buy") ||
