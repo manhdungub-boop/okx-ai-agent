@@ -95,17 +95,19 @@ export function createOkxDemoOrderReconciliationClient({
     if(!proposal||!order?.found||order.verified!==true)fail("VERIFIED_PARENT_ORDER_REQUIRED");
     if(order.order.instId!==proposal.instrumentId||order.order.clOrdId!==proposal.clientOrderId)fail("PARENT_ORDER_IDENTITY_MISMATCH");
     const filled=positiveDecimal(order.order.accFillSz);
-    if(!filled)return Object.freeze({verified:true,parentState:order.order.state,filled:false,protectionStatus:"NOT_REQUIRED_NO_FILL",protectionVerified:false});
-    if(order.order.state!=="filled")return Object.freeze({verified:true,parentState:order.order.state,filled:true,protectionStatus:"PENDING_PARENT_FULL_FILL",protectionVerified:false});
+    if(!filled)return Object.freeze({verified:true,parentState:order.order.state,parentTerminal:["filled","canceled","mmp_canceled"].includes(order.order.state),filled:false,protectionStatus:"NOT_REQUIRED_NO_FILL",protectionVerified:false});
+    if(["canceled","mmp_canceled"].includes(order.order.state))return Object.freeze({verified:true,parentState:order.order.state,parentTerminal:true,filled:true,protectionStatus:"CANCELED_PARTIAL_UNPROTECTED",protectionVerified:false});
+    if(order.order.state!=="filled")return Object.freeze({verified:true,parentState:order.order.state,parentTerminal:false,filled:true,protectionStatus:"PENDING_PARENT_FULL_FILL",protectionVerified:false});
     const algo=await getAttachedAlgoOrder({algoClOrdId:proposal.algoClientOrderId});
     if(!algo.found)return Object.freeze({verified:true,parentState:order.order.state,filled:true,protectionStatus:"MISSING",protectionVerified:false});
     const a=algo.algo;
     const matches=a.instId===proposal.instrumentId&&a.side===order.order.side&&
-      a.tdMode==="isolated"&&compareDecimal(a.sz,order.order.accFillSz)&&
+      a.tdMode==="isolated"&&a.posSide===(proposal.posSide??"net")&&order.order.posSide===(proposal.posSide??"net")&&
+      compareDecimal(a.sz,order.order.accFillSz)&&
       a.tpTriggerPx===proposal.tpTriggerPx&&a.slTriggerPx===proposal.slTriggerPx&&
       a.tpTriggerPxType==="mark"&&a.slTriggerPxType==="mark";
     return Object.freeze({
-      verified:true,parentState:order.order.state,filled:true,
+      verified:true,parentState:order.order.state,parentTerminal:true,filled:true,
       protectionStatus:matches?"VERIFIED":"MISMATCH",
       protectionVerified:matches,algoOrder:a
     });
