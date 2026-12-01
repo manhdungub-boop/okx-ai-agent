@@ -9,14 +9,14 @@ import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-durable-obje
 function fail(code){throw new Error(code);}
 
 /** Scheduled Preview-only read/reconcile path. No order-write client is created. */
-export async function runOkxDemoExecutionMonitorCron(env,clock=()=>Date.now()){
+export async function runOkxDemoExecutionMonitorCron(env,clock=()=>Date.now(),ledgerOverride=null){
  if(env?.OKX_DEMO_MODE!=="demo")fail("DEMO_MODE_REQUIRED");
- if(!env.OKX_DEMO_EXECUTION_LEDGER||!env.OKX_DEMO_EXECUTION_SCOPE_ID) {
+ if(!ledgerOverride&&(!env.OKX_DEMO_EXECUTION_LEDGER||!env.OKX_DEMO_EXECUTION_SCOPE_ID)) {
   return Object.freeze({status:"NOT_CONFIGURED",mode:"demo",readOnly:true,exchangeOrderWrites:false});
  }
  const now=clock();
  if(!Number.isSafeInteger(now)||now<=0)fail("INVALID_MONITOR_CLOCK");
- const ledger=getOkxDemoExecutionLedgerStub(env);
+ const ledger=ledgerOverride??getOkxDemoExecutionLedgerStub(env);
  const signer=createOkxDemoWebCryptoSigner({
   mode:"demo",readOnly:true,apiKey:env.OKX_DEMO_API_KEY,
   secretKey:env.OKX_DEMO_SECRET_KEY,passphrase:env.OKX_DEMO_PASSPHRASE,
