@@ -32,6 +32,13 @@ test("requires a verified principal for both approval and rejection",async()=>{
  assert.equal(calls.length,0);
 });
 
+test("requires a bounded opaque session secret and never falls back to Bearer",async()=>{
+ const {gate,calls}=fixture({principal:{subject:"google-sub",roles:["reviewer"]}});
+ assert.deepEqual(await gate.approve({request:request(),intentId,fingerprint,confirmationPhrase:"APPROVE intent-1"}),
+  {approved:false,reason:"AUTHENTICATION_REQUIRED"});
+ assert.equal(calls.length,0);
+});
+
 test("authentication exceptions and missing request fail closed",async()=>{
  const {gate,calls}=fixture({authenticateRequest:async()=>{throw new Error("JWKS unavailable");}});
  assert.deepEqual(await gate.approve({request:request(),intentId,fingerprint,confirmationPhrase:"APPROVE intent-1"}),
@@ -44,7 +51,7 @@ test("authentication exceptions and missing request fail closed",async()=>{
 test("durable ledger failures do not report successful approval or rejection",async()=>{
  const gate=createOkxDemoDurableApprovalGate({
   ledger:{async approveIntent(){throw new Error("db");},async rejectIntent(){throw new Error("db");}},
-  authenticateRequest:async()=>({subject:"sub",roles:["reviewer"]})
+  authenticateRequest:async()=>({subject:"sub",roles:["reviewer"],sessionSecret})
  });
  assert.deepEqual(await gate.approve({request:request(),intentId,fingerprint,confirmationPhrase:"APPROVE intent-1"}),
   {approved:false,reason:"DURABLE_APPROVAL_FAILED"});
