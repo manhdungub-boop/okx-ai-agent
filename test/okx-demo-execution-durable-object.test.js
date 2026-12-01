@@ -37,6 +37,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   claimSubmission(x){calls.push(["claimSubmission",x]);return {claimed:true};}
   recordSubmissionOutcome(x){calls.push(["outcome",x]);return {ok:true};}
   recordReconciliation(x){calls.push(["reconcile",x]);return {ok:true};}
+  freezeScope(x){calls.push(["freeze",x]);return {frozen:true};}
   getIntent(x){return x;}
   getEvents(x){return [x];}
   getReconciliations(x){return [{observationId:x}];}
