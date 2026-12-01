@@ -94,13 +94,15 @@ test("unprotected partial fill freezes the whole scope until terminal position a
   ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
   const partial=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
    verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"0.2",
+   cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:16,positionNotionalUsdt:0,
    protectionVerified:false,parentTerminal:false,positionReconciled:false
   }});
   assert.equal(partial.state,S.PARTIALLY_FILLED_UNPROTECTED);
   assert.equal(partial.scopeFrozen,true);
   const terminal=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
    verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"0.2",
-   protectionVerified:true,parentTerminal:true,positionReconciled:true
+   cumulativeFilledNotionalUsdt:4,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
   assert.equal(terminal.state,S.CANCELED);
   assert.equal(terminal.scopeFrozen,false);
