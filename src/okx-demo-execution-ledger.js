@@ -108,7 +108,12 @@ export class OkxDemoExecutionLedger {
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_update BEFORE UPDATE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_delete BEFORE DELETE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)",
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze_owners (scope_id TEXT NOT NULL, intent_id TEXT NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(scope_id,intent_id))"
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze_owners (scope_id TEXT NOT NULL, intent_id TEXT NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(scope_id,intent_id))",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_risk_events (event_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('realized_pnl','equity_snapshot')), occurred_at INTEGER NOT NULL CHECK(occurred_at>=0), pnl_usdt REAL, equity_usdt REAL, source TEXT NOT NULL, source_ref TEXT NOT NULL, details_json TEXT NOT NULL DEFAULT '{}', UNIQUE(scope_id,event_type,source,source_ref), CHECK((event_type='realized_pnl' AND pnl_usdt IS NOT NULL AND equity_usdt IS NULL) OR (event_type='equity_snapshot' AND pnl_usdt IS NULL AND equity_usdt>0)))",
+      "CREATE INDEX IF NOT EXISTS idx_okx_demo_strategy_risk_events_time ON okx_demo_strategy_risk_events(scope_id,event_type,occurred_at)",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_update BEFORE UPDATE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
+      "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_delete BEFORE DELETE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, PRIMARY KEY(scope_id,stream_key))"
     ];
     for (const statement of schema) sql.exec(statement);
     // Upgrade legacy frozen scopes conservatively: preserve an owner for each
@@ -587,6 +592,100 @@ export class OkxDemoExecutionLedger {
     const row=this.#frozen(this.ctx.storage.sql);
     return Object.freeze({frozen:row?.frozen===1,reason:row?.reason ?? null});
   }
+
+  /**
+   * Append-only, scope-isolated strategy PnL/equity ledger. Import cursors and
+   * their rows commit atomically; Risk Engine refuses metrics until all four
+   * OKX Demo fills/funding streams have completed their initial bounded scan.
+   */
+  commitRealizedPnlImportPage({streamKey,events,cursorBillId,complete,committedAt}={}) {
+    const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
+    if(!match||!Array.isArray(events)||events.length>100||!integer(committedAt)||
+      typeof complete!=="boolean"||
+      (cursorBillId!==null&&cursorBillId!==undefined&&(typeof cursorBillId!=="string"||!/^\\d{1,24}$/.test(cursorBillId)))||
+      (events.length>0&&!cursorBillId)) fail("INVALID_STRATEGY_IMPORT_PAGE");
+    const kind=match[1],instrumentId=match[2]+"-USDT-SWAP";
+    const normalized=events.map(event=>{
+      if(!event||event.source!==(kind==="fills"?"okx_demo_fills":"okx_demo_funding")||
+        event.details?.instrumentId!==instrumentId||!text(event.eventId)||!text(event.sourceRef)||
+        !integer(event.occurredAt)||typeof event.pnlUsdt!=="number"||!Number.isFinite(event.pnlUsdt)||
+        !event.details||typeof event.details!=="object"||Array.isArray(event.details)) fail("STRATEGY_IMPORT_EVENT_INVALID");
+      const details=JSON.stringify(event.details);
+      if(new TextEncoder().encode(details).byteLength>8192) fail("STRATEGY_IMPORT_EVENT_TOO_LARGE");
+      return {...event,details};
+    });
+    const seen=new Set();
+    for(const event of normalized){const key=event.source+"\\u0000"+event.sourceRef;if(seen.has(key))fail("STRATEGY_IMPORT_DUPLICATE_SOURCE_REF");seen.add(key);}
+    return this.#tx(sql=>{
+      const prior=rows(sql.exec("SELECT * FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+      if(prior?.complete===1) fail("STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE");
+      if(prior?.cursor_bill_id&&cursorBillId&&BigInt(cursorBillId)>=BigInt(prior.cursor_bill_id)) fail("STRATEGY_IMPORT_CURSOR_NOT_ADVANCING");
+      if(prior?.cursor_bill_id&&cursorBillId===null&&!complete) fail("STRATEGY_IMPORT_CURSOR_REQUIRED");
+      for(const event of normalized){
+        const existing=rows(sql.exec("SELECT event_id,occurred_at,pnl_usdt,details_json FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl' AND source=? AND source_ref=?",this.scopeId,event.source,event.sourceRef))[0];
+        if(existing){
+          if(existing.event_id!==event.eventId||existing.occurred_at!==event.occurredAt||
+            existing.pnl_usdt!==event.pnlUsdt||existing.details_json!==event.details) fail("STRATEGY_IMPORT_EVENT_COLLISION");
+          continue;
+        }
+        sql.exec("INSERT INTO okx_demo_strategy_risk_events(event_id,scope_id,event_type,occurred_at,pnl_usdt,equity_usdt,source,source_ref,details_json) VALUES(?,?,'realized_pnl',?,?,NULL,?,?,?)",
+          event.eventId,this.scopeId,event.occurredAt,event.pnlUsdt,event.source,event.sourceRef,event.details);
+      }
+      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at",
+        this.scopeId,streamKey,cursorBillId??null,complete?1:0,committedAt);
+      return Object.freeze({streamKey,appended:normalized.length,complete,cursorBillId:cursorBillId??null});
+    });
+  }
+
+  appendEquitySnapshot({eventId,occurredAt,equityUsdt,source="OKX_DEMO_PRIVATE_REST",sourceRef,details={}}={}) {
+    if(!text(eventId)||!integer(occurredAt)||typeof equityUsdt!=="number"||!Number.isFinite(equityUsdt)||equityUsdt<=0||
+      source!=="OKX_DEMO_PRIVATE_REST"||!text(sourceRef)||!details||typeof details!=="object"||Array.isArray(details)) fail("INVALID_STRATEGY_EQUITY_SNAPSHOT");
+    const json=JSON.stringify(details);
+    if(new TextEncoder().encode(json).byteLength>8192) fail("STRATEGY_EQUITY_DETAILS_TOO_LARGE");
+    return this.#tx(sql=>{
+      const prior=rows(sql.exec("SELECT event_id,occurred_at,equity_usdt,details_json FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' AND source=? AND source_ref=?",this.scopeId,source,sourceRef))[0];
+      if(prior){
+        if(prior.event_id!==eventId||prior.occurred_at!==occurredAt||prior.equity_usdt!==equityUsdt||prior.details_json!==json) fail("STRATEGY_EQUITY_SNAPSHOT_COLLISION");
+        return Object.freeze({appended:false,duplicate:true,eventId});
+      }
+      sql.exec("INSERT INTO okx_demo_strategy_risk_events(event_id,scope_id,event_type,occurred_at,pnl_usdt,equity_usdt,source,source_ref,details_json) VALUES(?,?,'equity_snapshot',?,NULL,?,?,?,?)",
+        eventId,this.scopeId,occurredAt,equityUsdt,source,sourceRef,json);
+      return Object.freeze({appended:true,duplicate:false,eventId});
+    });
+  }
+
+  getStrategyImportStreams() {
+    return rows(this.ctx.storage.sql.exec("SELECT stream_key,cursor_bill_id,complete,updated_at FROM okx_demo_strategy_import_streams WHERE scope_id=? ORDER BY stream_key",this.scopeId))
+      .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at}));
+  }
+
+  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000}={}) {
+    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0) fail("INVALID_STRATEGY_RISK_WINDOW");
+    const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
+    const streams=this.getStrategyImportStreams();
+    if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
+    const sql=this.ctx.storage.sql;
+    const latest=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",this.scopeId))[0];
+    if(!latest) fail("EQUITY_SNAPSHOT_REQUIRED");
+    if(latest.occurred_at>now||now-latest.occurred_at>maxSnapshotAgeMs) fail("EQUITY_SNAPSHOT_STALE");
+    // Fixed UTC+7 accounting calendar (Asia/Ho_Chi_Minh): midnight local and Monday week start.
+    const offset=7*60*60*1000,localNow=now+offset,dayStart=Math.floor(localNow/86400000)*86400000-offset;
+    const weekday=new Date(localNow).getUTCDay(),daysSinceMonday=(weekday+6)%7;
+    const weekStart=dayStart-daysSinceMonday*86400000;
+    const pnl=rows(sql.exec("SELECT COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS daily_loss,COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS weekly_loss FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl'",
+      dayStart,now,weekStart,now,this.scopeId))[0];
+    const snapshots=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' AND occurred_at<=? ORDER BY occurred_at,event_id",this.scopeId,now));
+    if(!snapshots.length) fail("EQUITY_SNAPSHOT_REQUIRED");
+    const initialEquity=snapshots[0].equity_usdt;
+    let peak=initialEquity,maxDrawdown=0;
+    for(const item of snapshots){peak=Math.max(peak,item.equity_usdt);maxDrawdown=Math.max(maxDrawdown,peak-item.equity_usdt);}
+    return Object.freeze({dailyRealizedLossUsdt:pnl.daily_loss,weeklyRealizedLossUsdt:pnl.weekly_loss,
+      strategyDrawdownUsdt:maxDrawdown,currentDrawdownUsdt:Math.max(0,peak-latest.equity_usdt),
+      currentEquityUsdt:latest.equity_usdt,equitySnapshotAt:latest.occurred_at,
+      accountingTimeZone:"Asia/Ho_Chi_Minh",source:"OKX_DEMO_DURABLE_STRATEGY_LEDGER",readOnly:true});
+  }
+
+
 }
 
 export { STATES as OKX_DEMO_EXECUTION_STATES };
