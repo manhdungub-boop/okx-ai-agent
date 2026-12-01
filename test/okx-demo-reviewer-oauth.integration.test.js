@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../src/okx-demo-worker.js";
 import { createGoogleReviewerOAuthHandler } from "../src/google-reviewer-oauth-handler.js";
 import { createOkxDemoExecutionLedgerRpcClass } from "../src/okx-demo-execution-durable-object.js";
+import { createOkxDemoExecutionClient } from "../src/okx-demo-execution-client.js";
+import { createOkxDemoOrderReconciler } from "../src/okx-demo-order-reconciler.js";
 
 const ORIGIN = "https://preview.example.test";
 const SESSION_SECRET = "s".repeat(43);
@@ -182,6 +184,97 @@ test("real OAuth handler and SQLite Durable Object allow exactly one concurrent 
     assert.equal(principal.subject, "integration-reviewer-subject");
     db.close();
   }
+});
+
+
+test("ambiguous Demo order POST is marked UNKNOWN, reconciled read-only, and never retried", async () => {
+  const now = 1_800_000_000_000;
+  const proposal = {
+    mode: "demo", product: "SWAP", accountScopeId: "scope-integration",
+    instrumentId: "BTC-USDT-SWAP", direction: "long", positionMode: "net_mode",
+    marginMode: "isolated", orderType: "limit", leverage: 2,
+    clientOrderId: "integration-order-1", algoClientOrderId: "integration-algo-1",
+    sz: "1", px: "50000", markPrice: "50000",
+    slTriggerPx: "49000", tpTriggerPx: "52000",
+    contractValue: "0.0001", marketDataTimestamp: now,
+    orderBodyJson: JSON.stringify({ instId: "BTC-USDT-SWAP", clOrdId: "integration-order-1" })
+  };
+  const events = [];
+  const intent = { intent_id: "intent-ambiguous", state: "APPROVED",
+    fingerprint: FINGERPRINT, proposal };
+  const ledger = {
+    async getIntent() { return intent; },
+    async claimSubmission(input) { events.push(["claim", input]); return {
+      claimed: true, state: "SUBMITTING", clOrdId: proposal.clientOrderId
+    }; },
+    async recordSubmissionOutcome(input) { events.push(["outcome", input]); return { recorded: true }; },
+    async deferReconciliation(input) { events.push(["defer", input]); return { deferred: true }; },
+    async freezeScope(input) { events.push(["freeze", input]); return { frozen: true }; },
+    async recordReconciliation(input) { events.push(["reconciliation", input]); return { recorded: true }; }
+  };
+  let orderPosts = 0;
+  let orderLookups = 0;
+  const signedHeaders = {
+    "OK-ACCESS-KEY": "fake-demo-key",
+    "OK-ACCESS-SIGN": "fake-signature",
+    "OK-ACCESS-TIMESTAMP": "2026-12-02T00:00:00.000Z",
+    "OK-ACCESS-PASSPHRASE": "fake-demo-passphrase",
+    "x-simulated-trading": "1",
+    "content-type": "application/json"
+  };
+  const authority = Object.freeze({ trusted: true });
+  const client = createOkxDemoExecutionClient({
+    mode: "demo", writeEnabled: true, signerAuthority: authority, ledger,
+    signer: { mode: "demo", writeEnabled: true, async signOrder() {
+      return { mode: "demo", writeEnabled: true, method: "POST",
+        path: "/api/v5/trade/order", body: proposal.orderBodyJson, headers: signedHeaders };
+    } },
+    getReconciledState: async () => ({
+      mode: "demo", readOnly: true, source: "OKX_DEMO_RECONCILIATION",
+      accountSnapshotTimestamp: now, openPositions: []
+    }),
+    getLeverageInfo: async () => ({
+      mode: "demo", readOnly: true, source: "OKX_DEMO_PRIVATE_REST",
+      data: [{ instId: proposal.instrumentId, mgnMode: "isolated", posSide: "net", lever: "2" }]
+    }),
+    policy: { maxMarketDataAgeMs: 5_000, maxAggregateExposureUsdt: 50,
+      maxConcurrentPositions: 2, maxPositionNotionalUsdt: 25 },
+    clock: () => now,
+    fetchImpl: async (_url, init) => {
+      assert.equal(init.method, "POST");
+      orderPosts++;
+      throw new Error("simulated connection reset after request start");
+    },
+    timeoutMs: 500
+  });
+  const submitted = await client.submitApprovedIntent({
+    intentId: "intent-ambiguous", fingerprint: FINGERPRINT
+  });
+  assert.equal(submitted.status, "UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION");
+  assert.equal(orderPosts, 1);
+  assert.equal(events.filter(event => event[0] === "outcome" && event[1].outcome === "UNKNOWN").length, 1);
+
+  const reconciler = createOkxDemoOrderReconciler({
+    mode: "demo",
+    accountClient: {
+      async getOrderByClientId(instId, clOrdId) {
+        orderLookups++;
+        assert.equal(instId, proposal.instrumentId);
+        assert.equal(clOrdId, proposal.clientOrderId);
+        return { mode: "demo", readOnly: true, source: "OKX_DEMO_PRIVATE_REST", data: [] };
+      },
+      async getAlgoOrderByClientId() { throw new Error("must not be called when order is not found"); },
+      async getPositionsHistory() { throw new Error("must not be called when order is not found"); }
+    },
+    getRiskState: async () => { throw new Error("must not be called when order is not found"); },
+    ledger, clock: () => now, maxSnapshotAgeMs: 5_000
+  });
+  const reconciled = await reconciler.reconcileIntent("intent-ambiguous");
+  assert.equal(reconciled.status, "ORDER_NOT_FOUND_UNRESOLVED");
+  assert.equal(orderLookups, 1);
+  assert.equal(orderPosts, 1);
+  assert.equal(events.filter(event => event[0] === "defer").length, 1);
+  assert.equal(events.some(event => event[0] === "freeze"), false);
 });
 
 test("real Worker router rejects Bearer-only, missing-CSRF, wrong-Origin, expired and revoked sessions before approval", async () => {
