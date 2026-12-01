@@ -118,8 +118,11 @@ export function createGoogleReviewerAuthenticator({
     const aud = claims.aud;
     const audienceMatches = typeof aud === "string" ? aud === clientId :
       Array.isArray(aud) && aud.every(value => typeof value === "string") && aud.includes(clientId);
+    const authorizedPartyMatches = claims.azp === undefined
+      ? !Array.isArray(aud)
+      : claims.azp === clientId;
     const tolerance = clockToleranceSeconds;
-    if (claims.iss !== GOOGLE_OIDC_ISSUER || !audienceMatches ||
+    if (claims.iss !== GOOGLE_OIDC_ISSUER || !audienceMatches || !authorizedPartyMatches ||
         typeof claims.sub !== "string" || !subjectSet.has(claims.sub) ||
         !Number.isFinite(claims.exp) || claims.exp <= now - tolerance ||
         !Number.isFinite(claims.iat) || claims.iat > now + tolerance ||
