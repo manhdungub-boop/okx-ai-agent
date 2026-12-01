@@ -132,7 +132,7 @@ export function ingestOkxDemoPnlPage({ fills, fundingBills, ledger } = {}) {
  * pagination checkpoint in the same SQLite transaction.
  */
 export function commitOkxDemoPnlImportPage({
-  streamKey, page, ledger, cursorBillId, complete, committedAt
+  streamKey, page, ledger, cursorBillId, complete, committedAt, baselineHighWaterBillId
 } = {}) {
   if (typeof streamKey !== "string") fail("INVALID_IMPORT_STREAM_KEY");
   const match = streamKey.match(/^(okx_demo_(fills|funding)):(BTC|ETH)-USDT-SWAP$/);
@@ -143,6 +143,6 @@ export function commitOkxDemoPnlImportPage({
     fail("ATOMIC_IMPORT_LEDGER_REQUIRED");
   }
   return ledger.commitRealizedPnlImportPage({
-    streamKey, events, cursorBillId, complete, committedAt
+    streamKey, events, cursorBillId, complete, committedAt, baselineHighWaterBillId
   });
 }
