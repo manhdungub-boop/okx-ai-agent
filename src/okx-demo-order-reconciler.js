@@ -95,7 +95,7 @@ export function createOkxDemoOrderReconciler({
       if(orderResult.data.length!==1) fail("AMBIGUOUS_ORDER_LOOKUP");
       const order=orderResult.data[0];
       if(order.instId!==proposal.instrumentId||order.clOrdId!==proposal.clientOrderId||
-          order.side!==proposal.side||order.tdMode!=="isolated"||order.ordType!=="limit"||
+          order.side!==(proposal.direction==="long"?"buy":"sell")||order.tdMode!=="isolated"||order.ordType!=="limit"||
           compareDecimal(order.sz,proposal.sz)!==0||compareDecimal(order.px,proposal.px)!==0||
           (order.attachAlgoClOrdId && order.attachAlgoClOrdId!==proposal.algoClientOrderId)) {
         fail("EXCHANGE_ORDER_DOES_NOT_MATCH_APPROVED_INTENT");
