@@ -5,7 +5,7 @@ import { createOkxDemoHumanApprovalGate } from "../src/okx-demo-human-approval-g
 const fingerprint="a".repeat(64);
 function fixture(principal){
  const calls=[];
- const ledger={approveIntent(input){calls.push(input);return {approved:true,reviewer:input.reviewer};}};
+ const ledger={approveIntent(input){calls.push(input);return {approved:true,reviewer:input.reviewer};},rejectIntent(input){calls.push(input);return {rejected:true,reviewer:input.reviewer};}};
  const gate=createOkxDemoHumanApprovalGate({
   authenticateRequest:async request=>{assert.equal(request.marker,"trusted-request");return principal;},
   ledger,clock:()=>1800000000000
@@ -28,6 +28,17 @@ test("rejects missing principal or missing reviewer role before ledger mutation"
   assert.equal(calls.length,0);
  }
 });
+
+test("only verified reviewer principal can reject and release a pending intent",async()=>{
+ const {gate,calls}=fixture({subject:"google-oauth-subject-456",roles:["reviewer"]});
+ const result=await gate.reject({request:{marker:"trusted-request"},intentId:"intent-2",fingerprint,confirmationPhrase:"REJECT intent-2"});
+ assert.equal(result.rejected,true);
+ assert.deepEqual(calls,[{
+  intentId:"intent-2",fingerprint,confirmationPhrase:"REJECT intent-2",
+  reviewer:"google-oauth-subject-456",now:1800000000000
+ }]);
+});
+
 test("rejects malformed approval request before authentication",async()=>{
  let called=false;
  const gate=createOkxDemoHumanApprovalGate({authenticateRequest:async()=>{called=true;return null;},ledger:{approveIntent(){}},clock:()=>1});
