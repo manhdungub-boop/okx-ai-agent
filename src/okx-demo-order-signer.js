@@ -1,7 +1,7 @@
 const DEMO_HEADER = "1";
 const ORDER_PATH = "/api/v5/trade/order";
 const ID = /^[A-Za-z0-9]{1,32}$/;
-const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const DECIMAL = /^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/;
 const ROOT_KEYS = new Set([
   "instId", "tdMode", "clOrdId", "side", "ordType", "px", "sz",
   "attachAlgoOrds", "posSide"
@@ -23,9 +23,11 @@ function validateOrderBody(rawBody) {
     fail("OKX_DEMO_ORDER_BODY_NOT_CANONICAL");
   }
   if (!ALLOWED_INSTRUMENTS.has(body.instId) || body.tdMode !== "isolated" ||
-      !ID.test(body.clOrdId ?? "") || !["buy", "sell"].includes(body.side) ||
-      body.ordType !== "limit" || !DECIMAL.test(body.px ?? "") ||
-      !DECIMAL.test(body.sz ?? "")) fail("OKX_DEMO_ORDER_BODY_NOT_ALLOWED");
+      typeof body.clOrdId !== "string" || !ID.test(body.clOrdId) ||
+      !["buy", "sell"].includes(body.side) || body.ordType !== "limit" ||
+      typeof body.px !== "string" || !DECIMAL.test(body.px) ||
+      typeof body.sz !== "string" || !DECIMAL.test(body.sz) ||
+      !/[1-9]/.test(body.sz)) fail("OKX_DEMO_ORDER_BODY_NOT_ALLOWED");
   if (body.posSide !== undefined &&
       !((body.posSide === "long" && body.side === "buy") ||
         (body.posSide === "short" && body.side === "sell"))) {
@@ -42,10 +44,10 @@ function validateOrderBody(rawBody) {
   if (!algo || typeof algo !== "object" || Array.isArray(algo) ||
       Object.keys(algo).length !== algoKeys.size ||
       Object.keys(algo).some(key => !algoKeys.has(key)) ||
-      !ID.test(algo.attachAlgoClOrdId ?? "") ||
+      typeof algo.attachAlgoClOrdId !== "string" || !ID.test(algo.attachAlgoClOrdId) ||
       algo.attachAlgoClOrdId === body.clOrdId ||
-      !DECIMAL.test(algo.tpTriggerPx ?? "") ||
-      !DECIMAL.test(algo.slTriggerPx ?? "") ||
+      typeof algo.tpTriggerPx !== "string" || !DECIMAL.test(algo.tpTriggerPx) ||
+      typeof algo.slTriggerPx !== "string" || !DECIMAL.test(algo.slTriggerPx) ||
       algo.tpTriggerPxType !== "mark" || algo.slTriggerPxType !== "mark" ||
       algo.tpOrdPx !== "-1" || algo.slOrdPx !== "-1") {
     fail("OKX_DEMO_PROTECTION_INVALID");
