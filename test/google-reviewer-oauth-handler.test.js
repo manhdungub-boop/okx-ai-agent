@@ -204,12 +204,17 @@ test("OAuth callback rejects wrong origin, missing cookie and duplicate paramete
     ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state)
   ));
   assert.equal(missingCookie.status, 400);
-  const duplicate = await handler(new Request(
+  const duplicateState = await handler(new Request(
     ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state) +
     "&state=" + encodeURIComponent(state),
     { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
   ));
-  assert.equal(duplicate.status, 400);
+  assert.equal(duplicateState.status, 400);
+  const duplicateCode = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&code=second-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(duplicateCode.status, 400);
   assert.equal(exchangeCalls.length, 0);
 });
 
