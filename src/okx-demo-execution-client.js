@@ -51,7 +51,7 @@ export function createOkxDemoExecutionClient({
     const proposal = intent.proposal;
     if (!proposal || proposal.mode !== "demo" || proposal.product !== "SWAP" ||
         proposal.accountScopeId === undefined || !text(proposal.orderBodyJson) ||
-        !text(proposal.clientOrderId)) fail("APPROVED_DEMO_PROPOSAL_INVALID");
+        !text(proposal.clientOrderId) || !proposal.instrumentMetadata || typeof proposal.instrumentMetadata!=="object") fail("APPROVED_DEMO_PROPOSAL_INVALID");
 
     // Fresh read-only account state is gathered before the atomic ledger claim.
     const state = await getReconciledState();
@@ -77,7 +77,20 @@ export function createOkxDemoExecutionClient({
 
     let signed;
     try {
-      signed = await signer.signOrder({method:"POST",path:ORDER_PATH,body:proposal.orderBodyJson});
+      const approvedPolicy = JSON.parse(intent.risk_policy_json);
+      signed = await signer.signOrder({
+        method:"POST",path:ORDER_PATH,body:proposal.orderBodyJson,
+        proposal:{
+          instrumentId:proposal.instrumentId,direction:proposal.direction,
+          contracts:proposal.sz,entryPrice:proposal.px,markPrice:proposal.markPrice,
+          stopLossPrice:proposal.slTriggerPx,takeProfitPrice:proposal.tpTriggerPx,
+          clientOrderId:proposal.clientOrderId,attachAlgoClientOrderId:proposal.algoClientOrderId,
+          marginMode:proposal.marginMode,orderType:proposal.orderType
+        },
+        instrument:proposal.instrumentMetadata,
+        positionMode:proposal.positionMode,
+        maxNotionalUsdt:approvedPolicy.maxPositionNotionalUsdt
+      });
       if (!signed || signed.mode !== "demo" || signed.writeEnabled !== true ||
           signed.method !== "POST" || signed.path !== ORDER_PATH ||
           signed.body !== proposal.orderBodyJson ||
