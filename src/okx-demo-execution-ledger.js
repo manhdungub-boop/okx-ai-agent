@@ -116,8 +116,12 @@ export class OkxDemoExecutionLedger {
     if(!intentColumns.some(column=>column.name==="position_monitoring")) {
       sql.exec("ALTER TABLE okx_demo_execution_intents ADD COLUMN position_monitoring INTEGER NOT NULL DEFAULT 0 CHECK(position_monitoring IN (0,1))");
     }
-    if(!intentColumns.some(column=>column.name==="post_started_at")) {
+    const postStartedAtColumnMissing=!intentColumns.some(column=>column.name==="post_started_at");
+    if(postStartedAtColumnMissing) {
       sql.exec("ALTER TABLE okx_demo_execution_intents ADD COLUMN post_started_at INTEGER");
+      // Existing in-flight claims predate the marker and may already have sent
+      // a POST; conservatively recover them as ambiguous, never as unsent.
+      sql.exec("UPDATE okx_demo_execution_intents SET post_started_at=submission_claimed_at WHERE state=? AND post_started_at IS NULL",STATES.SUBMITTING);
     }
   }
 
