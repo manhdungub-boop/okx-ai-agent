@@ -133,11 +133,13 @@ test("a conflicting event aborts the whole page transaction without cursor or au
   assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).some(x=>x.sourceRef==="BTC-USDT-SWAP:102"),false);
  }finally{f.close();}
 });
-test("legacy completed baseline without explicit high-water metadata fails closed",()=>{
+test("empty completed PnL baseline uses zero sentinel and starts a safe first refresh",()=>{
  const f=fixture();try{
-  f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:BTC-USDT-SWAP",events:[],
+  const key="okx_demo_funding:BTC-USDT-SWAP";
+  f.ledger.commitRealizedPnlImportPage({streamKey:key,events:[],
    cursorBillId:"90",complete:true,committedAt:1});
-  assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_funding:BTC-USDT-SWAP",2),/HIGH_WATER_MISSING/);
+  assert.equal(f.ledger.getImportCheckpoint(key).baselineHighWaterBillId,"0");
+  assert.equal(f.ledger.beginIncrementalRefresh(key,2).targetHighWaterBillId,"0");
  }finally{f.close();}
 });
 
