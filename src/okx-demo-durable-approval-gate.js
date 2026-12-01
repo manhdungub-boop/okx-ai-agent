@@ -22,9 +22,11 @@ export function createOkxDemoDurableApprovalGate({ledger,authenticateRequest}={}
   async function approve({request,intentId,fingerprint,confirmationPhrase}={}) {
     const principal=await principalFor(request);
     if(!principal) return Object.freeze({approved:false,reason:"AUTHENTICATION_REQUIRED"});
+    const accessToken=request.headers.get("Cf-Access-Jwt-Assertion");
+    if(!text(accessToken)) return Object.freeze({approved:false,reason:"AUTHENTICATION_REQUIRED"});
     try {
       return await ledger.approveIntent({
-        intentId,fingerprint,confirmationPhrase,reviewer:principal.reviewer
+        intentId,fingerprint,confirmationPhrase,reviewer:principal.reviewer,accessToken
       });
     } catch {
       return Object.freeze({approved:false,reason:"DURABLE_APPROVAL_FAILED"});
@@ -34,9 +36,11 @@ export function createOkxDemoDurableApprovalGate({ledger,authenticateRequest}={}
   async function reject({request,intentId,fingerprint,confirmationPhrase}={}) {
     const principal=await principalFor(request);
     if(!principal) return Object.freeze({rejected:false,reason:"AUTHENTICATION_REQUIRED"});
+    const accessToken=request.headers.get("Cf-Access-Jwt-Assertion");
+    if(!text(accessToken)) return Object.freeze({rejected:false,reason:"AUTHENTICATION_REQUIRED"});
     try {
       return await ledger.rejectIntent({
-        intentId,fingerprint,confirmationPhrase,reviewer:principal.reviewer
+        intentId,fingerprint,confirmationPhrase,reviewer:principal.reviewer,accessToken
       });
     } catch {
       return Object.freeze({rejected:false,reason:"DURABLE_REJECTION_FAILED"});
