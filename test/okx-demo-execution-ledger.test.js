@@ -388,7 +388,8 @@ test("continues monitoring a terminal filled order until its position is flat",a
 });
 
 test("fill observed before position snapshot remains fully reserved and is not undercounted",async()=>{
- const {db,ledger,authority}=fixture();
+ let ledgerNow=now;
+ const {db,ledger,authority}=fixture({clock:()=>ledgerNow});
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -410,6 +411,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
   }});
   assert.equal(settled.reservedNotionalUsdt,0);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  ledgerNow=now+1000;
   const nextAfterPosition=await prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:30,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2",observedAt:now+1000});
   assert.equal(nextAfterPosition.result.state,S.AWAITING_APPROVAL);
  } finally {db.close();}
