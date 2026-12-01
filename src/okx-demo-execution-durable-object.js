@@ -11,8 +11,8 @@ const validScope = value => typeof value === "string" && value.trim().length > 0
  * methods through a general-purpose proxy. The Worker coordinator must still
  * authenticate every request; this object independently verifies the Google OIDC ID token.
  */
-export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger) {
-  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function") {
+export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, operationClock = () => Date.now()) {
+  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof operationClock !== "function") {
     fail("INVALID_EXECUTION_DURABLE_OBJECT_CONFIGURATION");
   }
   return class OkxDemoExecutionLedgerRpc extends DurableObjectBase {
@@ -234,7 +234,8 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       }
       // Sample time inside the DO at the point of evaluation. A Worker timestamp
       // captured before hashing/RPC latency must never revive an idle-expired session.
-      const operationNow = Date.now();
+      const operationNow = operationClock();
+      if (!Number.isSafeInteger(operationNow) || operationNow <= 0) fail("INVALID_REVIEWER_SESSION_CLOCK");
       const proposedIdleExpiresAt = operationNow + 30 * 60 * 1000;
       return this.#storageTransaction(sql => {
         const record = sql.exec(
