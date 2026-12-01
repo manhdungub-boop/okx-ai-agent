@@ -111,6 +111,29 @@ test("unprotected partial fill freezes the whole scope until terminal position a
 
 
 
+
+test("moves reconciled filled exposure out of the pending-order reservation exactly once",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger,{notionalUsdt:20});
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  const rec=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"0.25",
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5,
+   protectionVerified:true,parentTerminal:false,positionReconciled:true
+  }});
+  assert.equal(rec.reservedNotionalUsdt,15);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,15);
+  const nextProposal=proposal("SOL-USDT-SWAP",30,"cl-next","algo-next");
+  const next=await ledger.createIntent({intentId:"intent-next",proposal:nextProposal,
+   riskDecision:{approved:true,policy,snapshot:{observedAt:now,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:5}]}},
+   now,expiresAt:now+60000});
+  assert.equal(next.state,S.AWAITING_APPROVAL);
+ } finally {db.close();}
+});
+
 test("expired pending approvals transition terminal and release their reservation",async()=>{
  const {db,ledger}=fixture();
  try {
