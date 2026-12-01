@@ -175,3 +175,37 @@ test("service recovers raw account bills without converting them into realized P
   rmSync(directory,{recursive:true,force:true});
  }
 });
+
+test("ledger rejects ticket issuance and approval after the exact history gap has closed",async()=>{
+ const f=fixture();
+ try{
+  const first=f.service.prepare({manifest,evidenceBytes});
+  const staleState=f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument);
+  const secondTicketId="recovery-ticket-stale-0002";
+  const secondApprovalKey="recovery-approval-stale-0002";
+  f.ledger.createHistoryRecoveryApprovalTicket({
+   authority:f.recoveryAuthority,ticketId:secondTicketId,
+   payloadFingerprint:first.payloadFingerprint,expectedState:staleState,
+   approvalIdempotencyKey:secondApprovalKey,createdAt:20,expiresAt:300020
+  });
+  await f.service.approve({ticketId:first.ticketId,
+   approvalIdempotencyKey:first.approvalIdempotencyKey,manifest,evidenceBytes,
+   request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:first.ticketId,
+   approvalIdempotencyKey:first.approvalIdempotencyKey,manifest,evidenceBytes,
+   request:"valid-reviewer"});
+  assert.equal(f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument).status,"COMPLETE");
+  assert.throws(()=>f.ledger.createHistoryRecoveryApprovalTicket({
+   authority:f.recoveryAuthority,ticketId:"recovery-ticket-stale-0003",
+   payloadFingerprint:first.payloadFingerprint,expectedState:staleState,
+   approvalIdempotencyKey:"recovery-approval-stale-0003",createdAt:20,expiresAt:300020
+  }),/RECOVERY_GAP_STATE_CHANGED/);
+  assert.throws(()=>f.ledger.approveHistoryRecoveryTicket({
+   authority:f.recoveryAuthority,ticketId:secondTicketId,
+   payloadFingerprint:first.payloadFingerprint,
+   principal:{subject:"reviewer-sub",roles:["reviewer"]},
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP",
+   approvalIdempotencyKey:secondApprovalKey,approvedAt:21
+  }),/RECOVERY_GAP_STATE_CHANGED/);
+ }finally{f.close();}
+});
