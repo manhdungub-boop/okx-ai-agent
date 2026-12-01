@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { OkxDemoExecutionLedger, OKX_DEMO_EXECUTION_STATES as S } from "../src/okx-demo-execution-ledger.js";
 
-function fixture() {
+function fixture({clock=()=>1800000000000}={}) {
   const db = new DatabaseSync(":memory:");
   const storage = {
     sql: { exec(query, ...bindings) {
@@ -20,7 +20,7 @@ function fixture() {
   };
   const cryptoProvider = globalThis.crypto;
   const authority = Object.freeze({ trustedReviewerBoundary: true });
-  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000,approvalAuthority:authority});
+  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock,approvalAuthority:authority});
   return {db,ledger,authority};
 }
 const now=1800000000000;
@@ -54,6 +54,20 @@ test("persists immutable Demo intent, approval, and one-time submission claim",a
   assert.equal(claim.state,S.SUBMITTING);
   assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now}),/INTENT_NOT_APPROVED/);
   assert.deepEqual(ledger.getEvents("intent-1").map(e=>e.event_type),["AWAITING_APPROVAL","APPROVED","SUBMITTING"]);
+ } finally {db.close();}
+});
+
+test("approval uses the ledger transaction clock after reviewer authentication",async()=>{
+ let ledgerNow=now;
+ const {db,ledger,authority}=fixture({clock:()=>ledgerNow});
+ try {
+  const {result}=await prepared(ledger,{intentId:"slow-review"});
+  ledgerNow=now+60001;
+  const approval=ledger.approveIntent({intentId:"slow-review",fingerprint:result.fingerprint,
+   confirmationPhrase:"APPROVE slow-review",reviewer:"reviewer",authority,now});
+  assert.deepEqual(approval,{approved:false,reason:"APPROVAL_EXPIRED",intentId:"slow-review"});
+  assert.equal(ledger.getIntent("slow-review").state,S.EXPIRED);
+  assert.equal(ledger.getIntent("slow-review").reserved_notional_usdt,0);
  } finally {db.close();}
 });
 
