@@ -19,7 +19,7 @@ const signerAuthority=Object.freeze({trustedExecutionClient:true});
 const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",ctVal:"0.0001",
  ctValCcy:"BTC",settleCcy:"USDT",lotSz:"1",minSz:"1",tickSz:"0.1"};
 function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
- const calls={claims:[],outcomes:[],requests:[]};
+ const calls={claims:[],outcomes:[],postStarts:[],preflightFailures:[],requests:[]};
  const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
   direction:"long",positionMode:"net_mode",leverage:2,marginMode:"isolated",orderType:"limit",
   clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",
@@ -28,6 +28,8 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const ledger={
   async getIntent(id){return {intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};},
   async claimSubmission(input){calls.claims.push(input);return {claimed:true,state:"SUBMITTING",clOrdId:"demoOrder0001"};},
+  async markPostStarted(input){calls.postStarts.push(input);return {intentId:input.intentId,postStartedAt:input.now};},
+  async recordPreflightFailure(input){calls.preflightFailures.push(input);return {intentId:input.intentId,state:"LOCAL_FAILED"};},
   async recordSubmissionOutcome(input){calls.outcomes.push(input);return {intentId:input.intentId,state:input.outcome};}
  };
  const signer=signerOverride||{mode:"demo",writeEnabled:true,async signOrder(input){
@@ -62,6 +64,7 @@ test("submits one exact signed Demo POST and durably records exchange acknowledg
  assert.equal(calls.requests[0].options.headers["x-simulated-trading"],"1");
  assert.equal(calls.requests[0].options.body,body);
  assert.equal(calls.claims.length,1);
+ assert.equal(calls.postStarts.length,1);
  assert.equal(calls.outcomes[0].outcome,"ACKNOWLEDGED");
 });
 
@@ -78,16 +81,19 @@ test("network failure after POST starts records UNKNOWN and never retries",async
  const result=await client.submitApprovedIntent({intentId:"intent-2",fingerprint:"a".repeat(64)});
  assert.equal(result.status,"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION");
  assert.equal(calls.requests.length,1);
+ assert.equal(calls.postStarts.length,1);
  assert.equal(calls.outcomes.length,1);
  assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
 });
-test("local signer failure remains UNKNOWN until read-only reconciliation proves no order exists",async()=>{
+test("local signer failure is terminally recorded before any exchange POST",async()=>{
  const signer={mode:"demo",writeEnabled:true,async signOrder(){throw new Error("signing failed");}};
  const {client,calls}=setup({signerOverride:signer});
  const result=await client.submitApprovedIntent({intentId:"intent-3",fingerprint:"a".repeat(64)});
- assert.equal(result.status,"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION");
+ assert.equal(result.status,"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST");
  assert.equal(calls.requests.length,0);
- assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
+ assert.equal(calls.postStarts.length,0);
+ assert.equal(calls.outcomes.length,0);
+ assert.equal(calls.preflightFailures[0].reason,"LOCAL_SIGNING_OR_REQUEST_VALIDATION_FAILED");
 });
 
 test("exchange error response remains UNKNOWN until independent order lookup",async()=>{
@@ -105,9 +111,11 @@ test("rejects a signer result without the Demo header before network access",asy
  const signer={mode:"demo",writeEnabled:true,async signOrder(){return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers:{...headers,"x-simulated-trading":"0"}};}};
  const {client,calls}=setup({signerOverride:signer});
  const result=await client.submitApprovedIntent({intentId:"intent-4",fingerprint:"a".repeat(64)});
- assert.equal(result.status,"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION");
+ assert.equal(result.status,"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST");
  assert.equal(calls.requests.length,0);
- assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
+ assert.equal(calls.postStarts.length,0);
+ assert.equal(calls.outcomes.length,0);
+ assert.equal(calls.preflightFailures.length,1);
 });
 
 
