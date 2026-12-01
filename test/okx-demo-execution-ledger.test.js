@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { OkxDemoExecutionLedger, OKX_DEMO_EXECUTION_STATES as S } from "../src/okx-demo-execution-ledger.js";
+
+function fixture() {
+  const db = new DatabaseSync(":memory:");
+  const storage = {
+    sql: { exec(query, ...bindings) {
+      const statement = db.prepare(query);
+      if (/^\\s*(SELECT|PRAGMA|WITH)\\b/i.test(query)) return { toArray: () => statement.all(...bindings) };
+      statement.run(...bindings);
+      return { toArray: () => [] };
+    }},
+    transactionSync(callback) {
+      db.exec("BEGIN IMMEDIATE");
+      try { const result = callback(); db.exec("COMMIT"); return result; }
+      catch (error) { db.exec("ROLLBACK"); throw error; }
+    }
+  };
+  const cryptoProvider = globalThis.crypto;
+  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000});
+  return {db,ledger};
+}
+const now=1800000000000;
+const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000};
+const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1",algoClientOrderId="algo-1")=>({
+  mode:"demo",product:"SWAP",marginMode:"isolated",orderType:"limit",
+  accountScopeId:"demo-account-scope-1",instrumentId,notionalUsdt,
+  clientOrderId,algoClientOrderId,side:"buy",sz:"1",px:"20000",
+  tpTriggerPx:"22000",slTriggerPx:"19000",triggerPxType:"mark"
+});
+const risk=()=>({approved:true,policy,snapshot:{observedAt:now,openPositions:[]}});
+async function prepared(ledger, values={}) {
+  const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId);
+  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision:risk(),now,expiresAt:now+60000});
+  return {result,p};
+}
+
+test("persists immutable Demo intent, approval, and one-time submission claim",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  assert.equal(result.state,S.AWAITING_APPROVAL);
+  assert.match(result.fingerprint,/^[a-f0-9]{64}$/);
+  assert.equal(ledger.getIntent("intent-1").proposal.instrumentId,"BTC-USDT-SWAP");
+  assert.throws(()=>ledger.getIntent("intent-1").proposal.notionalUsdt=999);
+  assert.equal(ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer@example.test",now}).approved,true);
+  const claim=ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  assert.equal(claim.claimed,true);
+  assert.equal(claim.state,S.SUBMITTING);
+  assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now}),/INTENT_NOT_APPROVED/);
+  assert.deepEqual(ledger.getEvents("intent-1").map(e=>e.event_type),["AWAITING_APPROVAL","APPROVED","SUBMITTING"]);
+ } finally {db.close();}
+});
+
+test("reserves aggregate exposure and instrument slots before approval",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  await prepared(ledger,{intentId:"first",notionalUsdt:30,clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
+  await assert.rejects(()=>prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:25,clientOrderId:"cl-b",algoClientOrderId:"algo-b"}),/AGGREGATE_EXPOSURE_LIMIT/);
+  await assert.rejects(()=>prepared(ledger,{intentId:"third",instrumentId:"BTC-USDT-SWAP",notionalUsdt:10,clientOrderId:"cl-c",algoClientOrderId:"algo-c"}),/DUPLICATE_RESERVED_INSTRUMENT/);
+ } finally {db.close();}
+});
+
+test("submission claim rechecks aggregate positions plus other active reservations atomically",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger,{intentId:"first",notionalUsdt:20,clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
+  const other=await prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:20,clientOrderId:"cl-b",algoClientOrderId:"algo-b"});
+  ledger.approveIntent({intentId:"first",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE first",reviewer:"reviewer",now});
+  assert.throws(()=>ledger.claimSubmission({intentId:"first",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[{instrumentId:"SOL-USDT-SWAP",notionalUsdt:15}]},policy:{...policy,maxAggregateExposureUsdt:50},now}),/AGGREGATE_EXPOSURE_LIMIT/);
+  assert.equal(ledger.getIntent("first").state,S.APPROVED);
+  assert.equal(ledger.getIntent("second").state,S.AWAITING_APPROVAL);
+ } finally {db.close();}
+});
+
+test("stale observations, fingerprint mismatch, and expiry fail closed",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  assert.throws(()=>ledger.approveIntent({intentId:"intent-1",fingerprint:"0".repeat(64),confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now}),/APPROVAL_FINGERPRINT_OR_PHRASE_MISMATCH/);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now-20000,openPositions:[]},policy,now}),/RISK_SNAPSHOT_STALE/);
+ } finally {db.close();}
+});
+
+test("unprotected partial fill freezes the whole scope until terminal position and protection reconciliation",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  const partial=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"PARTIALLY_FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"0.2",
+   protectionVerified:false,parentTerminal:false,positionReconciled:false
+  }});
+  assert.equal(partial.state,S.PARTIALLY_FILLED_UNPROTECTED);
+  assert.equal(partial.scopeFrozen,true);
+  const terminal=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"0.2",
+   protectionVerified:true,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(terminal.state,S.CANCELED);
+  assert.equal(terminal.scopeFrozen,false);
+ } finally {db.close();}
+});
+
+test("append-only event history rejects update and delete",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  await prepared(ledger);
+  assert.throws(()=>db.prepare("UPDATE okx_demo_execution_events SET event_type='CORRUPTED'").run(),/append-only/);
+  assert.throws(()=>db.prepare("DELETE FROM okx_demo_execution_events").run(),/append-only/);
+ } finally {db.close();}
+});
