@@ -753,7 +753,7 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt,historyExhausted=false,pageLimit}={}) {
+  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt,historyExhausted=false,pageLimit=100}={}) {
     if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||
       !Array.isArray(records)||!Array.isArray(events)||!["RUNNING","COMPLETE","HISTORY_GAP"].includes(status)||!integer(committedAt)||
       !Number.isSafeInteger(pageLimit)||pageLimit<1||pageLimit>100||records.length>pageLimit||typeof historyExhausted!=="boolean"||
