@@ -171,9 +171,9 @@ export function createOkxDemoHistoryRecoveryService({
       try {
         value=prepareEvidence({manifest,evidenceBytes});
       } catch(error) {
-        if(error?.message!=="RECOVERY_GAP_STATE_REQUIRED") throw error;
-        // Another request may have committed the exact same idempotent recovery
-        // after the first attestation read but before the live gap check.
+        // A concurrent exact request may have persisted the receipt before any
+        // preparation failure becomes visible here. Re-read on every error,
+        // but return only through replayRecovery's full identity/evidence checks.
         const racedPrior=ledger.getHistoryRecoveryAttestationByIdempotencyKey?.(approvalIdempotencyKey);
         if(!racedPrior) throw error;
         return replayRecovery(racedPrior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal});

@@ -246,3 +246,25 @@ test("ledger rejects ticket issuance and approval after the exact history gap ha
   }),/RECOVERY_GAP_STATE_CHANGED/);
  }finally{f.close();}
 });
+
+test("concurrent exact recovery retry returns persisted receipt after a non-gap preparation error",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const first=await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const originalAttestation=f.ledger.getHistoryRecoveryAttestationByIdempotencyKey.bind(f.ledger);
+  let reads=0;
+  f.ledger.getHistoryRecoveryAttestationByIdempotencyKey=(key)=>{
+   reads++;
+   return reads===1?null:originalAttestation(key);
+  };
+  f.ledger.getIncrementalRefreshState=()=>{throw new Error("RECOVERY_STATE_UNAVAILABLE");};
+  const retry=await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(reads,2);
+  assert.equal(retry.duplicate,true);
+  assert.equal(retry.attestationId,first.attestationId);
+ }finally{f.close();}
+});
