@@ -49,7 +49,7 @@ test("accepts a valid Cloudflare Access JWT for the allowlisted reviewer and cac
  const {pair,auth,calls}=await fixture();
  const jwt=await token(pair);
  const principal=await auth(request(jwt));
- assert.deepEqual(principal,{subject:"google-oauth-subject",email,reviewer:email,issuer,audience});
+ assert.deepEqual(principal,{subject:"google-oauth-subject",email,reviewer:email,roles:["reviewer"],issuer,audience});
  assert.equal((await auth(request(jwt))).email,email);
  assert.equal(calls.length,1);
  assert.equal(calls[0].url,issuer+"/cdn-cgi/access/certs");
