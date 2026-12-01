@@ -156,6 +156,7 @@ test("existing bounded Demo history importer writes all four streams into the Du
   assert.equal(result.streams.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
   ledger.recordInitialEquityBaseline({baselineId:"import-baseline",occurredAt:now-3000,equityUsdt:50,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"import-equity",occurredAt:now,equityUsdt:50,sourceRef:"account:current"});
+   seedCompletedIncrementalRefreshes(db,now);
   const metrics=ledger.getRiskMetrics({now});
   const imported=ledger.getStrategyImportStreams();
   assert.equal(imported.length,4);
