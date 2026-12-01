@@ -113,7 +113,7 @@ export class OkxDemoExecutionLedger {
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_strategy_risk_events_time ON okx_demo_strategy_risk_events(scope_id,event_type,occurred_at)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_update BEFORE UPDATE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_delete BEFORE DELETE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
-      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, PRIMARY KEY(scope_id,stream_key))",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, pages_committed INTEGER NOT NULL DEFAULT 0, rows_committed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope_id,stream_key))",
       "CREATE TABLE IF NOT EXISTS okx_demo_strategy_equity_baseline (scope_id TEXT PRIMARY KEY, baseline_id TEXT NOT NULL UNIQUE, occurred_at INTEGER NOT NULL, equity_usdt REAL NOT NULL CHECK(equity_usdt>0), source TEXT NOT NULL CHECK(source='OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_update BEFORE UPDATE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_delete BEFORE DELETE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END"
@@ -638,9 +638,11 @@ export class OkxDemoExecutionLedger {
       }
       // A terminal empty page marks completion without erasing the last durable high-water cursor.
       const effectiveCursorBillId=cursorBillId??prior?.cursor_bill_id??null;
-      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at",
-        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt);
-      return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:effectiveCursorBillId});
+      const pagesCommitted=(prior?.pages_committed??0)+1;
+      const rowsCommitted=(prior?.rows_committed??0)+appended;
+      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed) VALUES(?,?,?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed",
+        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted);
+      return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:effectiveCursorBillId,pagesCommitted,rowsCommitted});
     });
   }
 
@@ -676,9 +678,15 @@ export class OkxDemoExecutionLedger {
     });
   }
 
+  getImportCheckpoint(streamKey) {
+    if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) fail("INVALID_STRATEGY_IMPORT_STREAM_KEY");
+    const row=rows(this.ctx.storage.sql.exec("SELECT cursor_bill_id,complete,pages_committed,rows_committed FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+    return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}):null;
+  }
+
   getStrategyImportStreams() {
     return rows(this.ctx.storage.sql.exec("SELECT stream_key,cursor_bill_id,complete,updated_at FROM okx_demo_strategy_import_streams WHERE scope_id=? ORDER BY stream_key",this.scopeId))
-      .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at}));
+      .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}));
   }
 
   getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000}={}) {
