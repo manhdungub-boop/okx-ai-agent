@@ -595,8 +595,9 @@ test("legacy freeze backfill excludes intents that never reached submission",asy
   ledger.claimSubmission({intentId:"submitted",fingerprint:submitted.result.fingerprint,
    reconciledState:{observedAt:now,openPositions:[]},policy:migrationRisk.policy,now});
   ledger.recordSubmissionOutcome({intentId:"submitted",outcome:"UNKNOWN",now});
-  db.prepare("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?)")
-   .run("demo-account-scope-1","LEGACY_FREEZE",now);
+  db.prepare("UPDATE okx_demo_execution_freeze SET frozen=1,reason=?,updated_at=? WHERE scope_id=?")
+   .run("LEGACY_FREEZE",now,"demo-account-scope-1");
+  db.prepare("DELETE FROM okx_demo_execution_freeze_owners WHERE scope_id=?").run("demo-account-scope-1");
   new OkxDemoExecutionLedger(ledger.ctx,{scopeId:"demo-account-scope-1",
    cryptoProvider:globalThis.crypto,clock:()=>now,approvalAuthority:authority});
   const owners=db.prepare("SELECT intent_id FROM okx_demo_execution_freeze_owners ORDER BY intent_id").all();
