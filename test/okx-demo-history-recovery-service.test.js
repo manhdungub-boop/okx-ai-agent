@@ -104,6 +104,7 @@ test("exact approval replay still returns the stored approval after another tick
 
 test("concurrent exact recovery retry returns the persisted receipt after the live gap closes",async()=>{
  const f=fixture();
+ let concurrentCommit;
  try{
   const ticket=f.service.prepare({manifest,evidenceBytes});
   await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
@@ -114,7 +115,7 @@ test("concurrent exact recovery retry returns the persisted receipt after the li
    if(!committedBetweenReads){
     committedBetweenReads=true;
     const storedTicket=f.ledger.getHistoryRecoveryApprovalTicket(ticket.ticketId);
-    f.ledger.commitApprovedHistoryRecovery({
+    concurrentCommit=f.ledger.commitApprovedHistoryRecovery({
      authority:f.recoveryAuthority,ticketId:ticket.ticketId,payloadFingerprint:ticket.payloadFingerprint,
      approvalIdempotencyKey:ticket.approvalIdempotencyKey,principal:{subject:"reviewer-sub",roles:["reviewer"]},
      expectedState:storedTicket.expectedState,records,events:records.map(normalizeOkxDemoFill),
@@ -132,7 +133,7 @@ test("concurrent exact recovery retry returns the persisted receipt after the li
   assert.equal(committedBetweenReads,true);
   assert.equal(replay.duplicate,true);
   assert.equal(replay.status,"COMPLETE");
-  assert.equal(replay.recoveredRows,2);
+  assert.equal(replay.recoveredRows,concurrentCommit.recoveredRows);
  }finally{f.close();}
 });
 
