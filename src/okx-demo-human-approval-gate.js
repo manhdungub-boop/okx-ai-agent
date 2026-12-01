@@ -18,13 +18,12 @@ export function createOkxDemoHumanApprovalGate({ authenticateRequest, ledger, cl
         !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
       fail("REVIEWER_AUTHENTICATION_REQUIRED");
     }
-    const accessToken = request?.headers?.get?.("Cf-Access-Jwt-Assertion");
-    if (typeof accessToken !== "string" || !accessToken.trim()) {
-      fail("REVIEWER_ACCESS_TOKEN_REQUIRED");
-    }
+    const authorization = request?.headers?.get?.("Authorization");
+    const match = typeof authorization === "string" ? authorization.match(/^Bearer ([A-Za-z0-9_.-]+)$/) : null;
+    if (!match || !match[1]) fail("REVIEWER_ID_TOKEN_REQUIRED");
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_APPROVAL_CLOCK");
-    return { reviewer:principal.subject, accessToken, now };
+    return { reviewer:principal.subject, idToken:match[1], now };
   }
   function validate(input) {
     if (!input?.request || typeof input.intentId !== "string" || !input.intentId.trim() ||
@@ -34,18 +33,18 @@ export function createOkxDemoHumanApprovalGate({ authenticateRequest, ledger, cl
   return Object.freeze({
     async approve(input = {}) {
       validate(input);
-      const {reviewer,accessToken,now}=await reviewerFor(input.request);
+      const {reviewer,idToken,now}=await reviewerFor(input.request);
       return ledger.approveIntent({
         intentId:input.intentId,fingerprint:input.fingerprint,
-        confirmationPhrase:input.confirmationPhrase,reviewer,accessToken,now
+        confirmationPhrase:input.confirmationPhrase,reviewer,idToken,now
       });
     },
     async reject(input = {}) {
       validate(input);
-      const {reviewer,accessToken,now}=await reviewerFor(input.request);
+      const {reviewer,idToken,now}=await reviewerFor(input.request);
       return ledger.rejectIntent({
         intentId:input.intentId,fingerprint:input.fingerprint,
-        confirmationPhrase:input.confirmationPhrase,reviewer,accessToken,now
+        confirmationPhrase:input.confirmationPhrase,reviewer,idToken,now
       });
     }
   });
