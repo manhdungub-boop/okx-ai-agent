@@ -168,7 +168,9 @@ export function createOkxDemoOrderReconciler({
         reconciledFilledNotionalUsdt,positionReconciled,protectionVerified,parentTerminal:terminal
       };
       const recorded=await ledger.recordReconciliation({intentId,observation,now});
-      return Object.freeze({status:"RECONCILED",intentId,...recorded});
+      const attentionRequired = recorded?.scopeFrozen === true ||
+        ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(recorded?.state);
+      return Object.freeze({status:attentionRequired?"ATTENTION_REQUIRED":"RECONCILED",intentId,...recorded});
     } catch (error) {
       await ledger.freezeScope({intentId,reason:"RECONCILIATION_FAILED",now:clock()});
       const code = typeof error?.message === "string" && /^[A-Z0-9_]{1,64}$/.test(error.message)
