@@ -34,7 +34,7 @@ export function createOkxDemoExecutionClient({
   if (!signer || signer.mode !== "demo" || signer.writeEnabled !== true ||
       typeof signer.signOrder !== "function" ||
       !signerAuthority || typeof signerAuthority !== "object" ||
-      !ledger || !["getIntent","claimSubmission","recordSubmissionOutcome"].every(k => typeof ledger[k] === "function") ||
+      !ledger || !["getIntent","claimSubmission","recordSubmissionOutcome","markPostStarted","recordPreflightFailure"].every(k => typeof ledger[k] === "function") ||
       typeof getReconciledState !== "function" || typeof getLeverageInfo !== "function" || !policy ||
       typeof fetchImpl !== "function" || typeof clock !== "function" ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) {
@@ -116,9 +116,13 @@ export function createOkxDemoExecutionClient({
       // The durable claim already exists. Keep its reservation and resolve it
       // through the same read-only clOrdId path rather than inventing a
       // terminal rejection state that the exchange has not independently proved.
-      await ledger.recordSubmissionOutcome({intentId,outcome:"UNKNOWN",now:clock()});
-      return Object.freeze({submitted:false,status:"LOCAL_SIGNING_FAILED_REQUIRES_READ_ONLY_RECONCILIATION",intentId});
+      await ledger.recordPreflightFailure({intentId,reason:"LOCAL_SIGNING_OR_REQUEST_VALIDATION_FAILED",now:clock()});
+      return Object.freeze({submitted:false,status:"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST",intentId});
     }
+
+    // Persist the irreversible boundary before fetch() can send the POST.
+    // A crash before this marker is safely recoverable as a local preflight failure.
+    await ledger.markPostStarted({intentId,now:clock()});
 
     const controller = new AbortController();
     let timer;
