@@ -108,6 +108,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     async getInitialEquityBaseline() { return this.ledger.getInitialEquityBaseline(); }
     async getLatestEquitySnapshotAt() { return this.ledger.getLatestEquitySnapshotAt(); }
     async getImportCheckpoint(streamKey) { return this.ledger.getImportCheckpoint(streamKey); }
+    async backfillImportBaselineHighWater(streamKey,committedAt) { return this.ledger.backfillImportBaselineHighWater(streamKey,committedAt); }
     async getStrategyImportStreams() { return this.ledger.getStrategyImportStreams(); }
     async beginIncrementalRefresh(streamKey,committedAt) { return this.ledger.beginIncrementalRefresh(streamKey,committedAt); }
     async getIncrementalRefreshState(streamKey) { return this.ledger.getIncrementalRefreshState(streamKey); }
