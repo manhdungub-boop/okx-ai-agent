@@ -61,6 +61,11 @@ export function createOkxDemoExecutionClient({
         !Array.isArray(state.openPositions)) fail("FRESH_DEMO_RISK_STATE_REQUIRED");
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_EXECUTION_CLOCK");
+    if (!Number.isSafeInteger(proposal.marketDataTimestamp) ||
+        !Number.isSafeInteger(policy.maxMarketDataAgeMs) || policy.maxMarketDataAgeMs < 1 ||
+        proposal.marketDataTimestamp > now || now - proposal.marketDataTimestamp > policy.maxMarketDataAgeMs) {
+      fail("APPROVED_MARKET_DATA_STALE");
+    }
     const claim = await ledger.claimSubmission({
       intentId, fingerprint,
       reconciledState:{observedAt:state.accountSnapshotTimestamp,openPositions:state.openPositions},
