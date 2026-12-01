@@ -133,7 +133,9 @@ export class OkxDemoExecutionLedger {
         canonical.orderType !== "limit" || canonical.accountScopeId !== this.scopeId ||
         !text(canonical.instrumentId) || !text(canonical.clientOrderId) ||
         !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt) ||
-        !["long","short"].includes(canonical.direction) || !text(canonical.orderBodyJson)) fail("INVALID_DEMO_PROPOSAL");
+        !["long","short"].includes(canonical.direction) || !["net_mode","long_short_mode"].includes(canonical.positionMode) ||
+        canonical.posSide !== (canonical.positionMode === "net_mode" ? "net" : canonical.direction) ||
+        !text(canonical.orderBodyJson)) fail("INVALID_DEMO_PROPOSAL");
     let orderBody;
     try { orderBody = JSON.parse(canonical.orderBodyJson); } catch { fail("INVALID_APPROVED_ORDER_BODY"); }
     if (!orderBody || typeof orderBody !== "object" || Array.isArray(orderBody) ||
@@ -142,6 +144,7 @@ export class OkxDemoExecutionLedger {
         orderBody.ordType !== "limit" || orderBody.clOrdId !== canonical.clientOrderId ||
         orderBody.px !== canonical.px || orderBody.sz !== canonical.sz ||
         orderBody.side !== (canonical.direction === "long" ? "buy" : "sell") ||
+        (canonical.positionMode === "long_short_mode" ? orderBody.posSide !== canonical.direction : orderBody.posSide !== undefined) ||
         !Array.isArray(orderBody.attachAlgoOrds) || orderBody.attachAlgoOrds.length !== 1) fail("INVALID_APPROVED_ORDER_BODY");
     const approvedAlgo = orderBody.attachAlgoOrds[0];
     if (!approvedAlgo || approvedAlgo.attachAlgoClOrdId !== canonical.algoClientOrderId ||
