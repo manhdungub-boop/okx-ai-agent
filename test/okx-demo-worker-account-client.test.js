@@ -77,6 +77,19 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
  assert.equal(typeof client.cancelOrder,"undefined");
 });
 
+test("order lookup normalizes only the documented OKX 51603 missing-order response",async()=>{
+ const {client}=createClient(async url=>{
+  assert.ok(url.includes("/api/v5/trade/order?"));
+  return response([],{code:"51603"});
+ });
+ const result=await client.getOrderByClientId("BTC-USDT-SWAP","demoOrder0001");
+ assert.deepEqual(result.data,[]);
+ const {client:other}=createClient(async()=>response([],{code:"51603"}));
+ await assert.rejects(()=>other.getBalance(),/OKX_DEMO_API_ERROR/);
+ const {client:bad}=createClient(async()=>response([],{code:"51604"}));
+ await assert.rejects(()=>bad.getOrderByClientId("BTC-USDT-SWAP","demoOrder0001"),/OKX_DEMO_API_ERROR/);
+});
+
 test("Workers account client rejects Live mode, invalid responses and non-JSON payloads", async () => {
   const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
   assert.throws(() => createOkxDemoWorkerAccountClient({
