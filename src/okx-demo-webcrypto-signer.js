@@ -1,7 +1,9 @@
 const DEMO_HEADER = "1";
 const ALLOWED_GET_PATHS = new Set([
   "/api/v5/account/balance",
-  "/api/v5/account/account-position-risk?instType=SWAP"
+  "/api/v5/account/account-position-risk?instType=SWAP",
+  "/api/v5/account/config",
+  "/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP"
 ]);
 
 function fail(code) { throw new Error(code); }
@@ -10,10 +12,13 @@ function allowedGetPath(value) {
   if (typeof value !== "string") return false;
   const orderPrefix = "/api/v5/trade/order?instId=";
   const algoPrefix = "/api/v5/trade/order-algo?algoClOrdId=";
+  const leveragePrefix = "/api/v5/account/leverage-info?instId=";
   return (value.startsWith(orderPrefix) &&
       /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value.slice(orderPrefix.length))) ||
     (value.startsWith(algoPrefix) &&
-      /^[A-Za-z0-9]{1,32}$/.test(value.slice(algoPrefix.length)));
+      /^[A-Za-z0-9]{1,32}$/.test(value.slice(algoPrefix.length))) ||
+    (value.startsWith(leveragePrefix) &&
+      /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&mgnMode=isolated$/.test(value.slice(leveragePrefix.length)));
 }
 function validSecret(value) { return typeof value === "string" && value.trim().length > 0; }
 
