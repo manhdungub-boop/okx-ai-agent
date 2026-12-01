@@ -19,7 +19,7 @@ async function requestJson(ctx,path){
   let body;try{body=JSON.parse(bytes.toString("utf8"));}catch{fail("OKX_DEMO_JSON_INVALID");}
   if(!body||body.code!=="0"||!Array.isArray(body.data)){
    const error=new Error("OKX_DEMO_API_ERROR");
-   if(typeof body?.code==="string"&&/^\\d{1,8}$/.test(body.code))error.apiCode=body.code;
+   if(typeof body?.code==="string"&&/^\d{1,8}$/.test(body.code))error.apiCode=body.code;
    throw error;
   }
   return body.data;
