@@ -51,9 +51,9 @@ function mapOrderState(state) {
   fail("UNKNOWN_EXCHANGE_ORDER_STATE");
 }
 function protectionMatches(algo,proposal,positionContracts) {
-  if(!algo || !["live","effective"].includes(algo.state) ||
+  if(!algo || algo.state!=="live" ||
       algo.instId!==proposal.instrumentId || algo.algoClOrdId!==proposal.algoClientOrderId ||
-      algo.tpTriggerPx!==proposal.tpTriggerPx || algo.slTriggerPx!==proposal.slTriggerPx ||
+      compareDecimal(algo.tpTriggerPx,proposal.tpTriggerPx)!==0 || compareDecimal(algo.slTriggerPx,proposal.slTriggerPx)!==0 ||
       algo.tpTriggerPxType!=="mark" || algo.slTriggerPxType!=="mark" ||
       algo.tpOrdPx!=="-1" || algo.slOrdPx!=="-1" ||
       typeof algo.sz!=="string") return false;
@@ -126,8 +126,10 @@ export function createOkxDemoOrderReconciler({
       const remainingOrderNotionalUsdt=terminal ? 0 :
         moneyProduct([remainingContracts,proposal.contractValue,proposal.px]);
 
-      const algoResult=await accountClient.getAlgoOrderByClientId(proposal.algoClientOrderId);
-      if(!trusted(algoResult,"OKX_DEMO_PRIVATE_REST")||algoResult.data.length>1) fail("UNTRUSTED_ALGO_LOOKUP");
+      const algoResult=state==="FILLED"
+        ? await accountClient.getAlgoOrderByClientId(proposal.algoClientOrderId)
+        : null;
+      if(algoResult && (!trusted(algoResult,"OKX_DEMO_PRIVATE_REST")||algoResult.data.length>1)) fail("UNTRUSTED_ALGO_LOOKUP");
       const riskState=await getRiskState();
       const now=clock();
       if(!riskState||riskState.mode!=="demo"||riskState.readOnly!==true||
@@ -153,18 +155,16 @@ export function createOkxDemoOrderReconciler({
         const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
         if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
         const closedMatches=historyResult.data.filter(row=>{
-          const rawPos=String(row.pos);
-          const absPos=rawPos.startsWith("-")?rawPos.slice(1):rawPos;
-          const historySide=row.posSide==="net"?(rawPos.startsWith("-")?"short":"long"):row.posSide;
-          return row.instId===proposal.instrumentId&&row.mgnMode==="isolated"&&
-            historySide===proposal.direction&&compareDecimal(absPos,filledSize)===0&&
+          return row.instId===proposal.instrumentId&&row.instType==="SWAP"&&row.mgnMode==="isolated"&&
+            row.direction===proposal.direction&&typeof row.closeTotalPos==="string"&&
+            compareDecimal(row.closeTotalPos,filledSize)===0&&
             Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt;
         });
         if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
         positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
       }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
-      const algo=algoResult.data[0]||null;
+      const algo=algoResult?.data[0]||null;
       const protectionVerified=hasFills && positionReconciled &&
         protectionMatches(algo,proposal,positionContracts);
       const observation={

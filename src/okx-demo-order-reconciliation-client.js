@@ -101,10 +101,11 @@ export function createOkxDemoOrderReconciliationClient({
     const algo=await getAttachedAlgoOrder({algoClOrdId:proposal.algoClientOrderId});
     if(!algo.found)return Object.freeze({verified:true,parentState:order.order.state,filled:true,protectionStatus:"MISSING",protectionVerified:false});
     const a=algo.algo;
-    const matches=a.instId===proposal.instrumentId&&a.side===order.order.side&&
+    const closingSide=order.order.side==="buy"?"sell":"buy";
+     const matches=a.state==="live"&&a.instId===proposal.instrumentId&&a.side===closingSide&&
       a.tdMode==="isolated"&&a.posSide===(proposal.posSide??"net")&&order.order.posSide===(proposal.posSide??"net")&&
       compareDecimal(a.sz,order.order.accFillSz)&&
-      a.tpTriggerPx===proposal.tpTriggerPx&&a.slTriggerPx===proposal.slTriggerPx&&
+      compareDecimal(a.tpTriggerPx,proposal.tpTriggerPx)&&compareDecimal(a.slTriggerPx,proposal.slTriggerPx)&&
       a.tpTriggerPxType==="mark"&&a.slTriggerPxType==="mark";
     return Object.freeze({
       verified:true,parentState:order.order.state,parentTerminal:true,filled:true,

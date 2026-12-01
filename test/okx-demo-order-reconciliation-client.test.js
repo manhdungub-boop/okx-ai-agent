@@ -7,7 +7,7 @@ const parent={instType:"SWAP",instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ord
  tdMode:"isolated",side:"buy",posSide:"net",sz:"1",accFillSz:"1",avgPx:"50000",
  attachAlgoOrds:[{attachAlgoClOrdId:"demoProtect0001",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",slTriggerPx:"49000.0",slTriggerPxType:"mark"}],uTime:"1800000000000"};
 const algo={instType:"SWAP",instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",algoId:"algo-123",state:"live",
- tdMode:"isolated",side:"buy",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
+ tdMode:"isolated",side:"sell",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
  slTriggerPx:"49000.0",slTriggerPxType:"mark",slOrdPx:"-1",uTime:"1800000000000"};
 function response(data){return {status:200,ok:true,headers:{get:n=>n==="content-type"?"application/json":null},async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data})).buffer;}};}
 function clientFor(responses){
@@ -56,6 +56,23 @@ test("classifies a canceled parent with partial fills as terminal and unprotecte
  assert.equal(result.protectionStatus,"CANCELED_PARTIAL_UNPROTECTED");
  assert.equal(result.protectionVerified,false);
  assert.equal(paths.length,1);
+});
+
+test("does not certify an effective triggered algo as active TP/SL protection",async()=>{
+ const triggered={...algo,state:"effective"};
+ const {client}=clientFor([[parent],[triggered]]);
+ const order=await client.getOrder({instId:"BTC-USDT-SWAP",clOrdId:proposal.clientOrderId});
+ const result=await client.reconcileProtection({proposal,order});
+ assert.equal(result.protectionStatus,"MISMATCH");
+ assert.equal(result.protectionVerified,false);
+});
+
+test("matches normalized trigger decimals and the opposite closing side",async()=>{
+ const normalized={...algo,side:"sell",tpTriggerPx:"52000",slTriggerPx:"49000"};
+ const {client}=clientFor([[parent],[normalized]]);
+ const order=await client.getOrder({instId:"BTC-USDT-SWAP",clOrdId:proposal.clientOrderId});
+ const result=await client.reconcileProtection({proposal,order});
+ assert.equal(result.protectionStatus,"VERIFIED");
 });
 
 test("rejects wrong instrument, malformed response and non-Demo signing header",async()=>{

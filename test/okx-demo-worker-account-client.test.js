@@ -195,3 +195,14 @@ test("Workers account client rejects structurally invalid Demo balance and risk 
   });
   await assert.rejects(() => invalidRisk.getAccountPositionRisk(), /OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID/);
 });
+
+
+test("Workers account client requests isolated history and validates documented close fields",async()=>{
+ const {calls,client}=createClient(async url=>{
+  assert.ok(url.includes("/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&mgnMode=isolated&limit=100"));
+  return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",direction:"long",closeTotalPos:"1",cTime:"1800000000000",uTime:"1800000000001"}]);
+ });
+ const result=await client.getPositionsHistory("BTC-USDT-SWAP");
+ assert.equal(result.data[0].closeTotalPos,"1");
+ assert.ok(calls[0].includes("mgnMode=isolated"));
+});

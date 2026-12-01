@@ -37,7 +37,7 @@ const liveOrder={instId:proposal.instrumentId,clOrdId:proposal.clientOrderId,ord
  side:"buy",tdMode:"isolated",ordType:"limit",sz:"1",px:"50000",accFillSz:"0",avgPx:"0",state:"live",
  cTime:String(now-2000),uTime:String(now-1000)};
 const filledOrder={...liveOrder,accFillSz:"1",avgPx:"50000",state:"filled"};
-const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"effective",
+const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"live",
  sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
 
 test("reconciles a filled order and verifies protection against a fresh position snapshot",async()=>{
@@ -94,6 +94,17 @@ test("partial fill without active protection is recorded for fail-closed freeze"
 
 
 
+test("does not query an attached algo before the parent order is fully filled",async()=>{
+ const order={...liveOrder,accFillSz:"0.4",avgPx:"50000",state:"partially_filled"};
+ const {reconciler,calls}=setup({order,algo:[],state:riskState({
+  openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:2.1,marginUsdt:1.05}],
+  positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:0.4}]
+ })});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ assert.equal(calls.recorded[0].observation.state,"PARTIALLY_FILLED");
+});
+
 test("position snapshot predating exchange order update cannot reconcile a fill",async()=>{
  const order={...filledOrder,cTime:String(now-2000),uTime:String(now-1000)};
  const {reconciler,calls}=setup({order,algo:[liveAlgo],state:riskState({
@@ -113,8 +124,8 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
 test("terminal flat position is reconciled from matching read-only position history",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
- const history=[{instId:proposal.instrumentId,posSide:"long",mgnMode:"isolated",
-  pos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+  const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"long",direction:"long",mgnMode:"isolated",
+   closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
  const {reconciler,calls}=setup({order,history,state:riskState()});
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
