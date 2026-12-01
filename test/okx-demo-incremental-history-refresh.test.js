@@ -143,6 +143,24 @@ test("empty completed PnL baseline uses zero sentinel and starts a safe first re
  }finally{f.close();}
 });
 
+test("empty PnL baselines scan the first non-empty exchange history to its end",async()=>{
+ const f=fixture();try{
+  for(const kind of ["fills","funding"])for(const instId of ["BTC-USDT-SWAP","ETH-USDT-SWAP"]){
+   f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_"+kind+":"+instId,events:[],
+    cursorBillId:null,complete:true,committedAt:1});
+  }
+  const client={
+   getFillsHistory:async({instId})=>tagged([fill(instId,"100")]),
+   getFundingBillsHistory:async({instId})=>tagged([funding(instId,"100","173")])
+  };
+  const result=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:client,
+   ledger:f.ledger,limit:10,maxPagesPerStream:1,clock:()=>20});
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.ok(result.streams.every(x=>x.status==="COMPLETE"));
+  assert.ok(f.ledger.getIncrementalRefreshStates().every(x=>x.lastSuccessfulHighWaterBillId==="100"));
+ }finally{f.close();}
+});
 test("a conflicting account-bill baseline target rolls back the entire page",()=>{
  const f=fixture();try{
   f.ledger.commitAccountBillsImportPage({records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1});
