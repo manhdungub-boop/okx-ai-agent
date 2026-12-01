@@ -134,6 +134,7 @@ export function createCloudflareAccessAuthenticator({
       subject: claims.sub,
       email: claims.email.trim().toLowerCase(),
       reviewer: claims.email.trim().toLowerCase(),
+      roles: Object.freeze(["reviewer"]),
       issuer,
       audience
     });
