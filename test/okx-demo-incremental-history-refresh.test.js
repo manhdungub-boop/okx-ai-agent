@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {mkdtempSync,rmSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {SqliteStrategyLedger} from "../src/sqlite-strategy-ledger.js";
+import {OkxDemoExecutionLedger} from "../src/okx-demo-execution-ledger.js";
 import {normalizeOkxDemoFill,normalizeOkxDemoFundingBill} from "../src/okx-demo-pnl-normalizer.js";
-import {syncOkxDemoPnlHistoryIncremental} from "../src/okx-demo-history-importer.js";
+import {syncOkxDemoPnlHistory,syncOkxDemoPnlHistoryIncremental} from "../src/okx-demo-history-importer.js";
 import {syncOkxDemoAccountBillsIncremental} from "../src/okx-demo-account-bills-importer.js";
 const SOURCE="OKX_DEMO_PRIVATE_REST";
 const tagged=data=>({source:SOURCE,mode:"demo",readOnly:true,data});
@@ -224,4 +226,39 @@ test("empty Demo PnL streams receive an explicit zero high-water sentinel and re
   assert.ok(refreshed.streams.every(x=>x.status==="COMPLETE"&&x.pagesThisRun===1));
   assert.ok(ledger.getIncrementalRefreshStates().every(x=>x.status==="COMPLETE"&&x.lastSuccessfulHighWaterBillId==="0"));
  }finally{ledger.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("Durable Object empty PnL streams persist a zero baseline and complete incremental refresh",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const storage={
+  sql:{exec(query,...bindings){
+   const statement=db.prepare(query);
+   if(/^\\s*(SELECT|PRAGMA|WITH)\\b/i.test(query))return{toArray:()=>statement.all(...bindings)};
+   statement.run(...bindings);return{toArray:()=>[]};
+  }},
+  transactionSync(callback){
+   db.exec("BEGIN IMMEDIATE");
+   try{const result=callback();db.exec("COMMIT");return result;}
+   catch(error){db.exec("ROLLBACK");throw error;}
+  }
+ };
+ const ledger=new OkxDemoExecutionLedger({storage},{scopeId:"demo-empty-pnl-do-test",cryptoProvider:globalThis.crypto,
+  clock:()=>1800000000000,approvalAuthority:Object.freeze({trustedReviewerBoundary:true})});
+ try{
+  const emptyClient={getFillsHistory:async()=>tagged([]),getFundingBillsHistory:async()=>tagged([])};
+  const initial=await syncOkxDemoPnlHistory({mode:"demo",accountClient:emptyClient,ledger,limit:10,maxPagesPerStream:1,clock:()=>1800000000000});
+  assert.equal(initial.complete,true);
+  const keys=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP",
+   "okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
+  for(const key of keys)assert.equal(ledger.getImportCheckpoint(key).baselineHighWaterBillId,"0");
+  const noFetch={getFillsHistory:async()=>{throw new Error("EMPTY_STREAM_MUST_NOT_FETCH");},
+   getFundingBillsHistory:async()=>{throw new Error("EMPTY_STREAM_MUST_NOT_FETCH");}};
+  const refreshed=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:noFetch,ledger,limit:10,maxPagesPerStream:1,clock:()=>1800000000100});
+  assert.equal(refreshed.complete,true);
+  assert.equal(refreshed.streams.length,4);
+  assert.ok(refreshed.streams.every(x=>x.status==="COMPLETE"&&x.pagesThisRun===1));
+  assert.ok(keys.every(key=>ledger.getIncrementalRefreshState(key).status==="COMPLETE"&&
+   ledger.getIncrementalRefreshState(key).lastSuccessfulHighWaterBillId==="0"));
+ }finally{db.close();}
 });
