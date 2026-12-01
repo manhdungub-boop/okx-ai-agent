@@ -93,7 +93,7 @@ export class OkxDemoExecutionLedger {
     this.clock = clock;
     const sql = ctx.storage.sql;
     const schema = [
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER)",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,event_seq)",
@@ -131,7 +131,7 @@ export class OkxDemoExecutionLedger {
       this.scopeId, STATES.AWAITING_APPROVAL, STATES.APPROVED, now
     ));
     for (const item of due) {
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0 WHERE intent_id=? AND state IN (?,?) AND expires_at<=?",
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL WHERE intent_id=? AND state IN (?,?) AND expires_at<=?",
         STATES.EXPIRED, item.intent_id, STATES.AWAITING_APPROVAL, STATES.APPROVED, now);
       this.#event(sql, { intentId:item.intent_id, type:"EXPIRED", now, actor:"ledger-expiry", fingerprint:item.fingerprint });
     }
@@ -287,8 +287,8 @@ export class OkxDemoExecutionLedger {
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
       const rowUnits = moneyUnits(row.notional_usdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
       if (rowUnits === null || maxExposureUnits === null || exposureUnits + rowUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
-        STATES.SUBMITTING,now,intentId,STATES.APPROVED,fingerprint);
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=?,next_reconcile_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
+        STATES.SUBMITTING,now,now+1000,intentId,STATES.APPROVED,fingerprint);
       this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,
         details:{reconciledAt:reconciledState.observedAt}});
       return Object.freeze({claimed:true,intentId,fingerprint,state:STATES.SUBMITTING,clOrdId:row.client_order_id});
@@ -301,8 +301,8 @@ export class OkxDemoExecutionLedger {
       const row = this.#intent(sql,intentId);
       if (!row || row.state !== STATES.SUBMITTING) fail("INTENT_NOT_SUBMITTING");
       if (outcome === "ACKNOWLEDGED" && !text(exchangeOrderId)) fail("EXCHANGE_ORDER_ID_REQUIRED");
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,exchange_order_id=?,reserved_notional_usdt=CASE WHEN ?=? THEN 0 ELSE reserved_notional_usdt END WHERE intent_id=? AND state=?",
-        outcome,exchangeOrderId,outcome,STATES.REJECTED,intentId,STATES.SUBMITTING);
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,exchange_order_id=?,reserved_notional_usdt=CASE WHEN ?=? THEN 0 ELSE reserved_notional_usdt END,next_reconcile_at=CASE WHEN ?=? THEN NULL ELSE ? END WHERE intent_id=? AND state=?",
+        outcome,exchangeOrderId,outcome,STATES.REJECTED,outcome,STATES.REJECTED,now+1000,intentId,STATES.SUBMITTING);
       this.#event(sql,{intentId,type:outcome,now,fingerprint:row.fingerprint,
         details:{exchangeOrderId:exchangeOrderId || null}});
       return Object.freeze({intentId,state:outcome});
@@ -395,9 +395,10 @@ export class OkxDemoExecutionLedger {
         (positionNotional === 0 || observation.protectionVerified === true);
       const unreflectedUnits = Math.max(0, cumulativeUnits - reconciledFilledUnits);
       const reservation = (remainingUnits + unreflectedUnits) / 100000000;
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=?,next_reconcile_at=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
-        observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,intentId);
+        observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,
+        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || this.#frozen(sql)?.frozen===1) ? now+2000 : null,intentId);
       if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) ||
           !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
@@ -439,6 +440,7 @@ export class OkxDemoExecutionLedger {
       if (!row) fail("INTENT_NOT_FOUND");
       sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
         this.scopeId,reason,now);
+      sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",now+5000,intentId);
       this.#event(sql,{intentId,type:"SCOPE_FROZEN",now,actor:"execution-monitor",fingerprint:row.fingerprint,details:{reason}});
       return Object.freeze({frozen:true,reason});
     });
