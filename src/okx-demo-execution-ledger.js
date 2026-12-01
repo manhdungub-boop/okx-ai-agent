@@ -646,9 +646,11 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  appendEquitySnapshot({eventId,occurredAt,equityUsdt,source="OKX_DEMO_PRIVATE_REST",sourceRef,details={}}={}) {
+  appendEquitySnapshot({eventId,occurredAt,equityUsdt,source="okx_demo_account_position_risk",sourceRef,details={}}={}) {
     if(!text(eventId)||!integer(occurredAt)||typeof equityUsdt!=="number"||!Number.isFinite(equityUsdt)||equityUsdt<=0||
-      source!=="OKX_DEMO_PRIVATE_REST"||!text(sourceRef)||!details||typeof details!=="object"||Array.isArray(details)) fail("INVALID_STRATEGY_EQUITY_SNAPSHOT");
+      source!=="okx_demo_account_position_risk"||!text(sourceRef)||!details||typeof details!=="object"||Array.isArray(details)||
+      details.currency!=="USDT"||details.accountingField!=="balData.USDT.eq"||details.totalEqIgnored!==true||
+      !integer(details.accountSnapshotTimestamp)||!integer(details.observedAt)||details.observedAt!==occurredAt) fail("INVALID_STRATEGY_EQUITY_SNAPSHOT");
     const json=JSON.stringify(details);
     if(new TextEncoder().encode(json).byteLength>8192) fail("STRATEGY_EQUITY_DETAILS_TOO_LARGE");
     return this.#tx(sql=>{
@@ -682,6 +684,11 @@ export class OkxDemoExecutionLedger {
     if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) fail("INVALID_STRATEGY_IMPORT_STREAM_KEY");
     const row=rows(this.ctx.storage.sql.exec("SELECT cursor_bill_id,complete,pages_committed,rows_committed FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
     return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}):null;
+  }
+
+  getInitialEquityBaseline() {
+    const row=rows(this.ctx.storage.sql.exec("SELECT baseline_id,occurred_at,equity_usdt,source,source_ref FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
+    return row?Object.freeze({baselineId:row.baseline_id,occurredAt:row.occurred_at,equityUsdt:row.equity_usdt,source:row.source,sourceRef:row.source_ref}):null;
   }
 
   getStrategyImportStreams() {
