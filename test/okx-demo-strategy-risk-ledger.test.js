@@ -81,10 +81,13 @@ test("strategy ledger is idempotent for repeated PnL pages and rejects conflicti
  try{
   const now=Date.now(),event={eventId:"fill-one",occurredAt:now-1,pnlUsdt:-2,source:"okx_demo_fills",
    sourceRef:"BTC-USDT-SWAP:900",details:{instrumentId:"BTC-USDT-SWAP"}};
-  const input={streamKey:streams[0],events:[event],cursorBillId:"900",complete:true,committedAt:now};
-  assert.equal(ledger.commitRealizedPnlImportPage(input).appended,1);
-  assert.equal(ledger.commitRealizedPnlImportPage(input).appended,0);
-  assert.throws(()=>ledger.commitRealizedPnlImportPage({...input,events:[{...event,pnlUsdt:-3}]}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
+  const first={streamKey:streams[0],events:[event],cursorBillId:"900",complete:false,committedAt:now};
+  const second={...first,cursorBillId:"899",complete:true};
+  assert.equal(ledger.commitRealizedPnlImportPage(first).appended,1);
+  const repeated=ledger.commitRealizedPnlImportPage(second);
+  assert.equal(repeated.appended,0);
+  assert.equal(repeated.duplicates,1);
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({...second,events:[{...event,pnlUsdt:-3}]}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
  }finally{db.close();}
 });
 
