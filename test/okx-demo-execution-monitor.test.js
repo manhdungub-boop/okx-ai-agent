@@ -41,3 +41,19 @@ test("fails closed for Live mode and invalid batch limits",async()=>{
   mode:"demo",batchSize:99,ledger:{listReconciliationCandidates(){}},reconciler:{reconcileIntent(){}}
  }),/INVALID_DEMO_EXECUTION_MONITOR/);
 });
+
+test("continues later candidates after a reconciliation exception, then propagates the first failure",async()=>{
+ const calls=[];
+ const firstFailure=new Error("first candidate network error");
+ await assert.rejects(()=>runOkxDemoExecutionMonitor({
+  mode:"demo",clock:()=>now,ledger:{async listReconciliationCandidates(){return[
+   {intentId:"a",state:"UNKNOWN"},{intentId:"b",state:"ACKNOWLEDGED"}
+  ];}},
+  reconciler:{async reconcileIntent(id){
+   calls.push(id);
+   if(id==="a") throw firstFailure;
+   return {status:"RECONCILED",intentId:id};
+  }}
+ }),error=>error===firstFailure);
+ assert.deepEqual(calls,["a","b"]);
+});
