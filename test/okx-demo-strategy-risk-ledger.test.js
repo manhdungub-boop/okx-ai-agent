@@ -49,18 +49,20 @@ test("append-only Demo strategy ledger computes VN daily/weekly realized loss an
   ledger.appendEquitySnapshot({eventId:"equity-opening",occurredAt:now-2*day,equityUsdt:100,sourceRef:"account:opening"});
   ledger.appendEquitySnapshot({eventId:"equity-peak",occurredAt:now-day,equityUsdt:120,sourceRef:"account:peak"});
   ledger.appendEquitySnapshot({eventId:"equity-current",occurredAt:now,equityUsdt:110,sourceRef:"account:current"});
-  const events=[{
+  const fillEvents=[{
    eventId:"fill-loss",occurredAt:now-1000,pnlUsdt:-5,source:"okx_demo_fills",
    sourceRef:"BTC-USDT-SWAP:100",details:{instrumentId:"BTC-USDT-SWAP",accounting:"fillPnl_plus_fee"}
   },{
    eventId:"fill-gain",occurredAt:now-900,pnlUsdt:12,source:"okx_demo_fills",
    sourceRef:"BTC-USDT-SWAP:101",details:{instrumentId:"BTC-USDT-SWAP"}
-  },{
+  }];
+  const fundingEvents=[{
    eventId:"funding-loss",occurredAt:now-800,pnlUsdt:-3,source:"okx_demo_funding",
    sourceRef:"BTC-USDT-SWAP:102",details:{instrumentId:"BTC-USDT-SWAP"}
   }];
-  ledger.commitRealizedPnlImportPage({streamKey:streams[0],events,cursorBillId:"100",complete:true,committedAt:now});
-  for(const streamKey of streams.slice(1)){
+  ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:fillEvents,cursorBillId:"101",complete:true,committedAt:now});
+  ledger.commitRealizedPnlImportPage({streamKey:streams[2],events:fundingEvents,cursorBillId:"102",complete:true,committedAt:now});
+  for(const streamKey of [streams[1],streams[3]]){
    ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
   }
   const metrics=ledger.getRiskMetrics({now});
@@ -85,12 +87,14 @@ test("strategy ledger is idempotent for repeated PnL pages and rejects conflicti
   const now=Date.now(),event={eventId:"fill-one",occurredAt:now-1,pnlUsdt:-2,source:"okx_demo_fills",
    sourceRef:"BTC-USDT-SWAP:900",details:{instrumentId:"BTC-USDT-SWAP"}};
   const first={streamKey:streams[0],events:[event],cursorBillId:"900",complete:false,committedAt:now};
-  const second={...first,cursorBillId:"899",complete:true};
+  const second={...first,cursorBillId:"899",complete:false};
   assert.equal(ledger.commitRealizedPnlImportPage(first).appended,1);
-  const repeated=ledger.commitRealizedPnlImportPage(second);
-  assert.equal(repeated.appended,0);
-  assert.equal(repeated.duplicates,1);
-  assert.throws(()=>ledger.commitRealizedPnlImportPage({...second,events:[{...event,pnlUsdt:-3}]}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({...second,events:[{...event,pnlUsdt:-3}]}),/STRATEGY_IMPORT_EVENT_COLLISION/);
+  const repeated={...second,complete:true};
+  const result=ledger.commitRealizedPnlImportPage(repeated);
+  assert.equal(result.appended,0);
+  assert.equal(result.duplicates,1);
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({...repeated,events:[]}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
  }finally{db.close();}
 });
 
