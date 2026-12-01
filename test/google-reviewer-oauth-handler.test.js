@@ -164,6 +164,20 @@ test("OAuth callback replay is rejected before a second token exchange", async (
   assert.equal(exchangeCalls.length, 1);
 });
 
+test("simultaneous callback replay has exactly one successful consumer", async () => {
+  const { handler, exchangeCalls, ledger } = makeHarness();
+  const start = await startLogin(handler);
+  const state = start.location.searchParams.get("state");
+  const callbackRequest = () => new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
+  );
+  const responses = await Promise.all([handler(callbackRequest()), handler(callbackRequest())]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [302, 400]);
+  assert.equal(exchangeCalls.length, 1);
+  assert.equal(ledger.sessions.size, 1);
+});
+
 test("callback rejects nonce mismatch or an unapproved reviewer without creating a session", async () => {
   for (const options of [{ nonceMatches: false }, { authResult: false }]) {
     const { handler, ledger } = makeHarness(options);
