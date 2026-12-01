@@ -768,7 +768,8 @@ export class OkxDemoExecutionLedger {
       actual.add(billId);
     }
     if(actual.size!==expected.length||expected.some(id=>!actual.has(id))) fail("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
-    const reached=ids.includes(state.targetHighWaterBillId);
+    const emptyBaseline=state.targetHighWaterBillId==="0"&&records.length===0&&state.inProgressAfterBillId==null;
+    const reached=ids.includes(state.targetHighWaterBillId)||emptyBaseline;
     if(status==="COMPLETE"&&!reached) fail("INCREMENTAL_TARGET_NOT_REACHED");
     if(status==="RUNNING"&&reached) fail("INCREMENTAL_TARGET_REACHED_STATUS_MISMATCH");
     return this.#tx(sql=>{
