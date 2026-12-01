@@ -70,12 +70,22 @@ function toBase64(bytes) {
  * payload builder; returned body is the exact string covered by the signature.
  */
 export function createOkxDemoOrderSigner({
-  mode, writeEnabled, apiKey, secretKey, passphrase, signingAuthority,
+  mode, writeEnabled, apiKey, secretKey, passphrase, signingAuthority, trustedPolicy,
   cryptoProvider = globalThis.crypto,
   clock = () => Date.now()
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!signingAuthority || typeof signingAuthority !== "object") fail("SIGNING_AUTHORITY_REQUIRED");
+  if (!trustedPolicy || !trustedPolicy.instrument || typeof trustedPolicy.instrument !== "object" ||
+      !["net_mode","long_short_mode"].includes(trustedPolicy.positionMode) ||
+      !(typeof trustedPolicy.maxNotionalUsdt === "string" || typeof trustedPolicy.maxNotionalUsdt === "number")) {
+    fail("TRUSTED_SIGNER_POLICY_REQUIRED");
+  }
+  // Snapshot policy at signer construction. Per-order callers cannot replace
+  // instrument metadata, position mode, or the configured notional ceiling.
+  const trustedInstrument = Object.freeze(structuredClone(trustedPolicy.instrument));
+  const trustedPositionMode = trustedPolicy.positionMode;
+  const trustedMaxNotionalUsdt = trustedPolicy.maxNotionalUsdt;
   if (writeEnabled !== true) fail("DEMO_ORDER_WRITES_DISABLED");
   if (!nonempty(apiKey) || !nonempty(secretKey) || !nonempty(passphrase)) {
     fail("OKX_DEMO_CREDENTIALS_REQUIRED");
@@ -87,17 +97,16 @@ export function createOkxDemoOrderSigner({
     fail("WEB_CRYPTO_UNAVAILABLE");
   }
 
-  async function signOrder({ method, path, body, proposal, instrument, positionMode, maxNotionalUsdt, authority } = {}) {
+  async function signOrder({ method, path, body, proposal, authority } = {}) {
     if (authority !== signingAuthority) fail("SIGNING_AUTHORITY_REQUIRED");
     if (method !== "POST" || path !== ORDER_PATH) fail("OKX_DEMO_WRITE_PATH_NOT_ALLOWED");
     validateOrderBody(body);
-    if (!proposal || !instrument || typeof proposal !== "object" || typeof instrument !== "object" ||
-        !["net_mode","long_short_mode"].includes(positionMode) ||
-        !(typeof maxNotionalUsdt === "string" || typeof maxNotionalUsdt === "number")) {
+    if (!proposal || typeof proposal !== "object") {
       fail("OKX_DEMO_BUILDER_CONTEXT_REQUIRED");
     }
     const rebuilt = prepareOkxDemoSwapLimitOrder({
-      mode:"demo",positionMode,proposal,instrument,maxNotionalUsdt
+      mode:"demo",positionMode:trustedPositionMode,proposal,
+      instrument:trustedInstrument,maxNotionalUsdt:trustedMaxNotionalUsdt
     });
     if (JSON.stringify(rebuilt.body) !== body) fail("OKX_DEMO_ORDER_BUILDER_MISMATCH");
     const now = clock();
