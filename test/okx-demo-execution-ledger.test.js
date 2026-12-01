@@ -21,7 +21,7 @@ function fixture() {
   const cryptoProvider = globalThis.crypto;
   const authority = Object.freeze({ trustedReviewerBoundary: true });
   const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000,approvalAuthority:authority});
-  return {db,ledger,authority};
+  return {db,ledger,authority,storage};
 }
 const now=1800000000000;
 const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000};
@@ -584,5 +584,32 @@ test("append-only event history rejects update and delete",async()=>{
   await prepared(ledger);
   assert.throws(()=>db.prepare("UPDATE okx_demo_execution_events SET event_type='CORRUPTED'").run(),/append-only/);
   assert.throws(()=>db.prepare("DELETE FROM okx_demo_execution_events").run(),/append-only/);
+ } finally {db.close();}
+});
+
+test("restart freeze-owner backfill excludes never-submitted pending and rejected intents",async()=>{
+ const {db,ledger,authority,storage}=fixture();
+ try {
+  const pending=await prepared(ledger,{intentId:"pending",instrumentId:"BTC-USDT-SWAP",clientOrderId:"cl-pending",algoClientOrderId:"algo-pending"});
+  const rejected=await prepared(ledger,{intentId:"rejected",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-rejected",algoClientOrderId:"algo-rejected"});
+  ledger.rejectIntent({intentId:"rejected",fingerprint:rejected.result.fingerprint,
+   confirmationPhrase:"REJECT rejected",reviewer:"reviewer",authority,now});
+  const submitted=await prepared(ledger,{intentId:"submitted",instrumentId:"SOL-USDT-SWAP",clientOrderId:"cl-submitted",algoClientOrderId:"algo-submitted"});
+  ledger.approveIntent({intentId:"submitted",fingerprint:submitted.result.fingerprint,
+   confirmationPhrase:"APPROVE submitted",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"submitted",fingerprint:submitted.result.fingerprint,
+   reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"submitted",outcome:"UNKNOWN",now});
+  ledger.freezeScope({intentId:"submitted",reason:"MONITOR_FAILED",now});
+  db.prepare("INSERT INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) VALUES(?,?,?,?)")
+   .run("demo-account-scope-1","pending","LEGACY_SCOPE_FREEZE",now);
+  db.prepare("INSERT INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) VALUES(?,?,?,?)")
+   .run("demo-account-scope-1","rejected","LEGACY_SCOPE_FREEZE",now);
+  const restarted=new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",
+   cryptoProvider:globalThis.crypto,clock:()=>now,approvalAuthority:authority});
+  assert.equal(restarted.getFreeze().frozen,true);
+  const owners=db.prepare("SELECT intent_id FROM okx_demo_execution_freeze_owners WHERE scope_id=? ORDER BY intent_id")
+   .all("demo-account-scope-1").map(row=>row.intent_id);
+  assert.deepEqual(owners,["submitted"]);
  } finally {db.close();}
 });
