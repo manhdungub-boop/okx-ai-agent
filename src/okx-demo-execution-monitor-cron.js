@@ -4,7 +4,7 @@ import { createOkxPublicSwapClient } from "./okx-public-swap-client.js";
 import { createOkxDemoPositionSnapshotProvider } from "./okx-demo-position-snapshot-provider.js";
 import { createOkxDemoOrderReconciler } from "./okx-demo-order-reconciler.js";
 import { runOkxDemoExecutionMonitor } from "./okx-demo-execution-monitor.js";
-import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-durable-object.js";
+import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-ledger-binding.js";
 
 function fail(code){throw new Error(code);}
 
