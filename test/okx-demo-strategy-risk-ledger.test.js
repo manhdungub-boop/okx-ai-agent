@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { OkxDemoExecutionLedger } from "../src/okx-demo-execution-ledger.js";
+import { syncOkxDemoPnlHistory } from "../src/okx-demo-history-importer.js";
 
 function makeLedger(){
  const db=new DatabaseSync(":memory:");
@@ -111,6 +112,37 @@ test("strategy PnL import rejects future-dated events and preserves cursor on te
   ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:"100",complete:false,committedAt:now});
   const terminal=ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:null,complete:true,committedAt:now});
   assert.equal(terminal.cursorBillId,"100");
+ }finally{db.close();}
+});
+
+
+test("existing bounded Demo history importer writes all four streams into the Durable Object strategy ledger",async()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=Date.now();
+  const fillRows={
+   "BTC-USDT-SWAP":[{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"9001",tradeId:"trade-btc",feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"-2",fee:"-0.1",fillTime:String(now-2000)}],
+   "ETH-USDT-SWAP":[{instType:"SWAP",instId:"ETH-USDT-SWAP",billId:"8001",tradeId:"trade-eth",feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"1",fee:"-0.1",fillTime:String(now-1900)}]
+  };
+  const fundingRows={
+   "BTC-USDT-SWAP":[{instType:"SWAP",instId:"BTC-USDT-SWAP",billId:"7001",type:"8",ccy:"USDT",mgnMode:"isolated",subType:"173",balChg:"-0.2",pnl:"-0.2",ts:String(now-1800)}],
+   "ETH-USDT-SWAP":[{instType:"SWAP",instId:"ETH-USDT-SWAP",billId:"6001",type:"8",ccy:"USDT",mgnMode:"isolated",subType:"174",balChg:"0.1",pnl:"0.1",ts:String(now-1700)}]
+  };
+  const envelope=data=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data});
+  const accountClient={
+   async getFillsHistory({instId}){return envelope(fillRows[instId]);},
+   async getFundingBillsHistory({instId}){return envelope(fundingRows[instId]);}
+  };
+  const result=await syncOkxDemoPnlHistory({mode:"demo",accountClient,ledger,clock:()=>now,limit:100,maxPagesPerStream:2});
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.equal(result.streams.every(item=>item.complete),true);
+  assert.equal(result.streams.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
+  ledger.recordInitialEquityBaseline({baselineId:"import-baseline",occurredAt:now-3000,equityUsdt:50,sourceRef:"account:baseline"});
+  ledger.appendEquitySnapshot({eventId:"import-equity",occurredAt:now,equityUsdt:50,sourceRef:"account:current"});
+  const metrics=ledger.getRiskMetrics({now});
+  assert.equal(metrics.dailyRealizedLossUsdt,2.3);
+  assert.equal(metrics.weeklyRealizedLossUsdt,2.3);
  }finally{db.close();}
 });
 
