@@ -484,10 +484,9 @@ export class SqliteStrategyLedger {
       if(!checkpoint||checkpoint.complete!==1) throw new Error("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
       const existing=this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key=?").get(streamKey);
       if(existing) return Object.freeze({streamKey,baselineHighWaterBillId:existing.bill_id,backfilled:false});
-      const [,source,instrument]=streamKey.match(/^(okx_demo_(?:fills|funding)):(BTC|ETH)-USDT-SWAP$/);
-      const prefix=instrument+"-USDT-SWAP:";
-      const prior=this.#db.prepare("SELECT source_ref FROM strategy_ledger_events WHERE event_type='realized_pnl' AND source=? AND source_ref LIKE ? ORDER BY LENGTH(source_ref) DESC,source_ref DESC LIMIT 1").get(source,prefix+"%");
-      const baseline=prior?.source_ref?.slice(prefix.length)??"0";
+      // Replay from the oldest bill reached by the completed legacy scan.
+      // Idempotent event keys make this conservative baseline safe.
+      const baseline=this.#db.prepare("SELECT cursor_bill_id FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey)?.cursor_bill_id??"0";
       if(!/^\\d{1,24}$/.test(baseline)) throw new Error("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
       this.#db.prepare("INSERT INTO strategy_import_baseline_high_water(stream_key,bill_id) VALUES(?,?)").run(streamKey,baseline);
       return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
