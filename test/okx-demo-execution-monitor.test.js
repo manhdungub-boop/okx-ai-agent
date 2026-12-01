@@ -38,8 +38,8 @@ test("reports monitor failures without attempting an exchange write",async()=>{
  assert.equal(result.results[0].intentId,"a");
  assert.equal(result.exchangeOrderWrites,false);
 });
-test("fails closed for Live mode and invalid batch limits",()=>{
- assert.throws(()=>runOkxDemoExecutionMonitor({mode:"live"}),/DEMO_MODE_REQUIRED/);
+test("fails closed for Live mode and invalid batch limits",async()=>{
+ await assert.rejects(()=>runOkxDemoExecutionMonitor({mode:"live"}),/DEMO_MODE_REQUIRED/);
  assert.rejects(()=>runOkxDemoExecutionMonitor({
   mode:"demo",batchSize:99,ledger:{listReconciliationCandidates(){}},reconciler:{reconcileIntent(){}}
  }),/INVALID_DEMO_EXECUTION_MONITOR/);
