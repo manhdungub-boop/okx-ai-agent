@@ -119,7 +119,10 @@ function apiRequest(path, { session = false, csrf = null, origin = ORIGIN, beare
 }
 
 async function callWorker(h, request) {
-  return worker.fetch(request, { ...h.env, __unusedFetch: h.fetchImpl });
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = h.fetchImpl;
+  try { return await worker.fetch(request, h.env); }
+  finally { globalThis.fetch = previousFetch; }
 }
 
 test("real Worker router rejects Bearer-only, missing-CSRF, wrong-Origin, expired and revoked sessions before approval", async () => {
