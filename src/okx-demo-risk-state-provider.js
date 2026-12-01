@@ -3,8 +3,12 @@ const ALLOWED=new Set(["BTC-USDT-SWAP","ETH-USDT-SWAP"]);
 function fail(c){throw new Error(c);}
 function trusted(x){return x&&x.mode==="demo"&&x.readOnly===true&&x.source==="OKX_DEMO_PRIVATE_REST"&&Array.isArray(x.data);}
 function numeric(v){const n=Number(v);if(!Number.isFinite(n)||n<=0)fail("LEVERAGE_INFO_INVALID");return n;}
-function strategyMetrics(x){
+function strategyMetrics(x,now,maxAgeMs){
  if(!x||typeof x!=="object")fail("STRATEGY_RISK_METRICS_REQUIRED");
+ if(x.source!=="SQLITE_STRATEGY_LEDGER"||x.readOnly!==true||
+    typeof x.currentEquityUsdt!=="number"||!Number.isFinite(x.currentEquityUsdt)||x.currentEquityUsdt<=0||
+    !Number.isSafeInteger(x.equitySnapshotAt)||x.equitySnapshotAt<=0||
+    x.equitySnapshotAt>now||now-x.equitySnapshotAt>maxAgeMs)fail("STRATEGY_EQUITY_SNAPSHOT_UNTRUSTED_OR_STALE");
  for(const k of ["dailyRealizedLossUsdt","weeklyRealizedLossUsdt","strategyDrawdownUsdt"]){
   if(typeof x[k]!=="number"||!Number.isFinite(x[k])||x[k]<0)fail("STRATEGY_RISK_METRICS_INVALID");
  }
@@ -58,6 +62,6 @@ export function createOkxDemoRiskStateProvider({mode,accountClient,publicClient,
    marketSnapshots[instId]=marketSnapshot;
   }));
   const reconciled=buildOkxDemoFuturesRiskState({mode,balance,positions,accountConfig, instruments,marketSnapshots,now,maxMarketDataAgeMs,maxLeverage});
-  return Object.freeze({...reconciled,...strategyMetrics(await getStrategyRiskMetrics()),accountSnapshotTimestamp:snapshotTimestamp});
+  return Object.freeze({...reconciled,...strategyMetrics(await getStrategyRiskMetrics(),clock(),maxAccountSnapshotAgeMs),accountSnapshotTimestamp:snapshotTimestamp});
  };
 }
