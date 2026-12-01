@@ -310,6 +310,8 @@ test("human rejection atomically releases a pending reservation",async()=>{
   assert.equal(rejected.rejected,true);
   assert.equal(ledger.getIntent("intent-1").state,S.REJECTED);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  assert.equal(ledger.getIntent("intent-1").rejected_at,now);
+  assert.equal(ledger.getIntent("intent-1").approved_at,null);
   const next=await prepared(ledger,{intentId:"intent-next",instrumentId:"ETH-USDT-SWAP",notionalUsdt:40,clientOrderId:"cl-next",algoClientOrderId:"algo-next"});
   assert.equal(next.result.state,S.AWAITING_APPROVAL);
   assert.deepEqual(ledger.getEvents("intent-1").map(e=>e.event_type),["AWAITING_APPROVAL","REJECTED"]);
