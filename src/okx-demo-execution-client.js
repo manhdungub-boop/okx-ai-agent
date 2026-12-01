@@ -128,8 +128,10 @@ export function createOkxDemoExecutionClient({
         return Object.freeze({submitted:true,status:"ACKNOWLEDGED",intentId,exchangeOrderId:result.ordId});
       }
       if (body.code !== "0" || (typeof result?.sCode === "string" && result.sCode !== "0")) {
-        await ledger.recordSubmissionOutcome({intentId,outcome:"REJECTED",now:clock()});
-        return Object.freeze({submitted:false,status:"REJECTED",intentId});
+        // Even an exchange error is reconciled by clOrdId before reservation
+        // release; this keeps all post-start outcomes on the same safe path.
+        await ledger.recordSubmissionOutcome({intentId,outcome:"UNKNOWN",now:clock()});
+        return Object.freeze({submitted:false,status:"EXCHANGE_REJECTION_REQUIRES_READ_ONLY_RECONCILIATION",intentId});
       }
       fail("OKX_DEMO_ORDER_RESPONSE_AMBIGUOUS");
     } catch {
