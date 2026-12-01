@@ -6,12 +6,13 @@ import { syncOkxDemoCashBalanceSnapshot } from "./okx-demo-cash-balance-snapshot
  * No timer, background loop, exchange writes, or order execution is created.
  */
 export async function syncOkxDemoReadOnlySnapshots({
-  mode, accountClient, ledger, clock = () => Date.now(),
+  mode, accountClient, ledger, equityLedger=ledger, cashBalanceLedger=ledger, clock = () => Date.now(),
 } = {}) {
   if (mode !== "demo") throw new Error("DEMO_MODE_REQUIRED");
+  if(!equityLedger||!cashBalanceLedger)throw new Error("SNAPSHOT_LEDGER_REQUIRED");
   const [equity, cashBalance] = await Promise.allSettled([
-    syncOkxDemoEquitySnapshot({ mode, accountClient, ledger, clock }),
-    syncOkxDemoCashBalanceSnapshot({ mode, accountClient, ledger, clock })
+    syncOkxDemoEquitySnapshot({ mode, accountClient, ledger:equityLedger, clock }),
+    syncOkxDemoCashBalanceSnapshot({ mode, accountClient, ledger:cashBalanceLedger, clock })
   ]);
   const summarize = result => result.status === "fulfilled"
     ? Object.freeze({ status: result.value?.duplicate ? "DUPLICATE" : "CAPTURED", result: result.value })
