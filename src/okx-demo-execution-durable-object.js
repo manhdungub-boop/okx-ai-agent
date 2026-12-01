@@ -129,7 +129,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
     async claimSubmission(input) { await this.#assertMonitorHealthy(); const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
-    async markPostStarted(input) { const result=await this.ledger.markPostStarted(input); await this.#scheduleAlarm(); return result; }
+    async markPostStarted(input) { await this.#assertMonitorHealthy(); const result=await this.ledger.markPostStarted(input); await this.#scheduleAlarm(); return result; }
     async recordPreflightFailure(input) { const result=await this.ledger.recordPreflightFailure(input); await this.#scheduleAlarm(); return result; }
     async recordSubmissionOutcome(input) { const result=await this.ledger.recordSubmissionOutcome(input); await this.#scheduleAlarm(); return result; }
     async recordReconciliation(input) { const result=await this.ledger.recordReconciliation(input); await this.#scheduleAlarm(); return result; }
