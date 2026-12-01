@@ -18,9 +18,13 @@ export function createOkxDemoHumanApprovalGate({ authenticateRequest, ledger, cl
         !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
       fail("REVIEWER_AUTHENTICATION_REQUIRED");
     }
+    const accessToken = request?.headers?.get?.("Cf-Access-Jwt-Assertion");
+    if (typeof accessToken !== "string" || !accessToken.trim()) {
+      fail("REVIEWER_ACCESS_TOKEN_REQUIRED");
+    }
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_APPROVAL_CLOCK");
-    return { reviewer:principal.subject, now };
+    return { reviewer:principal.subject, accessToken, now };
   }
   function validate(input) {
     if (!input?.request || typeof input.intentId !== "string" || !input.intentId.trim() ||
@@ -30,18 +34,18 @@ export function createOkxDemoHumanApprovalGate({ authenticateRequest, ledger, cl
   return Object.freeze({
     async approve(input = {}) {
       validate(input);
-      const {reviewer,now}=await reviewerFor(input.request);
+      const {reviewer,accessToken,now}=await reviewerFor(input.request);
       return ledger.approveIntent({
         intentId:input.intentId,fingerprint:input.fingerprint,
-        confirmationPhrase:input.confirmationPhrase,reviewer,now
+        confirmationPhrase:input.confirmationPhrase,reviewer,accessToken,now
       });
     },
     async reject(input = {}) {
       validate(input);
-      const {reviewer,now}=await reviewerFor(input.request);
+      const {reviewer,accessToken,now}=await reviewerFor(input.request);
       return ledger.rejectIntent({
         intentId:input.intentId,fingerprint:input.fingerprint,
-        confirmationPhrase:input.confirmationPhrase,reviewer,now
+        confirmationPhrase:input.confirmationPhrase,reviewer,accessToken,now
       });
     }
   });
