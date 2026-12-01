@@ -18,8 +18,14 @@ function setup({order,algo=[],history=[],state=riskState(),orderRows=[order]}={}
  const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0,algoLookups:0};
  const ledger={
   async getIntent(){return {intent_id:"intent-1",state:"UNKNOWN",proposal};},
-  async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",
-   state:arguments[0]?.observation?.state,scopeFrozen:false};},
+  async recordReconciliation(input){
+   calls.recorded.push(input);
+   const unsafeFill=input.observation.state==="FILLED"&&!input.observation.protectionVerified||
+    input.observation.state==="PARTIALLY_FILLED"&&!input.observation.protectionVerified;
+   const state=input.observation.state==="FILLED"&&unsafeFill?"PROTECTION_FAILED":
+    input.observation.state==="PARTIALLY_FILLED"&&unsafeFill?"PARTIALLY_FILLED_UNPROTECTED":input.observation.state;
+   return {intentId:"intent-1",state,scopeFrozen:unsafeFill};
+  },
   async freezeScope(input){calls.frozen.push(input);return {frozen:true};},
   async deferReconciliation(input){calls.deferred.push(input);return {nextReconcileAt:input.now+input.retryAfterMs};}
  };
@@ -80,7 +86,7 @@ test("triggered effective TP/SL is not treated as active protection",async()=>{
   positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:1}]
  })});
  const result=await reconciler.reconcileIntent("intent-1");
- assert.equal(result.status,"RECONCILED");
+ assert.equal(result.status,"ATTENTION_REQUIRED");
  assert.equal(calls.recorded[0].observation.protectionVerified,false);
  assert.equal(calls.algoLookups,1);
 });
@@ -137,7 +143,7 @@ test("partial fill without active protection is recorded for fail-closed freeze"
   })
  });
  const result=await reconciler.reconcileIntent("intent-1");
- assert.equal(result.status,"RECONCILED");
+ assert.equal(result.status,"ATTENTION_REQUIRED");
  const observation=calls.recorded[0].observation;
  assert.equal(observation.state,"PARTIALLY_FILLED");
  assert.equal(observation.cumulativeFilledNotionalUsdt,2);
