@@ -112,7 +112,7 @@
 
 ### Task 5: Integrated Worker + actual Durable Object security tests
 
-**Status:** Complete on Preview. Run `46743508878` at `a3777e2c4d1f0fd70966ee1835fb7890c79639a9` passed 574/574 tests, including real Worker–DO auth boundary, three repeated concurrent OAuth callback races against SQLite DO, and an instrumented ambiguous order POST followed by read-only reconciliation with exactly one POST.
+**Status:** Complete on Preview. Exact final-head run `46744045042` at `f4c8e51229a298ad423215a9819ffaf07d2deee9` passed 574/574 tests, including real Worker–DO auth boundary, three repeated concurrent OAuth callback races against SQLite DO, and an instrumented ambiguous order POST followed by read-only reconciliation with exactly one POST.
 
 **Files:**
 - Create: `test/okx-demo-reviewer-oauth.integration.test.js`
@@ -129,7 +129,7 @@
 
 ### Task 6: Verification and release-gate evidence
 
-**Status:** Verification passed on exact Preview head `a3777e2c4d1f0fd70966ee1835fb7890c79639a9` (CI run `46743508878`, 574/574). Independent security review and Cloudflare billing/quota gates remain open; this prevents release.
+**Status:** Verification passed on final exact Preview head `f4c8e51229a298ad423215a9819ffaf07d2deee9` (CI run `46744045042`, 574/574). Independent security review and Cloudflare billing/quota gates remain open; this prevents release.
 
 **Files:**
 - Modify: `package.json` only if new syntax checks are needed.
