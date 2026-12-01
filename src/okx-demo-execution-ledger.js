@@ -716,7 +716,7 @@ export class OkxDemoExecutionLedger {
     return row?Object.freeze({streamKey:row.stream_key,lastSuccessfulHighWaterBillId:row.last_successful_high_water_bill_id,
       targetHighWaterBillId:row.target_high_water_bill_id,inProgressAfterBillId:row.in_progress_after_bill_id,
       cycleMaxBillId:row.cycle_max_bill_id,status:row.status,cycleStartedAt:row.cycle_started_at,
-      updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}):null;
+      updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed,baselineHighWaterBillId:row.baseline_high_water_bill_id??null}):null;
   }
 
   beginIncrementalRefresh(streamKey,committedAt=this.clock()) {
@@ -802,12 +802,16 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000}={}) {
-    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1) fail("INVALID_STRATEGY_RISK_WINDOW");
+  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000,requireIncrementalRefresh=true}={}) {
+    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1||typeof requireIncrementalRefresh!=="boolean") fail("INVALID_STRATEGY_RISK_WINDOW");
     const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
     const streams=this.getStrategyImportStreams();
     if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
-    if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");\n    if(requireIncrementalRefresh){\n      const refreshes=required.map(key=>this.getIncrementalRefreshState(key));\n      if(!refreshes.every(item=>item?.status==="COMPLETE"&&Number.isSafeInteger(item.updatedAt)&&item.updatedAt<=now)) fail("STRATEGY_PNL_INCREMENTAL_INCOMPLETE");\n      if(!refreshes.every(item=>now-item.updatedAt<=maxPnlAgeMs)) fail("STRATEGY_PNL_INCREMENTAL_STALE");\n    }
+    if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");
+    if(requireIncrementalRefresh){
+      const refreshes=required.map(key=>this.getIncrementalRefreshState(key));\n      if(!refreshes.every(item=>item?.status==="COMPLETE"&&Number.isSafeInteger(item.updatedAt)&&item.updatedAt<=now)) fail("STRATEGY_PNL_INCREMENTAL_INCOMPLETE");
+      if(!refreshes.every(item=>now-item.updatedAt<=maxPnlAgeMs)) fail("STRATEGY_PNL_INCREMENTAL_STALE");
+    }
     const sql=this.ctx.storage.sql;
     const baseline=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
     if(!baseline) fail("STRATEGY_EQUITY_BASELINE_REQUIRED");
