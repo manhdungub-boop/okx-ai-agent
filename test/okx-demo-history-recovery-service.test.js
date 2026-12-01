@@ -106,24 +106,17 @@ test("recover uses a private evidence snapshot across reviewer authentication",a
  }finally{f.close();}
 });
 
-test("service imports valid signed UTF-8 BOM evidence consistently",async()=>{
+test("service rejects BOM-prefixed signed evidence before preparing approval",()=>{
  const f=fixture();try{
   const bomEvidence=Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),evidenceBytes]);
   const unsigned={...manifest,evidence_sha256:hash(bomEvidence)};
   delete unsigned.signature;
   const bomManifest={...unsigned,signature:{algorithm:"Ed25519",key_id:"archive-key-1",
    value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),privateKey).toString("base64")}};
-  const ticket=f.service.prepare({manifest:bomManifest,evidenceBytes:bomEvidence});
-  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
-   manifest:bomManifest,evidenceBytes:bomEvidence,request:"valid-reviewer",
-   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
-  const result=await f.service.recover({ticketId:ticket.ticketId,
-   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest:bomManifest,
-   evidenceBytes:bomEvidence,request:"valid-reviewer"});
-  assert.equal(result.status,"COMPLETE");
+  assert.throws(()=>f.service.prepare({manifest:bomManifest,evidenceBytes:bomEvidence}),
+   /RECOVERY_EVIDENCE_BOM_NOT_ALLOWED/);
  }finally{f.close();}
 });
-
 test("service rejects missing trusted archive configuration and altered evidence",()=>{
  const f=fixture();try{
   assert.throws(()=>createOkxDemoHistoryRecoveryService({ledger:f.ledger,recoveryAuthority:f.recoveryAuthority,
