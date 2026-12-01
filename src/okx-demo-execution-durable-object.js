@@ -10,7 +10,7 @@ const validScope = value => typeof value === "string" && value.trim().length > 0
 /**
  * Internal RPC adapter only. Do not add a public fetch route or expose these
  * methods through a general-purpose proxy. The Worker coordinator must still
- * authenticate every request; this object independently verifies the Access JWT.
+ * authenticate every request; this object independently verifies the Google OIDC ID token.
  */
 export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, GoogleAuthenticatorFactory = createGoogleReviewerAuthenticator) {
   if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof GoogleAuthenticatorFactory !== "function") {
