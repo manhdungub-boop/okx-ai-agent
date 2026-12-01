@@ -259,3 +259,33 @@ test("incremental PnL freshness is anchored to cycle start, not the last page co
   assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:300000}),/STRATEGY_PNL_INCREMENTAL_STALE/);
  }finally{db.close();}
 });
+
+
+test("legacy completed PnL import safely backfills baseline from its oldest scanned cursor",()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=NOW,event={eventId:"legacy-fill",occurredAt:now-1,pnlUsdt:-1,source:"okx_demo_fills",
+   sourceRef:"BTC-USDT-SWAP:9001",details:{instrumentId:"BTC-USDT-SWAP"}};
+  ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[event],cursorBillId:"9001",complete:true,committedAt:now});
+  assert.equal(ledger.getImportCheckpoint(streams[0]).baselineHighWaterBillId,null);
+  const result=ledger.backfillImportBaselineHighWater(streams[0],now);
+  assert.equal(result.backfilled,true);
+  assert.equal(result.baselineHighWaterBillId,"9001");
+  assert.equal(ledger.getImportCheckpoint(streams[0]).baselineHighWaterBillId,"9001");
+ }finally{db.close();}
+});
+
+test("an empty completed initial stream gets a zero sentinel and can complete an empty incremental scan",()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=NOW;
+  ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:null,complete:true,committedAt:now});
+  assert.equal(ledger.getImportCheckpoint(streams[0]).baselineHighWaterBillId,"0");
+  const state=ledger.beginIncrementalRefresh(streams[0],now);
+  assert.equal(state.targetHighWaterBillId,"0");
+  const result=ledger.commitIncrementalPnlRefreshPage({streamKey:streams[0],records:[],events:[],
+   cursorBillId:null,status:"COMPLETE",committedAt:now,historyExhausted:true,pageLimit:100});
+  assert.equal(result.status,"COMPLETE");
+  assert.equal(ledger.getIncrementalRefreshState(streams[0]).lastSuccessfulHighWaterBillId,"0");
+ }finally{db.close();}
+});
