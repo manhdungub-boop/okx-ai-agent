@@ -826,21 +826,23 @@ export class SqliteStrategyLedger {
       .map(row => this.getIncrementalRefreshState(row.stream_key));
   }
 
-  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt}={}) {
+  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt,historyExhausted=false,pageLimit=100}={}) {
     if (typeof streamKey!=="string" || !/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
         !Array.isArray(records) || !Array.isArray(events) || !["RUNNING","COMPLETE","HISTORY_GAP"].includes(status) ||
-        !Number.isSafeInteger(committedAt) || committedAt<0) throw new Error("INVALID_INCREMENTAL_PNL_PAGE");
-    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events});
+        !Number.isSafeInteger(committedAt) || committedAt<0 || !Number.isSafeInteger(pageLimit) ||
+        pageLimit<1 || pageLimit>100 || records.length>pageLimit || typeof historyExhausted!=="boolean" ||
+        (historyExhausted && records.length>=pageLimit)) throw new Error("INVALID_INCREMENTAL_PNL_PAGE");
+    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events,historyExhausted,pageLimit});
   }
 
   commitIncrementalAccountBillsPage({streamKey="okx_demo_account_bills:USDT",records,cursorBillId,status,committedAt}={}) {
     if (streamKey!=="okx_demo_account_bills:USDT" || !Array.isArray(records) ||
         !["RUNNING","COMPLETE","HISTORY_GAP"].includes(status) || !Number.isSafeInteger(committedAt) || committedAt<0)
       throw new Error("INVALID_INCREMENTAL_ACCOUNT_BILLS_PAGE");
-    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events:[]});
+    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events:[],historyExhausted:false,pageLimit:100});
   }
 
-  #commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events}) {
+  #commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events,historyExhausted=false,pageLimit=100}) {
     const state=this.getIncrementalRefreshState(streamKey);
     if (!state || state.status!=="RUNNING" || !state.targetHighWaterBillId) throw new Error("INCREMENTAL_REFRESH_NOT_RUNNING");
     const ids=records.map(row=>row?.billId);
@@ -894,7 +896,9 @@ export class SqliteStrategyLedger {
         throw new Error("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
     }
     if(!ids.length && status==="RUNNING") throw new Error("INCREMENTAL_EMPTY_PAGE_CANNOT_RUN");
-    const reached=ids.includes(state.targetHighWaterBillId);
+    const reached=ids.includes(state.targetHighWaterBillId) ||
+      (state.targetHighWaterBillId==="0" && historyExhausted && records.length<pageLimit);
+    if(historyExhausted && state.targetHighWaterBillId!=="0") throw new Error("INCREMENTAL_HISTORY_EXHAUSTED_WITH_NONEMPTY_BASELINE");
     if(status==="COMPLETE"&&!reached) throw new Error("INCREMENTAL_TARGET_NOT_REACHED");
     if(status==="RUNNING"&&reached) throw new Error("INCREMENTAL_TARGET_REACHED_STATUS_MISMATCH");
     return this.#transaction(()=>{
@@ -932,11 +936,12 @@ export class SqliteStrategyLedger {
       const pages=current.pages_committed+1, rows=current.rows_committed+records.length;
       const cycleMax=current.cycle_max_bill_id ?? ids[0] ?? state.targetHighWaterBillId;
       const lastSuccessful=status==="COMPLETE" ? cycleMax : current.last_successful_high_water_bill_id;
+      const freshnessAt=status==="COMPLETE"?current.cycle_started_at:committedAt;
       this.#db.prepare(`
         UPDATE okx_demo_incremental_refresh_state SET
           last_successful_high_water_bill_id=?,in_progress_after_bill_id=?,cycle_max_bill_id=?,
           status=?,updated_at=?,pages_committed=?,rows_committed=? WHERE stream_key=?
-      `).run(lastSuccessful, status==="COMPLETE"?null:oldest, cycleMax,status,committedAt,pages,rows,streamKey);
+      `).run(lastSuccessful, status==="COMPLETE"?null:oldest, cycleMax,status,freshnessAt,pages,rows,streamKey);
       this.#db.prepare(`
         INSERT INTO okx_demo_incremental_refresh_audit
           (stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed)
