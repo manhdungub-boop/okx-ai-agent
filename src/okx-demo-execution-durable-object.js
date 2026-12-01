@@ -92,12 +92,29 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const { idToken, ...safeInput } = input;
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
-    async #storageTransaction(callback) {
+    #storageTransaction(callback) {
       const storage = this.ctx?.storage;
-      if (!storage || typeof storage.transaction !== "function") {
+      if (!storage?.sql || typeof storage.sql.exec !== "function" ||
+          typeof storage.transactionSync !== "function") {
         fail("OAUTH_SESSION_STORAGE_REQUIRED");
       }
-      return storage.transaction(callback);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_oauth_transactions (
+        state_hash TEXT PRIMARY KEY,
+        cookie_hash TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        code_verifier TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      )`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_reviewer_sessions (
+        session_hash TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        absolute_expires_at INTEGER NOT NULL,
+        idle_expires_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      )`);
+      return storage.transactionSync(() => callback(storage.sql));
     }
     async createOAuthTransaction(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -111,13 +128,17 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           expiresAt <= now || expiresAt - now > 10 * 60 * 1000) {
         fail("INVALID_OAUTH_TRANSACTION");
       }
-      const key = "okx-demo-oauth-transaction:v1:" + stateHash;
-      return this.#storageTransaction(async storage => {
-        const existing = await storage.get(key);
-        if (existing && Number.isSafeInteger(existing.expiresAt) && existing.expiresAt > now) {
-          fail("OAUTH_TRANSACTION_ALREADY_EXISTS");
-        }
-        await storage.put(key, { stateHash, cookieHash, nonce, codeVerifier, redirectUri, expiresAt });
+      return this.#storageTransaction(sql => {
+        const existing = sql.exec(
+          "SELECT expires_at FROM okx_demo_oauth_transactions WHERE state_hash = ?",
+          stateHash
+        ).toArray()[0];
+        if (existing && existing.expires_at > now) fail("OAUTH_TRANSACTION_ALREADY_EXISTS");
+        sql.exec("DELETE FROM okx_demo_oauth_transactions WHERE state_hash = ?", stateHash);
+        sql.exec(
+          "INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)",
+          stateHash,cookieHash,nonce,codeVerifier,redirectUri,expiresAt
+        );
         return { created: true };
       });
     }
@@ -127,18 +148,23 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       if (typeof stateHash !== "string" || !/^[a-f0-9]{64}$/.test(stateHash) ||
           typeof cookieHash !== "string" || !/^[a-f0-9]{64}$/.test(cookieHash) ||
           !Number.isSafeInteger(now)) fail("INVALID_OAUTH_TRANSACTION_LOOKUP");
-      const key = "okx-demo-oauth-transaction:v1:" + stateHash;
-      return this.#storageTransaction(async storage => {
-        const record = await storage.get(key);
-        if (!record) return null;
-        if (record.cookieHash !== cookieHash) return null;
-        if (!Number.isSafeInteger(record.expiresAt) || now >= record.expiresAt) {
-          await storage.delete(key);
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at FROM okx_demo_oauth_transactions WHERE state_hash = ?",
+          stateHash
+        ).toArray()[0];
+        if (!record || record.cookie_hash !== cookieHash) return null;
+        if (!Number.isSafeInteger(record.expires_at) || now >= record.expires_at) {
+          sql.exec("DELETE FROM okx_demo_oauth_transactions WHERE state_hash = ?", stateHash);
           return null;
         }
-        await storage.delete(key);
-        const { cookieHash: ignoredCookieHash, stateHash: ignoredStateHash, ...safeRecord } = record;
-        return safeRecord;
+        sql.exec("DELETE FROM okx_demo_oauth_transactions WHERE state_hash = ?", stateHash);
+        return {
+          nonce: record.nonce,
+          codeVerifier: record.code_verifier,
+          redirectUri: record.redirect_uri,
+          expiresAt: record.expires_at
+        };
       });
     }
     async createReviewerSession(input) {
@@ -152,10 +178,16 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           !Number.isSafeInteger(idleExpiresAt) || idleExpiresAt <= now || idleExpiresAt > absoluteExpiresAt) {
         fail("INVALID_REVIEWER_SESSION");
       }
-      const key = "okx-demo-reviewer-session:v1:" + sessionHash;
-      return this.#storageTransaction(async storage => {
-        if (await storage.get(key)) fail("REVIEWER_SESSION_ALREADY_EXISTS");
-        await storage.put(key, { sessionHash, subject, createdAt, absoluteExpiresAt, idleExpiresAt, revokedAt: null });
+      return this.#storageTransaction(sql => {
+        const existing = sql.exec(
+          "SELECT session_hash FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (existing) fail("REVIEWER_SESSION_ALREADY_EXISTS");
+        sql.exec(
+          "INSERT INTO okx_demo_reviewer_sessions (session_hash,subject,created_at,absolute_expires_at,idle_expires_at,revoked_at) VALUES (?,?,?,?,?,NULL)",
+          sessionHash,subject,createdAt,absoluteExpiresAt,idleExpiresAt
+        );
         return { created: true };
       });
     }
@@ -164,16 +196,18 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const { sessionHash, now } = value;
       if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
           !Number.isSafeInteger(now)) fail("INVALID_REVIEWER_SESSION_LOOKUP");
-      const key = "okx-demo-reviewer-session:v1:" + sessionHash;
-      return this.#storageTransaction(async storage => {
-        const record = await storage.get(key);
-        if (!record || record.revokedAt !== null || now >= record.idleExpiresAt ||
-            now >= record.absoluteExpiresAt) return null;
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (!record || record.revoked_at !== null || now >= record.idle_expires_at ||
+            now >= record.absolute_expires_at) return null;
         return {
           subject: record.subject,
-          createdAt: record.createdAt,
-          absoluteExpiresAt: record.absoluteExpiresAt,
-          idleExpiresAt: record.idleExpiresAt
+          createdAt: record.created_at,
+          absoluteExpiresAt: record.absolute_expires_at,
+          idleExpiresAt: record.idle_expires_at
         };
       });
     }
@@ -184,20 +218,24 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           !Number.isSafeInteger(now) || !Number.isSafeInteger(idleExpiresAt)) {
         fail("INVALID_REVIEWER_SESSION_TOUCH");
       }
-      const key = "okx-demo-reviewer-session:v1:" + sessionHash;
-      return this.#storageTransaction(async storage => {
-        const record = await storage.get(key);
-        if (!record || record.revokedAt !== null || now >= record.idleExpiresAt ||
-            now >= record.absoluteExpiresAt) return null;
-        const nextIdleExpiresAt = Math.min(idleExpiresAt, record.absoluteExpiresAt);
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (!record || record.revoked_at !== null || now >= record.idle_expires_at ||
+            now >= record.absolute_expires_at) return null;
+        const nextIdleExpiresAt = Math.min(idleExpiresAt, record.absolute_expires_at);
         if (nextIdleExpiresAt <= now) return null;
-        const updated = { ...record, idleExpiresAt: nextIdleExpiresAt };
-        await storage.put(key, updated);
+        sql.exec(
+          "UPDATE okx_demo_reviewer_sessions SET idle_expires_at = ? WHERE session_hash = ?",
+          nextIdleExpiresAt,sessionHash
+        );
         return {
-          subject: updated.subject,
-          createdAt: updated.createdAt,
-          absoluteExpiresAt: updated.absoluteExpiresAt,
-          idleExpiresAt: updated.idleExpiresAt
+          subject: record.subject,
+          createdAt: record.created_at,
+          absoluteExpiresAt: record.absolute_expires_at,
+          idleExpiresAt: nextIdleExpiresAt
         };
       });
     }
@@ -206,12 +244,14 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const { sessionHash, now } = value;
       if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
           !Number.isSafeInteger(now)) fail("INVALID_REVIEWER_SESSION_REVOCATION");
-      const key = "okx-demo-reviewer-session:v1:" + sessionHash;
-      return this.#storageTransaction(async storage => {
-        const record = await storage.get(key);
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
         if (!record) return { revoked: false };
-        if (record.revokedAt === null) {
-          await storage.put(key, { ...record, revokedAt: now });
+        if (record.revoked_at === null) {
+          sql.exec("UPDATE okx_demo_reviewer_sessions SET revoked_at = ? WHERE session_hash = ?",now,sessionHash);
         }
         return { revoked: true };
       });
