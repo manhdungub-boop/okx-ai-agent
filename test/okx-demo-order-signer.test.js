@@ -30,7 +30,7 @@ const instrument = {
 const validationFor = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => ({
   proposal:{
     instrumentId:value.instId,direction:value.side==="buy"?"long":"short",
-    contracts:value.sz,entryPrice:value.px,markPrice:"50000.0",
+    contracts:value.sz,entryPrice:value.px,markPrice:value.px,
     stopLossPrice:value.attachAlgoOrds?.[0]?.slTriggerPx,
     takeProfitPrice:value.attachAlgoOrds?.[0]?.tpTriggerPx,
     clientOrderId:value.clOrdId,
@@ -51,10 +51,9 @@ const config = {
   clock: () => Date.parse("2026-12-01T00:00:00.000Z")
 };
 const signer = () => createOkxDemoOrderSigner(config);
-const sign = (value, instrumentMetadata=instrument, maxNotionalUsdt=25) => signer().signOrder({
+const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25) => signer().signOrder({
   method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
-  ...validationFor(value,instrumentMetadata,maxNotionalUsdt),
-  authority: signingAuthority
+  ...validationFor(value,instrumentMetadata,maxNotionalUsdt),authority:signingAuthority
 });
 
 test("signs exact canonical order bytes for the fixed Demo endpoint and header", async () => {
@@ -83,9 +82,9 @@ test("fails closed when not explicitly configured for Demo writes", () => {
 
 test("rejects arbitrary paths, methods and non-canonical body bytes", async () => {
   const instance = signer();
-  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body, authority:signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
-  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body, authority:signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
-  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2), authority:signingAuthority }), /BODY_NOT_CANONICAL/);
+  await assert.rejects(instance.signOrder({ method: "GET", path: "/api/v5/account/balance", body, authority: signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/cancel-order", body, authority: signingAuthority }), /WRITE_PATH_NOT_ALLOWED/);
+  await assert.rejects(instance.signOrder({ method: "POST", path: "/api/v5/trade/order", body: JSON.stringify(order, null, 2), authority: signingAuthority }), /BODY_NOT_CANONICAL/);
 });
 
 test("rejects unprotected, market, cross-margin, unknown-instrument and extra-field orders", async () => {
@@ -119,25 +118,33 @@ test("rejects non-string identifiers and decimal fields before regex validation"
 });
 
 
-test("rejects zero protective prices and any body that differs from the validated builder output",async()=>{
- for(const value of [
-  {...order,px:"0"},
-  {...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"0"}]},
-  {...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],slTriggerPx:"0"}]}
- ]) await assert.rejects(sign(value));
- const mismatched=validationFor(order);
- mismatched.proposal.entryPrice="51000.0";
- await assert.rejects(signer().signOrder({
-  method:"POST",path:"/api/v5/trade/order",body,...mismatched,authority:signingAuthority
- }),/ORDER_BUILDER_MISMATCH/);
+test("rejects zero-valued order and protection prices while preserving tiny positive decimals", async () => {
+  for (const px of ["0", "0.0", "0.000"]) {
+    await assert.rejects(sign({ ...order, px }), /BODY_NOT_ALLOWED/);
+  }
+  for (const field of ["tpTriggerPx", "slTriggerPx"]) {
+    for (const value of ["0", "0.0", "0.000"]) {
+      const algo = { ...order.attachAlgoOrds[0], [field]: value };
+      await assert.rejects(sign({ ...order, attachAlgoOrds: [algo] }), /PROTECTION_INVALID/);
+    }
+  }
+  const tinyOrder={
+    ...order,px:"0.00000003",
+    attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"0.00000004",slTriggerPx:"0.00000002"}]
+  };
+  await assert.doesNotReject(sign(tinyOrder,{...instrument,ctVal:"1",tickSz:"0.00000001"}));
 });
 
-test("signer independently enforces lot size, tick size, protective ordering and notional cap",async()=>{
+
+test("signer independently enforces builder increments, price ordering, notional cap and body binding",async()=>{
  await assert.rejects(sign(order,{...instrument,lotSz:"2",minSz:"2"}),/BELOW_MINIMUM_CONTRACT_SIZE|CONTRACT_SIZE_STEP_INVALID/);
  await assert.rejects(sign(order,instrument,1),/NOTIONAL_LIMIT_EXCEEDED/);
  await assert.rejects(sign({...order,px:"50000.05"}),/PRICE_TICK_INVALID|ORDER_BUILDER_MISMATCH/);
  await assert.rejects(sign({...order,attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"48000.0"}]}),/LONG_PROTECTIVE_PRICE_ORDER_INVALID|ORDER_BUILDER_MISMATCH/);
+ const mismatched=validationFor(order);mismatched.proposal.entryPrice="51000.0";
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,...mismatched,authority:signingAuthority}),/ORDER_BUILDER_MISMATCH/);
 });
+
 
 test("signing capability is mandatory and cannot be forged",async()=>{
  const instance=signer();
@@ -147,10 +154,8 @@ test("signing capability is mandatory and cannot be forged",async()=>{
  await assert.doesNotReject(instance.signOrder({...valid,authority:signingAuthority}));
 });
 
-test("refuses to sign when validated builder context is omitted",async()=>{
- await assert.rejects(signer().signOrder({
-  method:"POST",path:"/api/v5/trade/order",body,authority:signingAuthority
- }),/BUILDER_CONTEXT_REQUIRED/);
+test("refuses to sign without builder validation context",async()=>{
+ await assert.rejects(signer().signOrder({method:"POST",path:"/api/v5/trade/order",body,authority:signingAuthority}),/BUILDER_CONTEXT_REQUIRED/);
 });
 
 test("rejects malformed attached protection and duplicate client identifiers", async () => {
