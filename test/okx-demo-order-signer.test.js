@@ -37,6 +37,12 @@ const validationFor = value => ({
   marginMode:value.tdMode,orderType:value.ordType
 });
 const signingAuthority = Object.freeze({});
+const marketNow=Date.parse("2026-12-01T00:00:00.000Z");
+const trustedMarketSnapshot={
+  source:"OKX_PUBLIC_REST",authenticated:false,instrumentId:"BTC-USDT-SWAP",
+  markPrice:50000,marketDataTimestamp:marketNow
+};
+const trustedMarketSnapshotProvider=async instrumentId=>({...trustedMarketSnapshot,instrumentId});
 const config = {
   mode: "demo",
   signingAuthority,
@@ -44,14 +50,17 @@ const config = {
   apiKey: "demo-api-key",
   secretKey: "demo-secret-key",
   passphrase: "demo-passphrase",
-  trustedPolicy:{instrument,positionMode:"net_mode",maxNotionalUsdt:25},
+  trustedPolicy:{instrument,positionMode:"net_mode",maxNotionalUsdt:25,maxMarketDataAgeMs:5000},
+  trustedMarketSnapshotProvider,
   cryptoProvider: webcrypto,
-  clock: () => Date.parse("2026-12-01T00:00:00.000Z")
+  clock: () => marketNow
 };
-const signer = (instrumentMetadata=instrument,maxNotionalUsdt=25) => createOkxDemoOrderSigner({
-  ...config,trustedPolicy:{instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt}
+const signer = (instrumentMetadata=instrument,maxNotionalUsdt=25,marketProvider=trustedMarketSnapshotProvider) => createOkxDemoOrderSigner({
+  ...config,
+  trustedPolicy:{instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt,maxMarketDataAgeMs:5000},
+  trustedMarketSnapshotProvider:marketProvider
 });
-const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25) => signer(instrumentMetadata,maxNotionalUsdt).signOrder({
+const sign = (value,instrumentMetadata=instrument,maxNotionalUsdt=25,marketProvider=trustedMarketSnapshotProvider) => signer(instrumentMetadata,maxNotionalUsdt,marketProvider).signOrder({
   method:"POST",path:"/api/v5/trade/order",body:JSON.stringify(value),
   proposal:validationFor(value),authority:signingAuthority
 });
@@ -152,6 +161,24 @@ test("signing capability is mandatory and cannot be forged",async()=>{
  await assert.rejects(instance.signOrder(valid),/SIGNING_AUTHORITY_REQUIRED/);
  await assert.rejects(instance.signOrder({...valid,authority:{trustedExecutionClient:true}}),/SIGNING_AUTHORITY_REQUIRED/);
  await assert.doesNotReject(instance.signOrder({...valid,authority:signingAuthority}));
+});
+
+test("rejects stale, unauthenticated, or mismatched trusted market snapshots",async()=>{
+ const stale=async instrumentId=>({...trustedMarketSnapshot,instrumentId,marketDataTimestamp:marketNow-6001});
+ const authenticated=async instrumentId=>({...trustedMarketSnapshot,instrumentId,authenticated:true});
+ const wrongInstrument=async instrumentId=>({...trustedMarketSnapshot,instrumentId:"ETH-USDT-SWAP"});
+ await assert.rejects(sign(order,instrument,25,stale),/FRESH_PUBLIC_MARKET_SNAPSHOT_REQUIRED/);
+ await assert.rejects(sign(order,instrument,25,authenticated),/FRESH_PUBLIC_MARKET_SNAPSHOT_REQUIRED/);
+ await assert.rejects(sign(order,instrument,25,wrongInstrument),/FRESH_PUBLIC_MARKET_SNAPSHOT_REQUIRED/);
+});
+
+test("uses the fresh trusted mark price rather than the proposal's stale mark for notional",async()=>{
+ const higherMark=async instrumentId=>({...trustedMarketSnapshot,instrumentId,markPrice:100000});
+ const proposal={...validationFor(order),markPrice:"1"};
+ const instance=signer(instrument,7,higherMark);
+ await assert.rejects(instance.signOrder({
+  method:"POST",path:"/api/v5/trade/order",body,proposal,authority:signingAuthority
+ }),/NOTIONAL_LIMIT_EXCEEDED/);
 });
 
 test("per-order callers cannot override the signer trusted policy",async()=>{
