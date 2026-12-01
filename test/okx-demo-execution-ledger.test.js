@@ -259,6 +259,7 @@ test("reviewer approval and rejection require the trusted authentication capabil
  const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
+  assert.equal(ledger.approvalAuthority,undefined);
   assert.throws(()=>ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,
    confirmationPhrase:"APPROVE intent-1",reviewer:"spoofed-reviewer",now}),/APPROVAL_AUTHORITY_REQUIRED/);
   assert.throws(()=>ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,
