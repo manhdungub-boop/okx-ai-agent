@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createOkxDemoExecutionLedgerRpcClass } from "../src/okx-demo-execution-durable-object.js";
+
+function createHarness({ failTransactions = false } = {}) {
+  const records = new Map();
+  let tail = Promise.resolve();
+  const storage = {
+    async transaction(callback) {
+      if (failTransactions) throw new Error("storage unavailable");
+      const run = tail.then(async () => {
+        const staged = new Map(records);
+        const txn = {
+          async get(key) { return staged.get(key); },
+          async put(key, value) { staged.set(key, structuredClone(value)); },
+          async delete(key) { return staged.delete(key); }
+        };
+        const result = await callback(txn);
+        records.clear();
+        for (const [key, value] of staged) records.set(key, value);
+        return result;
+      });
+      tail = run.catch(() => {});
+      return run;
+    }
+  };
+  class Base { constructor() {} }
+  const Rpc = createOkxDemoExecutionLedgerRpcClass(Base);
+  const instance = new Rpc({ storage }, { OKX_DEMO_EXECUTION_SCOPE_ID: "oauth-test-scope" });
+  return { instance, records };
+}
+
+const transaction = overrides => ({
+  stateHash: "state-hash-a",
+  cookieHash: "cookie-hash-a",
+  nonce: "nonce-value-a",
+  codeVerifier: "pkce-verifier-a",
+  redirectUri: "https://preview.example.test/auth/google/callback",
+  expiresAt: 2_000,
+  now: 1_000,
+  ...overrides
+});
+
+const session = overrides => ({
+  sessionHash: "session-hash-a",
+  subject: "google-subject-123",
+  createdAt: 1_000,
+  absoluteExpiresAt: 10_000,
+  idleExpiresAt: 2_000,
+  now: 1_000,
+  ...overrides
+});
+
+test("OAuth transaction is consumed exactly once and returns its bound PKCE material", async () => {
+  const { instance } = createHarness();
+  await instance.createOAuthTransaction(transaction());
+  const consumed = await instance.consumeOAuthTransaction({
+    stateHash: "state-hash-a", cookieHash: "cookie-hash-a", now: 1_001
+  });
+  assert.equal(consumed.nonce, "nonce-value-a");
+  assert.equal(consumed.codeVerifier, "pkce-verifier-a");
+  assert.equal(consumed.redirectUri, "https://preview.example.test/auth/google/callback");
+  assert.equal(await instance.consumeOAuthTransaction({
+    stateHash: "state-hash-a", cookieHash: "cookie-hash-a", now: 1_002
+  }), null);
+});
+
+test("OAuth transaction rejects duplicate state, wrong cookie binding, and expired state", async () => {
+  const { instance } = createHarness();
+  await instance.createOAuthTransaction(transaction());
+  await assert.rejects(
+    () => instance.createOAuthTransaction(transaction({ cookieHash: "other-cookie" })),
+    /OAUTH_TRANSACTION_ALREADY_EXISTS/
+  );
+  assert.equal(await instance.consumeOAuthTransaction({
+    stateHash: "state-hash-a", cookieHash: "wrong-cookie", now: 1_001
+  }), null);
+  assert.equal(await instance.consumeOAuthTransaction({
+    stateHash: "state-hash-a", cookieHash: "cookie-hash-a", now: 2_000
+  }), null);
+});
+
+test("concurrent OAuth callback consumption has exactly one winner", async () => {
+  const { instance } = createHarness();
+  await instance.createOAuthTransaction(transaction());
+  const input = { stateHash: "state-hash-a", cookieHash: "cookie-hash-a", now: 1_100 };
+  const results = await Promise.all([
+    instance.consumeOAuthTransaction(input),
+    instance.consumeOAuthTransaction(input)
+  ]);
+  assert.equal(results.filter(Boolean).length, 1);
+});
+
+test("reviewer session resolves, refreshes idle expiry, and never extends absolute expiry", async () => {
+  const { instance } = createHarness();
+  await instance.createReviewerSession(session());
+  assert.equal((await instance.resolveReviewerSession({
+    sessionHash: "session-hash-a", now: 1_500
+  })).subject, "google-subject-123");
+  const touched = await instance.touchReviewerSession({
+    sessionHash: "session-hash-a", now: 1_600, idleExpiresAt: 20_000
+  });
+  assert.equal(touched.idleExpiresAt, 10_000);
+  assert.equal(touched.absoluteExpiresAt, 10_000);
+  assert.equal(await instance.resolveReviewerSession({
+    sessionHash: "session-hash-a", now: 10_000
+  }), null);
+});
+
+test("reviewer session rejects idle expiry, absolute expiry, and revocation", async () => {
+  const { instance } = createHarness();
+  await instance.createReviewerSession(session());
+  assert.equal(await instance.resolveReviewerSession({
+    sessionHash: "session-hash-a", now: 2_000
+  }), null);
+  await instance.createReviewerSession(session({
+    sessionHash: "session-hash-b", idleExpiresAt: 9_000
+  }));
+  await instance.revokeReviewerSession({ sessionHash: "session-hash-b", now: 1_500 });
+  assert.equal(await instance.resolveReviewerSession({
+    sessionHash: "session-hash-b", now: 1_600
+  }), null);
+});
+
+test("OAuth transaction and session operations fail closed on DO storage errors", async () => {
+  const { instance } = createHarness({ failTransactions: true });
+  await assert.rejects(
+    () => instance.createOAuthTransaction(transaction()),
+    /storage unavailable/
+  );
+  await assert.rejects(
+    () => instance.createReviewerSession(session()),
+    /storage unavailable/
+  );
+  await assert.rejects(
+    () => instance.resolveReviewerSession({ sessionHash: "session-hash-a", now: 1_500 }),
+    /storage unavailable/
+  );
+});
