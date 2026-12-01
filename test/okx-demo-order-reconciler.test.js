@@ -113,8 +113,8 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
 test("terminal flat position is reconciled from matching read-only position history",async()=>{
  const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
   cTime:String(now-2000),uTime:String(now-1000)};
- const history=[{instId:proposal.instrumentId,posSide:"long",mgnMode:"isolated",
-  pos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+ const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"net",direction:"long",mgnMode:"isolated",
+  closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
  const {reconciler,calls}=setup({order,history,state:riskState()});
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
@@ -128,6 +128,16 @@ test("terminal flat position is reconciled from matching read-only position hist
  assert.equal(calls.frozen.length,0);
 });
 
+test("closed position history requires exact OKX close quantity and direction",async()=>{
+ const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",cTime:String(now-2000),uTime:String(now-1000)};
+ const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"net",direction:"short",mgnMode:"isolated",
+  closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+ const {reconciler,calls}=setup({order,history,state:riskState()});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.notEqual(result.status,"RECONCILED");
+ assert.equal(calls.recorded.length,0);
+});
+ 
 test("one missing order lookup remains UNKNOWN and does not release the reservation",async()=>{
  const {reconciler,calls}=setup({order:null,orderRows:[]});
  const result=await reconciler.reconcileIntent("intent-1");
