@@ -43,14 +43,14 @@ Build a strictly Demo-only execution path that can eventually place one user-app
 - Derive contract size using current trusted instrument metadata: ctVal, ctMult, ctValCcy, lotSz, minSz, tickSz and settlement currency.
 - Validate isolated margin, Futures account mode, supported position mode, leverage cap, available equity, aggregate exposure, daily/weekly loss and drawdown limits.
 - Compute conservative fee/funding reserves and liquidation buffer.
-- Require exchange-supported protective SL/TP parameters and verify they are accepted/attached; if protection cannot be attached or verified, do not submit the entry.
+- Before submission, validate exchange-supported SL/TP parameters against trusted instrument metadata, tick size, trigger-price type, and directional ordering. If parameter validation fails, do not submit. After submission, reconcile the parent order by `clOrdId` and verify the exchange reports the attached TP/SL as accepted and attached; until then the order is not considered protected. If post-submit protection verification fails, enter `PROTECTION_FAILED`, block all new entries, alert the reviewer, and require a human to inspect and remediate the position in the OKX Demo UI. Do not auto-cancel, amend, or place a hedge; those actions require a separately designed and approved flow.
 - Default policy remains conservative: BTC/ETH USDT swaps only, limit orders only, isolated margin, leverage <= 2, notional <= 25 USDT, modeled loss <= 0.25 USDT, stale market cutoff <= 30s. These are code defaults to be reviewed, not guaranteed safe limits.
 
 ### Phase C — Approval and durable lifecycle
 - Persist proposal, fingerprint, policy version, reviewer ticket, one-use approval and unique clOrdId.
 - Human must see the exact order summary and type the exact confirmation phrase for each order.
-- Atomic state machine: PROPOSED -> RISK_PASSED -> AWAITING_APPROVAL -> APPROVED -> SUBMITTING -> ACKNOWLEDGED / REJECTED / UNKNOWN -> PARTIALLY_FILLED / FILLED / CANCELED.
-- On timeout or UNKNOWN, query by clOrdId and reconcile; never submit a duplicate because a request timed out.
+- Atomic state machine: `PROPOSED -> RISK_PASSED -> AWAITING_APPROVAL -> APPROVED -> SUBMITTING -> ACKNOWLEDGED / REJECTED / UNKNOWN`; `UNKNOWN -> ACKNOWLEDGED / REJECTED / PARTIALLY_FILLED / FILLED` only after a lookup by `clOrdId` confirms the exchange state; `ACKNOWLEDGED -> PARTIALLY_FILLED / FILLED`; `PARTIALLY_FILLED -> FILLED` or `PARTIALLY_FILLED_UNPROTECTED` while any filled quantity lacks verified attached protection; `ACKNOWLEDGED / PARTIALLY_FILLED / FILLED -> PROTECTION_FAILED` if attached SL/TP is rejected, missing, or cannot be verified. A canceled terminal state may be recorded only when exchange reconciliation confirms it; this phase does not initiate cancellation.
+- On timeout or `UNKNOWN`, query by `clOrdId` and reconcile. If lookup finds a live order, transition `UNKNOWN -> ACKNOWLEDGED` (or `PARTIALLY_FILLED` / `FILLED` when that is the exchange-reported state); if lookup finds no order, preserve an unresolved state until a bounded, repeated read-only reconciliation policy proves the outcome. Never resubmit solely because a request timed out. A live partial fill whose protection is not confirmed is explicitly `PARTIALLY_FILLED_UNPROTECTED`: freeze new entries, surface filled size and unprotected exposure, notify the human reviewer, and require manual remediation in the Demo UI followed by read-only reconciliation. Do not assume cancel/amend/hedge is available or perform any of those actions automatically.
 - Store append-only events and reconcile order status, fills, fees, funding, positions and equity after each accepted order.
 - Cancellation is explicitly out of scope until a separate human-approved cancel flow exists.
 
@@ -65,7 +65,9 @@ Build a strictly Demo-only execution path that can eventually place one user-app
 - No test can reach the production host or submit without Demo header.
 - A valid but unapproved proposal cannot call the exchange.
 - Repeated approval or duplicate request cannot create a second order.
-- Unknown POST outcome is reconciled by clOrdId before any resubmission.
+- Unknown POST outcome is reconciled by `clOrdId`; a live order can transition `UNKNOWN -> ACKNOWLEDGED`, and no resubmission occurs while the outcome is unresolved.
+- Partial fills without confirmed attached SL/TP enter `PARTIALLY_FILLED_UNPROTECTED`, block new entries, alert the human, and remain blocked until manual Demo-UI remediation is independently reconciled.
+- A rejected or unverified attached SL/TP enters `PROTECTION_FAILED`; the system never reports protection as active until exchange reconciliation confirms it.
 - SL/TP protection is verified before the system reports an order as protected.
 - Restart preserves ticket, order intent, audit and lifecycle.
 - Independent security review and CI are clean on the exact commit.
