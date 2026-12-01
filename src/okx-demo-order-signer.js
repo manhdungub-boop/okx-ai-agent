@@ -75,6 +75,7 @@ export function createOkxDemoOrderSigner({
   clock = () => Date.now()
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
+  if (!signingAuthority || typeof signingAuthority !== "object") fail("SIGNING_AUTHORITY_REQUIRED");
   if (writeEnabled !== true) fail("DEMO_ORDER_WRITES_DISABLED");
   if (!nonempty(apiKey) || !nonempty(secretKey) || !nonempty(passphrase)) {
     fail("OKX_DEMO_CREDENTIALS_REQUIRED");
@@ -86,7 +87,8 @@ export function createOkxDemoOrderSigner({
     fail("WEB_CRYPTO_UNAVAILABLE");
   }
 
-  async function signOrder({ method, path, body, proposal, instrument, positionMode, maxNotionalUsdt } = {}) {
+  async function signOrder({ method, path, body, proposal, instrument, positionMode, maxNotionalUsdt, authority } = {}) {
+    if (authority !== signingAuthority) fail("SIGNING_AUTHORITY_REQUIRED");
     if (method !== "POST" || path !== ORDER_PATH) fail("OKX_DEMO_WRITE_PATH_NOT_ALLOWED");
     validateOrderBody(body);
     if (!proposal || !instrument || typeof proposal !== "object" || typeof instrument !== "object" ||
