@@ -20,7 +20,7 @@ const RESERVED = Object.freeze([
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
-const positiveDecimalString = value => typeof value === "string" && /^(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(value) && /[1-9]/.test(value);
+const positiveDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value) && /[1-9]/.test(value);
 const moneyUnits = value => {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
   const units = Math.round(value * 100000000);
