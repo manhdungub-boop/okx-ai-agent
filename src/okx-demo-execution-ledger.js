@@ -20,6 +20,12 @@ const RESERVED = Object.freeze([
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
+const moneyUnits = value => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  const units = Math.round(value * 100000000);
+  if (!Number.isSafeInteger(units) || Math.abs(value - units / 100000000) > 1e-10) return null;
+  return units;
+};
 const integer = value => Number.isSafeInteger(value) && value > 0;
 function fail(code) { throw new Error(code); }
 function deepFreeze(value) {
@@ -137,13 +143,14 @@ export class OkxDemoExecutionLedger {
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
       const open = snapshot.openPositions;
-      let exposure = 0;
+      let exposureUnits = 0;
       const instruments = new Set();
       const reservedInstruments = new Set();
       for (const p of open) {
-        if (!p || !text(p.instrumentId) || !positive(p.notionalUsdt)) fail("INVALID_RECONCILED_POSITION");
+        const positionUnits = moneyUnits(p?.notionalUsdt);
+        if (!p || !text(p.instrumentId) || positionUnits === null || positionUnits <= 0) fail("INVALID_RECONCILED_POSITION");
         if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
-        instruments.add(p.instrumentId); exposure += p.notionalUsdt;
+        instruments.add(p.instrumentId); exposureUnits += positionUnits;
       }
       const active = rows(sql.exec(
         "SELECT instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
@@ -151,11 +158,14 @@ export class OkxDemoExecutionLedger {
       ));
       for (const r of active) {
         if (reservedInstruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
-        instruments.add(r.instrument_id); reservedInstruments.add(r.instrument_id); exposure += r.reserved_notional_usdt;
+        const reservedUnits = moneyUnits(r.reserved_notional_usdt);
+        if (reservedUnits === null) fail("INVALID_STORED_RESERVATION");
+        instruments.add(r.instrument_id); reservedInstruments.add(r.instrument_id); exposureUnits += reservedUnits;
       }
       if (instruments.has(canonical.instrumentId)) fail(reservedInstruments.has(canonical.instrumentId) ? "DUPLICATE_RESERVED_INSTRUMENT" : "DUPLICATE_OPEN_INSTRUMENT");
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
-      if (exposure + canonical.notionalUsdt > policy.maxAggregateExposureUsdt) fail("AGGREGATE_EXPOSURE_LIMIT");
+      const proposalUnits = moneyUnits(canonical.notionalUsdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
+      if (proposalUnits === null || proposalUnits <= 0 || maxExposureUnits === null || exposureUnits + proposalUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
       sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,risk_snapshot_json,risk_policy_json,instrument_id,notional_usdt,reserved_notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,now,expiresAt);
       this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
@@ -199,12 +209,13 @@ export class OkxDemoExecutionLedger {
       if (policy.maxAggregateExposureUsdt > approvedPolicy.maxAggregateExposureUsdt ||
           policy.maxConcurrentPositions > approvedPolicy.maxConcurrentPositions ||
           policy.maxSnapshotAgeMs > approvedPolicy.maxSnapshotAgeMs) fail("RISK_POLICY_LOOSENED");
-      let exposure = 0;
+      let exposureUnits = 0;
       const instruments = new Set();
       for (const p of reconciledState.openPositions) {
-        if (!p || !text(p.instrumentId) || !positive(p.notionalUsdt)) fail("INVALID_RECONCILED_POSITION");
+        const positionUnits = moneyUnits(p?.notionalUsdt);
+        if (!p || !text(p.instrumentId) || positionUnits === null || positionUnits <= 0) fail("INVALID_RECONCILED_POSITION");
         if (instruments.has(p.instrumentId)) fail("DUPLICATE_RECONCILED_POSITION");
-        instruments.add(p.instrumentId); exposure += p.notionalUsdt;
+        instruments.add(p.instrumentId); exposureUnits += positionUnits;
       }
       const active = rows(sql.exec(
         "SELECT intent_id,instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
@@ -215,11 +226,14 @@ export class OkxDemoExecutionLedger {
         if (r.intent_id === intentId) continue;
         if (reservedInstruments.has(r.instrument_id)) fail("DUPLICATE_RESERVED_INSTRUMENT");
         reservedInstruments.add(r.instrument_id);
-        instruments.add(r.instrument_id); exposure += r.reserved_notional_usdt;
+        const reservedUnits = moneyUnits(r.reserved_notional_usdt);
+        if (reservedUnits === null) fail("INVALID_STORED_RESERVATION");
+        instruments.add(r.instrument_id); exposureUnits += reservedUnits;
       }
       if (instruments.has(row.instrument_id)) fail("DUPLICATE_OPEN_INSTRUMENT");
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
-      if (exposure + row.notional_usdt > policy.maxAggregateExposureUsdt) fail("AGGREGATE_EXPOSURE_LIMIT");
+      const rowUnits = moneyUnits(row.notional_usdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
+      if (rowUnits === null || maxExposureUnits === null || exposureUnits + rowUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
         STATES.SUBMITTING,now,intentId,STATES.APPROVED,fingerprint);
       this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,
@@ -268,11 +282,15 @@ export class OkxDemoExecutionLedger {
         PROTECTION_FAILED: ["PROTECTION_FAILED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED"]
       };
       if (!transitions[row.state]?.includes(observation.state)) fail("INVALID_RECONCILIATION_TRANSITION");
-      const cumulativeFilled = observation.cumulativeFilledNotionalUsdt;
-      const remainingOrder = observation.remainingOrderNotionalUsdt;
-      const positionNotional = observation.positionNotionalUsdt;
-      if (cumulativeFilled + remainingOrder > row.notional_usdt + 1e-8 ||
-          positionNotional > cumulativeFilled + 1e-8) fail("RECONCILIATION_NOTIONAL_MISMATCH");
+      const cumulativeUnits = moneyUnits(observation.cumulativeFilledNotionalUsdt);
+      const remainingUnits = moneyUnits(observation.remainingOrderNotionalUsdt);
+      const positionUnits = moneyUnits(observation.positionNotionalUsdt);
+      const approvedUnits = moneyUnits(row.notional_usdt);
+      if (cumulativeUnits === null || remainingUnits === null || positionUnits === null || approvedUnits === null ||
+          cumulativeUnits + remainingUnits > approvedUnits || positionUnits > cumulativeUnits) fail("RECONCILIATION_NOTIONAL_MISMATCH");
+      const cumulativeFilled = cumulativeUnits / 100000000;
+      const remainingOrder = remainingUnits / 100000000;
+      const positionNotional = positionUnits / 100000000;
       let next = observation.state;
       const hasExposure = cumulativeFilled > 0 || positionNotional > 0;
       if (["FILLED","CANCELED","REJECTED"].includes(next) && observation.parentTerminal !== true) {
@@ -289,8 +307,8 @@ export class OkxDemoExecutionLedger {
         observation.parentTerminal === true &&
         observation.positionReconciled === true &&
         (positionNotional === 0 || observation.protectionVerified === true);
-      const unreflectedFilled = Math.max(0, cumulativeFilled - (observation.positionReconciled ? positionNotional : 0));
-      const reservation = ["FILLED","CANCELED","REJECTED"].includes(next) ? 0 : remainingOrder + unreflectedFilled;
+      const unreflectedUnits = Math.max(0, cumulativeUnits - (observation.positionReconciled ? positionUnits : 0));
+      const reservation = ["FILLED","CANCELED","REJECTED"].includes(next) ? 0 : (remainingUnits + unreflectedUnits) / 100000000;
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
         observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,intentId);
