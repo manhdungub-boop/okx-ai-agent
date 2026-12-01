@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createOkxDemoDurableApprovalGate } from "../src/okx-demo-durable-approval-gate.js";
 
-const idToken="test-google-id-token";
-const request=()=>new Request("https://preview.example.test/api/approve",{headers:{Authorization:"Bearer "+idToken}});
+const sessionSecret="s".repeat(43);
+const request=()=>new Request("https://preview.example.test/api/approve",{headers:{cookie:"__Host-okx_reviewer_session="+sessionSecret}});
 const intentId="intent-1",fingerprint="a".repeat(64);
-function fixture({principal={subject:"google-sub",roles:["reviewer"]},authenticateRequest}={}){
+function fixture({principal={subject:"google-sub",roles:["reviewer"],sessionSecret},authenticateRequest}={}){
  const calls=[];
  const ledger={
   async approveIntent(input){calls.push(["approve",input]);return {approved:true,reviewer:input.reviewer};},
@@ -15,12 +15,12 @@ function fixture({principal={subject:"google-sub",roles:["reviewer"]},authentica
  return {gate,calls};
 }
 
-test("forwards a verified Google ID token and ignores caller-supplied reviewer identity",async()=>{
+test("forwards an opaque reviewer session and ignores caller-supplied reviewer identity",async()=>{
  const {gate,calls}=fixture();
  const result=await gate.approve({request:request(),intentId,fingerprint,
   confirmationPhrase:"APPROVE intent-1",reviewer:"attacker@example.test"});
  assert.deepEqual(result,{approved:true,reviewer:undefined});
- assert.deepEqual(calls,[["approve",{intentId,fingerprint,confirmationPhrase:"APPROVE intent-1",idToken}]]);
+ assert.deepEqual(calls,[["approve",{intentId,fingerprint,confirmationPhrase:"APPROVE intent-1",sessionSecret}]]);
 });
 
 test("requires a verified principal for both approval and rejection",async()=>{
