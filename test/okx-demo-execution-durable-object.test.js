@@ -38,6 +38,8 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   recordSubmissionOutcome(x){calls.push(["outcome",x]);return {ok:true};}
   recordReconciliation(x){calls.push(["reconcile",x]);return {ok:true};}
   freezeScope(x){calls.push(["freeze",x]);return {frozen:true};}
+  recoverAbandonedSubmissions(x){calls.push(["recover",x]);return 1;}
+  listReconciliationCandidates(x){calls.push(["listDue",x]);return [{intentId:"i"}];}
   getIntent(x){return x;}
   getEvents(x){return [x];}
   getReconciliations(x){return [{observationId:x}];}
@@ -51,6 +53,8 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.deepEqual(await instance.approveIntent({intentId:"i"}),{approved:true});
  assert.deepEqual(await instance.rejectIntent({intentId:"i"}),{rejected:true});
  assert.deepEqual(await instance.claimSubmission({intentId:"i"}),{claimed:true});
+ assert.equal(await instance.recoverAbandonedSubmissions({now:1}),1);
+ assert.deepEqual(await instance.listReconciliationCandidates({now:1}),[{intentId:"i"}]);
  assert.equal(await instance.getIntent("i"),"i");
  assert.deepEqual(await instance.getEvents("i"),["i"]);
  assert.deepEqual(await instance.getReconciliations("i"),[{observationId:"i"}]);
