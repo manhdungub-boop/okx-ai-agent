@@ -21,6 +21,13 @@ const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const integer = value => Number.isSafeInteger(value) && value > 0;
 function fail(code) { throw new Error(code); }
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
+}
 function rows(cursor) {
   if (!cursor || typeof cursor.toArray !== "function") fail("DO_SQL_CURSOR_INVALID");
   return cursor.toArray();
@@ -165,6 +172,7 @@ export class OkxDemoExecutionLedger {
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
       if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
+      if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
       let exposure = 0;
@@ -251,7 +259,7 @@ export class OkxDemoExecutionLedger {
     if (!text(intentId)) fail("INVALID_INTENT_ID");
     const row = this.#intent(this.ctx.storage.sql,intentId);
     if (!row) return null;
-    return Object.freeze({...row,proposal:JSON.parse(row.proposal_json),proposal_json:undefined});
+    return Object.freeze({...row,proposal:deepFreeze(JSON.parse(row.proposal_json)),proposal_json:undefined});
   }
   getEvents(intentId) {
     if (!text(intentId)) fail("INVALID_INTENT_ID");
