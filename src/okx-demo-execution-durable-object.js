@@ -38,6 +38,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     }
     async createIntent(input) { return this.ledger.createIntent(input); }
     async approveIntent(input) { return this.ledger.approveIntent(input); }
+    async rejectIntent(input) { return this.ledger.rejectIntent(input); }
     async claimSubmission(input) { return this.ledger.claimSubmission(input); }
     async recordSubmissionOutcome(input) { return this.ledger.recordSubmissionOutcome(input); }
     async recordReconciliation(input) { return this.ledger.recordReconciliation(input); }
