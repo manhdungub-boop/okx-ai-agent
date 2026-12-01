@@ -149,24 +149,14 @@ export function createOkxDemoOrderReconciler({
       let positionReconciled=snapshotIncludesOrderUpdate && (hasFills
         ? !!positionRisk && compareDecimal(positionContracts,filledSize)===0
         : !positionRisk && positionNotionalUsdt===0);
+      // A flat account snapshot plus an instrument/side/time/size-compatible
+      // history row is not sufficient attribution: positions-history has no
+      // order/client-order identifier. Do not release this intent's fill
+      // reservation based on an unattributed close from another position
+      // lifecycle. Keep it unresolved until a durable positionId/fill-to-order
+      // association is available from independently verified evidence.
       if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
-        const historyResult=await accountClient.getPositionsHistory(proposal.instrumentId);
-        if(!trusted(historyResult,"OKX_DEMO_PRIVATE_REST")) fail("UNTRUSTED_POSITION_HISTORY");
-        const closedMatches=historyResult.data.filter(row=>{
-          if(!row||row.instId!==proposal.instrumentId||row.instType!=="SWAP"||
-              row.mgnMode!=="isolated"||!["net","long","short"].includes(row.posSide)||
-              !["long","short"].includes(row.direction)||row.type!=="2"||
-              typeof row.openMaxPos!=="string"||typeof row.closeTotalPos!=="string"||
-              !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.openMaxPos)||
-              !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(row.closeTotalPos)) return false;
-          const historySide=row.posSide==="net"?row.direction:row.posSide;
-          return historySide===proposal.direction&&
-            compareDecimal(row.closeTotalPos,row.openMaxPos)===0&&
-            compareDecimal(row.closeTotalPos,filledSize)>=0&&
-            Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderUpdatedAt;
-        });
-        if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
-        positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
+        positionReconciled=false;
       }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
       const algo=algoResult.data[0]||null;
