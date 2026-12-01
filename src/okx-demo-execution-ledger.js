@@ -605,7 +605,7 @@ export class OkxDemoExecutionLedger {
     const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
     if(!match||!Array.isArray(events)||events.length>100||!integer(committedAt)||
       typeof complete!=="boolean"||
-      (cursorBillId!==null&&cursorBillId!==undefined&&(typeof cursorBillId!=="string"||!/^\\d{1,24}$/.test(cursorBillId)))||
+      (cursorBillId!==null&&cursorBillId!==undefined&&(typeof cursorBillId!=="string"||!/^\d{1,24}$/.test(cursorBillId)))||
       (events.length>0&&!cursorBillId)) fail("INVALID_STRATEGY_IMPORT_PAGE");
     const kind=match[1],instrumentId=match[2]+"-USDT-SWAP";
     const normalized=events.map(event=>{
@@ -618,7 +618,7 @@ export class OkxDemoExecutionLedger {
       return {...event,details};
     });
     const seen=new Set();
-    for(const event of normalized){const key=event.source+"\\u0000"+event.sourceRef;if(seen.has(key))fail("STRATEGY_IMPORT_DUPLICATE_SOURCE_REF");seen.add(key);}
+    for(const event of normalized){const key=event.source+"\u0000"+event.sourceRef;if(seen.has(key))fail("STRATEGY_IMPORT_DUPLICATE_SOURCE_REF");seen.add(key);}
     return this.#tx(sql=>{
       const prior=rows(sql.exec("SELECT * FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(prior?.complete===1) fail("STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE");
