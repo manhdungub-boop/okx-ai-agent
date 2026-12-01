@@ -106,6 +106,23 @@ test("concurrent exact recovery retry returns persisted receipt after the gap cl
  }finally{f.close();}
 });
 
+test("persisted recovery replay rejects a ticket whose approval idempotency key differs",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const original=f.ledger.getHistoryRecoveryApprovalTicket.bind(f.ledger);
+  f.ledger.getHistoryRecoveryApprovalTicket=key=>({
+   ...original(key),approvalIdempotencyKey:"different-approval-key"
+  });
+  await assert.rejects(()=>f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer"}),
+   /RECOVERY_IDEMPOTENCY_COLLISION/);
+ }finally{f.close();}
+});
+
 test("exact approval replay remains available for a second approved ticket after another ticket closes the gap",async()=>{
  const f=fixture();try{
   const first=f.service.prepare({manifest,evidenceBytes});
