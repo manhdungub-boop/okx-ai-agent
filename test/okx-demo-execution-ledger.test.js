@@ -431,3 +431,13 @@ test("append-only event history rejects update and delete",async()=>{
   assert.throws(()=>db.prepare("DELETE FROM okx_demo_execution_events").run(),/append-only/);
  } finally {db.close();}
 });
+
+
+test("proposal expiry and snapshot freshness are checked against the clock inside the transaction", async () => {
+  const {db,ledger}=fixture();
+  try {
+    ledger.clock=()=>now+60000;
+    await assert.rejects(() => prepared(ledger,{intentId:"expired-during-hash"}), /INVALID_EXECUTION_INTENT/);
+    assert.equal(ledger.getIntent("expired-during-hash"),null);
+  } finally {db.close();}
+});

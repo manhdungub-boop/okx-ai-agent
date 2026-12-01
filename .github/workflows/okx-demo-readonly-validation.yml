@@ -8,6 +8,8 @@ jobs:
     # Manual dispatch from any other ref must skip before secrets are exposed.
     if: github.ref == 'refs/heads/preview/demo-execution-ledger-v1'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 3
     environment: preview
     steps:

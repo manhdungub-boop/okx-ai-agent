@@ -218,7 +218,12 @@ export class OkxDemoExecutionLedger {
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
     return this.#tx(sql => {
-      this.#expireDue(sql, now);
+      const transactionClock = this.clock();
+      if (!integer(transactionClock)) fail("INVALID_LEDGER_CLOCK");
+      const transactionNow = Math.max(now, transactionClock);
+      if (expiresAt <= transactionNow) fail("INVALID_EXECUTION_INTENT");
+      if (transactionNow - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) || snapshot.observedAt > transactionNow) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
+      this.#expireDue(sql, transactionNow);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
       const open = snapshot.openPositions;
@@ -246,8 +251,8 @@ export class OkxDemoExecutionLedger {
       const proposalUnits = moneyUnits(canonical.notionalUsdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
       if (proposalUnits === null || proposalUnits <= 0 || maxExposureUnits === null || exposureUnits + proposalUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
       sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,risk_snapshot_json,risk_policy_json,instrument_id,notional_usdt,reserved_notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,now,expiresAt);
-      this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
+        intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,transactionNow,expiresAt);
+      this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now:transactionNow,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
       return Object.freeze({intentId,fingerprint,state:STATES.AWAITING_APPROVAL,expiresAt});
     });
   }

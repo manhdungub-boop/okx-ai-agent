@@ -206,3 +206,15 @@ test("Workers account client requests isolated history and validates documented 
  assert.equal(result.data[0].closeTotalPos,"1");
  assert.ok(calls[0].includes("mgnMode=isolated"));
 });
+
+
+test("order lookup treats only explicit OKX 51603 with empty data as not found", async () => {
+  const { client } = createClient(async url => {
+    assert.ok(url.includes("/api/v5/trade/order?"));
+    return response([], { code: "51603" });
+  });
+  const result = await client.getOrderByClientId("BTC-USDT-SWAP", "demoOrder0001");
+  assert.deepEqual(result.data, []);
+  const { client: otherError } = createClient(async () => response([], { code: "500" }));
+  await assert.rejects(() => otherError.getOrderByClientId("BTC-USDT-SWAP", "demoOrder0001"), /OKX_DEMO_API_ERROR/);
+});

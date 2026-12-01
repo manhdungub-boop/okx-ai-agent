@@ -11,7 +11,7 @@ const CLIENT_ID = /^[A-Za-z0-9]{1,32}$/;
 
 function fail(code) { throw new Error(code); }
 
-async function readJsonResponse(response) {
+async function readJsonResponse(response, acceptedErrorCodes = []) {
   if (!response || response.status !== 200 || response.ok !== true) {
     fail("OKX_DEMO_HTTP_ERROR");
   }
@@ -34,7 +34,9 @@ async function readJsonResponse(response) {
   } catch {
     fail("OKX_DEMO_JSON_INVALID");
   }
-  if (!body || body.code !== "0" || !Array.isArray(body.data)) {
+  if (!body || !Array.isArray(body.data)) fail("OKX_DEMO_API_ERROR");
+  if (body.code !== "0") {
+    if (acceptedErrorCodes.includes(body.code) && body.data.length === 0) return [];
     fail("OKX_DEMO_API_ERROR");
   }
   return body.data;
@@ -55,7 +57,7 @@ export function createOkxDemoWorkerAccountClient({
     fail("INVALID_OKX_DEMO_WORKER_CLIENT_CONFIGURATION");
   }
 
-  async function get(path) {
+  async function get(path, { acceptedErrorCodes = [] } = {}) {
     const headers = await signer.signGet(path);
     const controller = new AbortController();
     let timer;
@@ -75,7 +77,7 @@ export function createOkxDemoWorkerAccountClient({
           redirect: "error",
           signal: controller.signal
         });
-        return await readJsonResponse(response);
+        return await readJsonResponse(response, acceptedErrorCodes);
       })();
       return await Promise.race([operation, timeout]);
     } finally {
@@ -126,7 +128,7 @@ export function createOkxDemoWorkerAccountClient({
     if (!ALLOWED_INSTRUMENTS.has(instId) || typeof clOrdId !== "string" || !CLIENT_ID.test(clOrdId)) {
       fail("INVALID_ORDER_LOOKUP");
     }
-    const data = await get("/api/v5/trade/order?instId=" + instId + "&clOrdId=" + clOrdId);
+    const data = await get("/api/v5/trade/order?instId=" + instId + "&clOrdId=" + clOrdId, { acceptedErrorCodes:["51603"] });
     if (data.length > 1 || data.some(row => !row || row.instId !== instId || row.clOrdId !== clOrdId ||
         typeof row.state !== "string" || typeof row.accFillSz !== "string" ||
         typeof row.sz !== "string" || typeof row.ordId !== "string")) {
