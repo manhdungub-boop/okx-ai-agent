@@ -41,9 +41,7 @@ export function createGoogleReviewerSessionAuthenticator({
       if (!session || typeof session.subject !== "string" || !session.subject.trim() ||
           !Number.isSafeInteger(session.absoluteExpiresAt) || now >= session.absoluteExpiresAt ||
           !Number.isSafeInteger(session.idleExpiresAt) || now >= session.idleExpiresAt) return null;
-      const touched = await executionLedger.touchReviewerSession({
-        sessionHash, now, idleExpiresAt: now + SESSION_IDLE_MS
-      });
+      const touched = await executionLedger.touchReviewerSession({ sessionHash });
       if (!touched || touched.subject !== session.subject ||
           !Number.isSafeInteger(touched.absoluteExpiresAt) || now >= touched.absoluteExpiresAt ||
           !Number.isSafeInteger(touched.idleExpiresAt) || now >= touched.idleExpiresAt) return null;
