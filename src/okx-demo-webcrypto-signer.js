@@ -4,8 +4,8 @@ const ALLOWED_GET_PATHS = new Set([
   "/api/v5/account/account-position-risk?instType=SWAP",
   "/api/v5/account/config",
   "/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP",
-  "/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&limit=100",
-  "/api/v5/account/positions-history?instType=SWAP&instId=ETH-USDT-SWAP&limit=100"
+  "/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&mgnMode=isolated&limit=100",
+  "/api/v5/account/positions-history?instType=SWAP&instId=ETH-USDT-SWAP&mgnMode=isolated&limit=100"
 ]);
 
 function fail(code) { throw new Error(code); }
