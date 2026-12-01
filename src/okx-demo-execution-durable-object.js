@@ -49,6 +49,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       }
     }
     async alarm() {
+      let fallbackFailure = null;
       try {
         await runOkxDemoExecutionMonitorCron(this.env, () => Date.now(), this.ledger);
       } catch {
@@ -59,9 +60,20 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
             await this.ledger.freezeScope({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now });
             await this.ledger.deferReconciliation({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now, retryAfterMs:30000 });
           }
-        } catch {
-          // Fail closed: storage/credential failures are surfaced by the owning Worker.
+        } catch (error) {
+          fallbackFailure = error;
         }
+      }
+      if (fallbackFailure) {
+        // Keep the platform alarm retryable and never swallow a failed durable freeze.
+        try {
+          if (typeof this.ctx?.storage?.setAlarm === "function") {
+            await this.ctx.storage.setAlarm(Date.now() + 30000);
+          }
+        } catch {
+          // The original fallback failure is still propagated to the alarm runtime.
+        }
+        throw fallbackFailure;
       }
       await this.#scheduleAlarm();
     }

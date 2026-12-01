@@ -63,6 +63,27 @@ test("rejects mismatched and stale account snapshots",async()=>{
  const p2=createOkxDemoPositionSnapshotProvider({mode:"demo",...stale,clock:()=>now});
  await assert.rejects(()=>p2(),/ACCOUNT_POSITION_SNAPSHOT_STALE/);
 });
+test("validates market timestamps against a clock sampled after market reads",async()=>{
+ const c=clients({publicClient:{
+  getMarketSnapshot:async()=>({...snapshot,marketDataTimestamp:now+500})
+ }});
+ let clockCalls=0;
+ const provider=createOkxDemoPositionSnapshotProvider({mode:"demo",...c,
+  clock:()=>clockCalls++===0?now:now+1000});
+ const state=await provider();
+ assert.equal(state.mode,"demo");
+ assert.equal(clockCalls,2);
+});
+
+test("rechecks account snapshot freshness after slow market reads",async()=>{
+ const c=clients();
+ let clockCalls=0;
+ const provider=createOkxDemoPositionSnapshotProvider({mode:"demo",...c,
+  clock:()=>clockCalls++===0?now:now+6000});
+ await assert.rejects(()=>provider(),/ACCOUNT_POSITION_SNAPSHOT_STALE/);
+ assert.equal(clockCalls,2);
+});
+
 test("rejects Live mode and unsupported leverage state",async()=>{
  const c=clients();
  assert.throws(()=>createOkxDemoPositionSnapshotProvider({mode:"live",...c}),/DEMO_MODE_REQUIRED/);
