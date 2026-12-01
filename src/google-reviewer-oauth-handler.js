@@ -166,7 +166,10 @@ export function createGoogleReviewerOAuthHandler({
     const url = new URL(request.url);
     const codes = url.searchParams.getAll("code");
     const states = url.searchParams.getAll("state");
-    if (url.searchParams.size !== 2 || codes.length !== 1 || states.length !== 1 ||
+    // OAuth 2.0 requires clients to ignore unrecognized response parameters.
+    // Keep the security-critical parameters unique while tolerating Google fields
+    // such as scope, authuser, hd, and prompt (and future extensions).
+    if (codes.length !== 1 || states.length !== 1 ||
         !codes[0] || codes[0].length > 4096 || !/^[A-Za-z0-9_-]{43}$/.test(states[0])) {
       return json(400, "OAUTH_CALLBACK_INVALID");
     }
