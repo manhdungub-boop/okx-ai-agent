@@ -16,7 +16,16 @@ export async function runOkxDemoExecutionMonitorCron(env,clock=()=>Date.now(),le
  }
  const now=clock();
  if(!Number.isSafeInteger(now)||now<=0)fail("INVALID_MONITOR_CLOCK");
- const ledger=ledgerOverride??getOkxDemoExecutionLedgerStub(env);
+ let ledger=ledgerOverride;
+ if(!ledger){
+  try{ledger=getOkxDemoExecutionLedgerStub(env);}
+  catch(error){
+   if(error?.message==="EXECUTION_LEDGER_BINDING_REQUIRED"||error?.message==="INVALID_EXECUTION_SCOPE"){
+    return Object.freeze({status:"NOT_CONFIGURED",mode:"demo",readOnly:true,exchangeOrderWrites:false});
+   }
+   throw error;
+  }
+ }
  const signer=createOkxDemoWebCryptoSigner({
   mode:"demo",readOnly:true,apiKey:env.OKX_DEMO_API_KEY,
   secretKey:env.OKX_DEMO_SECRET_KEY,passphrase:env.OKX_DEMO_PASSPHRASE,
