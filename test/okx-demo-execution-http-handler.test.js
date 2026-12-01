@@ -5,13 +5,13 @@ import { createOkxDemoExecutionHttpHandler } from "../src/okx-demo-execution-htt
 const fingerprint="a".repeat(64);
 const proposal={instrumentId:"BTC-USDT-SWAP",direction:"long",contracts:"1",entryPrice:"50000",
  stopLossPrice:"49000",takeProfitPrice:"52000",liquidationPrice:"45000",leverage:2,marginMode:"isolated",orderType:"limit"};
-function fixture({enabled=true,principal={subject:"owner-subject"},authenticateRequest}={}){
+function fixture({enabled=true,principal={subject:"owner-subject"},authenticateRequest,submitResult={submitted:true,status:"ACKNOWLEDGED"}}={}){
  const calls=[];
  const coordinator={
   async propose(input){calls.push(["propose",input]);return {created:true,status:"AWAITING_HUMAN_APPROVAL",fingerprint,orderBody:{instId:"BTC-USDT-SWAP"}};},
   async approve(input){calls.push(["approve",input]);return {approved:true};},
   async reject(input){calls.push(["reject",input]);return {rejected:true};},
-  async submitApproved(input){calls.push(["submit",input]);return {submitted:true,status:"ACKNOWLEDGED"};},
+  async submitApproved(input){calls.push(["submit",input]);return submitResult;},
   async reconcile(id){calls.push(["reconcile",id]);return {status:"RECONCILED"};}
  };
  const ledger={
@@ -98,13 +98,21 @@ test("approval and rejection require exact human phrase and pass the original Ac
  assert.equal(calls.find(x=>x[0]==="reject")[1].confirmationPhrase,"REJECT intent-1");
 });
 
-test("submission requires the approved fingerprint and remains a separate explicit action",async()=>{
+test("submission requires the approved fingerprint and returns 202 only when the coordinator confirms submission",async()=>{
  const {handler,calls}=fixture();
  const bad=await handler(req("/api/demo/execution/intents/intent-1/submit",{method:"POST",body:{}}));
  assert.equal(bad.status,400);
  const good=await handler(req("/api/demo/execution/intents/intent-1/submit",{method:"POST",body:{fingerprint}}));
  assert.equal(good.status,202);
  assert.deepEqual(calls.find(x=>x[0]==="submit"),["submit",{intentId:"intent-1",fingerprint}]);
+});
+
+test("does not report HTTP 202 when the coordinator did not submit the order",async()=>{
+ const {handler,calls}=fixture({submitResult:{submitted:false,status:"SUBMISSION_CLAIM_REJECTED"}});
+ const response=await handler(req("/api/demo/execution/intents/intent-1/submit",{method:"POST",body:{fingerprint}}));
+ assert.equal(response.status,409);
+ assert.deepEqual(await payload(response),{submitted:false,status:"SUBMISSION_CLAIM_REJECTED"});
+ assert.equal(calls.filter(x=>x[0]==="submit").length,1);
 });
 
 test("manual reconciliation is read-only and no cancel or amend routes exist",async()=>{
