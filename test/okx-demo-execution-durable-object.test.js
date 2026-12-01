@@ -189,3 +189,29 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.deepEqual(await instance.getFreeze(),{frozen:false});
  assert.throws(()=>new Rpc(ctx,{}),/INVALID_EXECUTION_SCOPE/);
 });
+
+
+test("durable pre-POST marker refuses to cross the exchange write boundary after monitor failure",async()=>{
+ const calls=[];
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  markPostStarted(input){calls.push(input);return {marked:true};}
+  getNextReconciliationAt(){return null;}
+ }
+ const storage={
+  async get(key){
+   assert.equal(key,"okx-demo-execution-monitor-failure-v1");
+   return {reason:"MONITOR_FAILED",failedAt:123};
+  },
+  async setAlarm(){},
+  async deleteAlarm(){}
+ };
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-pre-post-fail-closed"});
+ await assert.rejects(
+  ()=>instance.markPostStarted({intentId:"intent-a",now:456}),
+  /EXECUTION_MONITOR_FAIL_CLOSED/
+ );
+ assert.deepEqual(calls,[]);
+});
