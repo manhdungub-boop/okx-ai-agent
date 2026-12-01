@@ -36,7 +36,7 @@ const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1
 const risk=()=>({approved:true,policy,snapshot:{observedAt:now,openPositions:[]}});
 async function prepared(ledger, values={}) {
   const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId);
-  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision:risk(),now,expiresAt:now+60000});
+  const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision:values.riskDecision||risk(),now,expiresAt:now+60000});
   return {result,p};
 }
 
@@ -581,14 +581,15 @@ test("unresolved order lookups persist a retry deadline for the Durable Object a
 test("legacy freeze backfill excludes intents that never reached submission",async()=>{
  const {db,ledger,authority}=fixture();
  try{
-  const pending=await prepared(ledger,{intentId:"pending",instrumentId:"BTC-USDT-SWAP",clientOrderId:"cl-pending",algoClientOrderId:"algo-pending"});
-  const approved=await prepared(ledger,{intentId:"approved",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-approved",algoClientOrderId:"algo-approved"});
+  const migrationRisk={approved:true,policy:{...policy,maxAggregateExposureUsdt:100,maxConcurrentPositions:5},snapshot:{observedAt:now,openPositions:[]}};
+  const pending=await prepared(ledger,{intentId:"pending",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,clientOrderId:"cl-pending",algoClientOrderId:"algo-pending",riskDecision:migrationRisk});
+  const approved=await prepared(ledger,{intentId:"approved",instrumentId:"ETH-USDT-SWAP",notionalUsdt:5,clientOrderId:"cl-approved",algoClientOrderId:"algo-approved",riskDecision:migrationRisk});
   ledger.approveIntent({intentId:"approved",fingerprint:approved.result.fingerprint,
    confirmationPhrase:"APPROVE approved",reviewer:"reviewer",authority,now});
-  const rejected=await prepared(ledger,{intentId:"rejected",instrumentId:"SOL-USDT-SWAP",clientOrderId:"cl-rejected",algoClientOrderId:"algo-rejected"});
+  const rejected=await prepared(ledger,{intentId:"rejected",instrumentId:"SOL-USDT-SWAP",notionalUsdt:5,clientOrderId:"cl-rejected",algoClientOrderId:"algo-rejected",riskDecision:migrationRisk});
   ledger.rejectIntent({intentId:"rejected",fingerprint:rejected.result.fingerprint,
    confirmationPhrase:"REJECT rejected",reviewer:"reviewer",authority,now});
-  const submitted=await prepared(ledger,{intentId:"submitted",instrumentId:"XRP-USDT-SWAP",clientOrderId:"cl-submitted",algoClientOrderId:"algo-submitted"});
+  const submitted=await prepared(ledger,{intentId:"submitted",instrumentId:"XRP-USDT-SWAP",notionalUsdt:5,clientOrderId:"cl-submitted",algoClientOrderId:"algo-submitted",riskDecision:migrationRisk});
   ledger.approveIntent({intentId:"submitted",fingerprint:submitted.result.fingerprint,
    confirmationPhrase:"APPROVE submitted",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"submitted",fingerprint:submitted.result.fingerprint,
