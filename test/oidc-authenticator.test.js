@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createOidcBearerAuthenticator } from "../src/oidc-authenticator.js";
+import { createPinnedJwksProvider } from "../src/jwks-provider.js";
 
 const now = 1800000000000;
 const issuer = "https://identity.example.test/";
@@ -80,4 +81,50 @@ test("fails closed on ambiguous JWKS keys and reports JWKS provider outages", as
 test("rejects unsafe configuration", () => {
   assert.throws(() => createOidcBearerAuthenticator({ issuer, audience }), /INVALID_OIDC_CONFIGURATION/);
   assert.throws(() => createOidcBearerAuthenticator({ issuer, audience, getJwks: async () => ({ keys: [] }), clockToleranceSeconds: 301 }), /INVALID_OIDC_CONFIGURATION/);
+});
+
+
+test("supports a server-configured OIDC subject allowlist without trusting token role claims",async()=>{
+  const verify=authenticator({allowedSubjects:["reviewer-123"]});
+  const principal=await verify(request("Bearer "+token({roles:["untrusted-admin"]})));
+  assert.deepEqual({...principal,roles:[...principal.roles]},{subject:"reviewer-123",roles:["reviewer"]});
+});
+
+test("rejects non-allowlisted subjects even when their token claims reviewer role",async()=>{
+  const verify=authenticator({allowedSubjects:["reviewer-allowed"]});
+  assert.equal(await verify(request("Bearer "+token({sub:"reviewer-123",roles:["reviewer"]}))),null);
+});
+
+test("requires a non-empty, unique, bounded reviewer subject allowlist",()=>{
+  for(const allowedSubjects of [[],[""],["same","same"],Array(101).fill("reviewer")]){
+    assert.throws(()=>createOidcBearerAuthenticator({
+      issuer,audience,getJwks:async()=>({keys:[jwk]}),allowedSubjects
+    }),/INVALID_OIDC_CONFIGURATION/);
+  }
+});
+
+
+test("combines pinned JWKS retrieval with a server-side reviewer subject allowlist",async()=>{
+  let requestedUrl;
+  const jwksUri="https://identity.example.test/.well-known/jwks.json";
+  const provider=createPinnedJwksProvider({
+    issuer,jwksUri,
+    fetchImpl:async(url,options)=>{
+      requestedUrl=url;
+      assert.equal(options.method,"GET");
+      assert.equal(options.redirect,"error");
+      return new Response(JSON.stringify({keys:[jwk]}),{
+        status:200,
+        headers:{"content-type":"application/json","cache-control":"max-age=60"}
+      });
+    },
+    clock:()=>now
+  });
+  const verify=createOidcBearerAuthenticator({
+    issuer,audience,getJwks:provider.getJwks,
+    allowedSubjects:["reviewer-123"],clock:()=>now
+  });
+  const principal=await verify(request("Bearer "+token({roles:["attacker"]})));
+  assert.equal(requestedUrl,jwksUri);
+  assert.deepEqual({...principal,roles:[...principal.roles]},{subject:"reviewer-123",roles:["reviewer"]});
 });
