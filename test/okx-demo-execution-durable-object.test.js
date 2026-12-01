@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createOkxDemoExecutionLedgerRpcClass,
+  getOkxDemoExecutionLedgerStub,
+  okxDemoExecutionObjectName
+} from "../src/okx-demo-execution-durable-object.js";
+
+test("execution scope maps deterministically to one stable non-secret DO name",()=>{
+ assert.equal(okxDemoExecutionObjectName("demo-scope-1"),"okx-demo-execution-v1:demo-scope-1");
+ assert.equal(okxDemoExecutionObjectName("demo-scope-1"),okxDemoExecutionObjectName("demo-scope-1"));
+ assert.throws(()=>okxDemoExecutionObjectName(""),/INVALID_EXECUTION_SCOPE/);
+});
+
+test("all callers for a configured account scope resolve the same Durable Object stub",()=>{
+ const names=[];
+ const stub={kind:"single-scope"};
+ const namespace={
+  idFromName(name){names.push(name);return "id:"+name;},
+  get(id){assert.equal(id,"id:okx-demo-execution-v1:scope-a");return stub;}
+ };
+ const env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-a",OKX_DEMO_EXECUTION_LEDGER:namespace};
+ assert.equal(getOkxDemoExecutionLedgerStub(env),stub);
+ assert.equal(getOkxDemoExecutionLedgerStub(env),stub);
+ assert.deepEqual(names,["okx-demo-execution-v1:scope-a","okx-demo-execution-v1:scope-a"]);
+ assert.throws(()=>getOkxDemoExecutionLedgerStub({}),/EXECUTION_LEDGER_BINDING_REQUIRED/);
+});
+
+test("RPC adapter fixes the scope from trusted Worker environment and delegates only ledger methods",async()=>{
+ const calls=[];
+ class Base { constructor(ctx,env){calls.push(["base",ctx,env]);} }
+ class Ledger {
+  constructor(ctx,config){calls.push(["ledger",ctx,config]);}
+  createIntent(x){calls.push(["createIntent",x]);return {ok:true};}
+  approveIntent(x){calls.push(["approveIntent",x]);return {approved:true};}
+  claimSubmission(x){calls.push(["claimSubmission",x]);return {claimed:true};}
+  recordSubmissionOutcome(x){calls.push(["outcome",x]);return {ok:true};}
+  recordReconciliation(x){calls.push(["reconcile",x]);return {ok:true};}
+  getIntent(x){return x;}
+  getEvents(x){return [x];}
+  getFreeze(){return {frozen:false};}
+ }
+ const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b"};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc(ctx,env);
+ assert.deepEqual(calls.slice(0,2),[["base",ctx,env],["ledger",ctx,{scopeId:"scope-b",cryptoProvider:globalThis.crypto}]]);
+ assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
+ assert.deepEqual(await instance.approveIntent({intentId:"i"}),{approved:true});
+ assert.deepEqual(await instance.claimSubmission({intentId:"i"}),{claimed:true});
+ assert.equal(await instance.getIntent("i"),"i");
+ assert.deepEqual(await instance.getEvents("i"),["i"]);
+ assert.deepEqual(await instance.getFreeze(),{frozen:false});
+ assert.throws(()=>new Rpc(ctx,{}),/INVALID_EXECUTION_SCOPE/);
+});
