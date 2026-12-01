@@ -152,6 +152,46 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
 });
 
 
+test("reviewer allowlist is rechecked when an existing session is resolved and touched",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const allowedEnv={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-allowlist",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const allowed=new Rpc(ctx,allowedEnv);
+ const secret="a".repeat(43),hash=await sessionHash(secret),now=Date.now();
+ await allowed.createReviewerSession({sessionHash:hash,subject:"reviewer-a",createdAt:now,now,
+  absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
+ const removed=new Rpc(ctx,{...allowedEnv,GOOGLE_REVIEWER_SUBJECTS:"reviewer-b"});
+ assert.equal(await removed.resolveReviewerSession({sessionHash:hash,now:now+1}),null);
+ assert.equal(await removed.touchReviewerSession({sessionHash:hash,now:now+1,idleExpiresAt:now+10000}),null);
+ db.close();
+});
+
+test("bounded storage maintenance prunes expired OAuth transactions and absolute-expired sessions only",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-prune",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
+ const now=Date.now();
+ const expiredHash="1".repeat(64),liveHash="2".repeat(64);
+ db.prepare("INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)")
+  .run(expiredHash,"3".repeat(64),"nonce-expired","v".repeat(43),"https://preview.example.test/callback",now-1);
+ db.prepare("INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)")
+  .run(liveHash,"4".repeat(64),"nonce-live","w".repeat(43),"https://preview.example.test/callback",now+60000);
+ db.prepare("INSERT INTO okx_demo_reviewer_sessions (session_hash,subject,created_at,absolute_expires_at,idle_expires_at,revoked_at) VALUES (?,?,?,?,?,NULL)")
+  .run("5".repeat(64),"reviewer-a",now-100000,now-1,now-1);
+ db.prepare("INSERT INTO okx_demo_reviewer_sessions (session_hash,subject,created_at,absolute_expires_at,idle_expires_at,revoked_at) VALUES (?,?,?,?,?,NULL)")
+  .run("6".repeat(64),"reviewer-a",now-1000,now+60000,now-1);
+ await instance.createOAuthTransaction({stateHash:"7".repeat(64),cookieHash:"8".repeat(64),
+  nonce:"nonce-new-transaction",codeVerifier:"x".repeat(43),
+  redirectUri:"https://preview.example.test/callback",now,expiresAt:now+300000});
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_transactions WHERE state_hash=?").get(expiredHash).count,0);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_transactions WHERE state_hash=?").get(liveHash).count,1);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_reviewer_sessions WHERE session_hash=?").get("5".repeat(64)).count,0);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_reviewer_sessions WHERE session_hash=?").get("6".repeat(64)).count,1);
+ db.close();
+});
+
 test("Durable Object alarm freezes and retries a due intent using the real SQLite execution ledger",async()=>{
  const db=new DatabaseSync(":memory:");
  const alarms=[];
