@@ -139,6 +139,57 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
  } finally {db.close();}
 });
 
+
+test("fill observed before position snapshot remains fully reserved and is not undercounted",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger,{notionalUsdt:20});
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  const filled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   protectionVerified:true,parentTerminal:true,positionReconciled:false
+  }});
+  assert.equal(filled.state,"FILLED");
+  assert.equal(filled.reservedNotionalUsdt,20);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,20);
+  await assert.rejects(()=>prepared(ledger,{intentId:"intent-next",instrumentId:"ETH-USDT-SWAP",notionalUsdt:31,clientOrderId:"cl-next",algoClientOrderId:"algo-next"}),/AGGREGATE_EXPOSURE_LIMIT/);
+  const settled=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:20,
+   protectionVerified:true,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(settled.reservedNotionalUsdt,0);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  await assert.rejects(()=>prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:31,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2"}),/AGGREGATE_EXPOSURE_LIMIT/);
+ } finally {db.close();}
+});
+
+test("terminal canceled partial fill remains reserved until position snapshot includes it",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  const {result}=await prepared(ledger,{notionalUsdt:20});
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"intent-1",outcome:"UNKNOWN",now});
+  const canceled=ledger.recordReconciliation({intentId:"intent-1",now,observation:{
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now,filledSize:"0.25",
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   protectionVerified:true,parentTerminal:true,positionReconciled:false
+  }});
+  assert.equal(canceled.reservedNotionalUsdt,5);
+  const flat=ledger.recordReconciliation({intentId:"intent-1",now:now+1000,observation:{
+   verified:true,state:"CANCELED",clOrdId:"cl-1",observedAt:now+1000,filledSize:"0.25",
+   cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   protectionVerified:false,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(flat.reservedNotionalUsdt,0);
+  assert.equal(flat.scopeFrozen,false);
+ } finally {db.close();}
+});
+
 test("expired pending approvals transition terminal and release their reservation",async()=>{
  const {db,ledger}=fixture();
  try {
