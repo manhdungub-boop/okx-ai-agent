@@ -4,6 +4,7 @@ const STATES = Object.freeze({
   SUBMITTING: "SUBMITTING",
   ACKNOWLEDGED: "ACKNOWLEDGED",
   REJECTED: "REJECTED",
+  LOCAL_FAILED: "LOCAL_FAILED",
   EXPIRED: "EXPIRED",
   UNKNOWN: "UNKNOWN",
   PARTIALLY_FILLED: "PARTIALLY_FILLED",
@@ -17,7 +18,7 @@ const RESERVED = Object.freeze([
   "ACKNOWLEDGED", "PARTIALLY_FILLED", "PARTIALLY_FILLED_UNPROTECTED",
   "PROTECTION_FAILED", "FILLED", "CANCELED"
 ]);
-const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
+const TERMINAL = new Set(["REJECTED", "LOCAL_FAILED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const nonNegativeDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value);
@@ -97,7 +98,7 @@ export class OkxDemoExecutionLedger {
     this.#approvalAuthority = approvalAuthority;
     const sql = ctx.storage.sql;
     const schema = [
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER, position_monitoring INTEGER NOT NULL DEFAULT 0 CHECK(position_monitoring IN (0,1)))",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER, position_monitoring INTEGER NOT NULL DEFAULT 0 CHECK(position_monitoring IN (0,1)), post_started_at INTEGER)",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,event_seq)",
@@ -114,6 +115,9 @@ export class OkxDemoExecutionLedger {
     const intentColumns=rows(sql.exec("PRAGMA table_info(okx_demo_execution_intents)"));
     if(!intentColumns.some(column=>column.name==="position_monitoring")) {
       sql.exec("ALTER TABLE okx_demo_execution_intents ADD COLUMN position_monitoring INTEGER NOT NULL DEFAULT 0 CHECK(position_monitoring IN (0,1))");
+    }
+    if(!intentColumns.some(column=>column.name==="post_started_at")) {
+      sql.exec("ALTER TABLE okx_demo_execution_intents ADD COLUMN post_started_at INTEGER");
     }
   }
 
@@ -140,17 +144,27 @@ export class OkxDemoExecutionLedger {
   #recoverAbandoned(sql, now, timeoutMs) {
     const cutoff = now - timeoutMs;
     const abandoned = rows(sql.exec(
-      "SELECT intent_id,fingerprint FROM okx_demo_execution_intents WHERE scope_id=? AND state=? AND submission_claimed_at<=?",
+      "SELECT intent_id,fingerprint,post_started_at FROM okx_demo_execution_intents WHERE scope_id=? AND state=? AND submission_claimed_at<=?",
       this.scopeId,STATES.SUBMITTING,cutoff
     ));
     for (const item of abandoned) {
-      sql.exec("UPDATE okx_demo_execution_intents SET state=?,next_reconcile_at=? WHERE intent_id=? AND state=?",
-        STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
-      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
-        this.scopeId,"SUBMISSION_RECOVERED_AS_UNKNOWN",now);
-      this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
-        actor:"durable-restart-recovery",fingerprint:item.fingerprint,
-        details:{reason:"submission_outcome_not_persisted_no_retry"}});
+      if(item.post_started_at===null||item.post_started_at===undefined){
+        // The durable POST-start marker is written before fetch(). A claim that
+        // never reached that marker cannot have reached OKX and is safe to release.
+        sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL WHERE intent_id=? AND state=? AND post_started_at IS NULL",
+          STATES.LOCAL_FAILED,item.intent_id,STATES.SUBMITTING);
+        this.#event(sql,{intentId:item.intent_id,type:"LOCAL_PREFLIGHT_RECOVERED",now,
+          actor:"durable-restart-recovery",fingerprint:item.fingerprint,
+          details:{reason:"post_start_marker_absent_no_exchange_request"}});
+      } else {
+        sql.exec("UPDATE okx_demo_execution_intents SET state=?,next_reconcile_at=? WHERE intent_id=? AND state=?",
+          STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
+        sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+          this.scopeId,"SUBMISSION_RECOVERED_AS_UNKNOWN",now);
+        this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
+          actor:"durable-restart-recovery",fingerprint:item.fingerprint,
+          details:{reason:"post_started_submission_outcome_not_persisted_no_retry"}});
+      }
     }
     return abandoned.length;
   }
@@ -377,6 +391,29 @@ export class OkxDemoExecutionLedger {
       this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,
         details:{reconciledAt:reconciledState.observedAt}});
       return Object.freeze({claimed:true,intentId,fingerprint,state:STATES.SUBMITTING,clOrdId:row.client_order_id});
+    });
+  }
+
+  markPostStarted({intentId,now=this.clock()}={}) {
+    if(!text(intentId)||!integer(now)) fail("INVALID_POST_START_MARKER");
+    return this.#tx(sql=>{
+      const row=this.#intent(sql,intentId);
+      if(!row||row.state!==STATES.SUBMITTING||row.post_started_at!==null&&row.post_started_at!==undefined) fail("POST_START_MARKER_NOT_ALLOWED");
+      sql.exec("UPDATE okx_demo_execution_intents SET post_started_at=? WHERE intent_id=? AND state=? AND post_started_at IS NULL",now,intentId,STATES.SUBMITTING);
+      this.#event(sql,{intentId,type:"POST_STARTED",now,actor:"execution-client",fingerprint:row.fingerprint});
+      return Object.freeze({intentId,postStartedAt:now});
+    });
+  }
+
+  recordPreflightFailure({intentId,reason="LOCAL_SIGNING_FAILED",now=this.clock()}={}) {
+    if(!text(intentId)||typeof reason!=="string"||!/^[A-Z0-9_]{1,64}$/.test(reason)||!integer(now)) fail("INVALID_PREFLIGHT_FAILURE");
+    return this.#tx(sql=>{
+      const row=this.#intent(sql,intentId);
+      if(!row||row.state!==STATES.SUBMITTING||row.post_started_at!==null&&row.post_started_at!==undefined) fail("PREFLIGHT_FAILURE_NOT_ALLOWED");
+      sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL WHERE intent_id=? AND state=? AND post_started_at IS NULL",
+        STATES.LOCAL_FAILED,intentId,STATES.SUBMITTING);
+      this.#event(sql,{intentId,type:"LOCAL_PREFLIGHT_FAILED",now,actor:"execution-client",fingerprint:row.fingerprint,details:{reason}});
+      return Object.freeze({intentId,state:STATES.LOCAL_FAILED,scopeFrozen:this.#frozen(sql)?.frozen===1});
     });
   }
 
