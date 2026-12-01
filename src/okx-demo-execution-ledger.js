@@ -544,8 +544,9 @@ export class OkxDemoExecutionLedger {
 
   getNextReconciliationAt() {
     const row=rows(this.ctx.storage.sql.exec(
-      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL",
-      this.scopeId
+      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1))",
+      this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
+      "PROTECTION_FAILED","FILLED","CANCELED","FILLED","CANCELED"
     ))[0];
     return row?.next_at ?? null;
   }
