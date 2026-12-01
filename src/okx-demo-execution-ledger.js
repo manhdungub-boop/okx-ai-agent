@@ -15,7 +15,7 @@ const STATES = Object.freeze({
 const RESERVED = Object.freeze([
   "AWAITING_APPROVAL", "APPROVED", "SUBMITTING", "UNKNOWN",
   "ACKNOWLEDGED", "PARTIALLY_FILLED", "PARTIALLY_FILLED_UNPROTECTED",
-  "PROTECTION_FAILED"
+  "PROTECTION_FAILED", "FILLED", "CANCELED"
 ]);
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
 const text = value => typeof value === "string" && value.trim().length > 0;
@@ -172,7 +172,7 @@ export class OkxDemoExecutionLedger {
         instruments.add(p.instrumentId); exposureUnits += positionUnits;
       }
       const active = rows(sql.exec(
-        "SELECT instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
+        "SELECT instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ") AND reserved_notional_usdt>0",
         this.scopeId, ...RESERVED
       ));
       for (const r of active) {
@@ -237,7 +237,7 @@ export class OkxDemoExecutionLedger {
         instruments.add(p.instrumentId); exposureUnits += positionUnits;
       }
       const active = rows(sql.exec(
-        "SELECT intent_id,instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ")",
+        "SELECT intent_id,instrument_id,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (" + RESERVED.map(()=>"?").join(",") + ") AND reserved_notional_usdt>0",
         this.scopeId, ...RESERVED
       ));
       const reservedInstruments = new Set();
@@ -290,7 +290,7 @@ export class OkxDemoExecutionLedger {
         !text(observation.filledSize) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(observation.filledSize)) fail("INVALID_RECONCILIATION_OBSERVATION");
     return this.#tx(sql => {
       const row = this.#intent(sql,intentId);
-      const reconcilable = ["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"];
+      const reconcilable = ["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED","FILLED","CANCELED","REJECTED"];
       if (!row || !reconcilable.includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
       if (observation.clOrdId !== row.client_order_id) fail("RECONCILIATION_CLIENT_ID_MISMATCH");
       const transitions = {
@@ -298,7 +298,8 @@ export class OkxDemoExecutionLedger {
         ACKNOWLEDGED: ["ACKNOWLEDGED","PARTIALLY_FILLED","FILLED","CANCELED","REJECTED","PROTECTION_FAILED"],
         PARTIALLY_FILLED: ["PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"],
         PARTIALLY_FILLED_UNPROTECTED: ["PARTIALLY_FILLED_UNPROTECTED","PARTIALLY_FILLED","FILLED","CANCELED","PROTECTION_FAILED"],
-        PROTECTION_FAILED: ["PROTECTION_FAILED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED"]
+        PROTECTION_FAILED: ["PROTECTION_FAILED","PARTIALLY_FILLED","FILLED","CANCELED","PARTIALLY_FILLED_UNPROTECTED"],
+        FILLED: ["FILLED"], CANCELED: ["CANCELED"], REJECTED: ["REJECTED"]
       };
       if (!transitions[row.state]?.includes(observation.state)) fail("INVALID_RECONCILIATION_TRANSITION");
       const cumulativeUnits = moneyUnits(observation.cumulativeFilledNotionalUsdt);
@@ -326,8 +327,10 @@ export class OkxDemoExecutionLedger {
         observation.parentTerminal === true &&
         observation.positionReconciled === true &&
         (positionNotional === 0 || observation.protectionVerified === true);
-      const unreflectedUnits = Math.max(0, cumulativeUnits - (observation.positionReconciled ? positionUnits : 0));
-      const reservation = ["FILLED","CANCELED","REJECTED"].includes(next) ? 0 : (remainingUnits + unreflectedUnits) / 100000000;
+      const terminalFlatReconciled = observation.parentTerminal === true && observation.positionReconciled === true && positionUnits === 0;
+      const unreflectedUnits = terminalFlatReconciled ? 0 :
+        Math.max(0, cumulativeUnits - (observation.positionReconciled ? positionUnits : 0));
+      const reservation = (remainingUnits + unreflectedUnits) / 100000000;
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
         observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,intentId);
