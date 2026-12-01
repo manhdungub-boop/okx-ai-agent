@@ -129,6 +129,13 @@ export function createOkxDemoOrderSigner({
     if (proposal.instrumentId !== trustedInstrument.instrumentId) {
       fail("TRUSTED_INSTRUMENT_MISMATCH");
     }
+    const key = await cryptoProvider.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secretKey),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
     const marketSnapshot = await trustedMarketSnapshotProvider(trustedInstrument.instrumentId);
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_CLOCK");
@@ -153,13 +160,6 @@ export function createOkxDemoOrderSigner({
     if (JSON.stringify(rebuilt.body) !== body) fail("OKX_DEMO_ORDER_BUILDER_MISMATCH");
     const timestamp = new Date(now).toISOString();
     const prehash = timestamp + "POST" + ORDER_PATH + body;
-    const key = await cryptoProvider.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(secretKey),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
     const signature = await cryptoProvider.subtle.sign(
       "HMAC", key, new TextEncoder().encode(prehash)
     );
