@@ -68,6 +68,17 @@ test("alarm freezes due intents when Demo credentials are unavailable and applie
  assert.equal(alarms.length,1);
 });
 
+
+test("approval RPC fails closed when Cloudflare Access is not configured",async()=>{
+ const calls=[];
+ class Base {constructor(){}}
+ class Ledger {constructor(){} approveIntent(input){calls.push(input);return {approved:true};} rejectIntent(input){calls.push(input);return {rejected:true};}}
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc({storage:{}},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-no-access"});
+ await assert.rejects(()=>instance.approveIntent({intentId:"i",accessToken:"forged",reviewer:"attacker"}),/ACCESS_REVIEWER_AUTHENTICATION_REQUIRED/);
+ assert.equal(calls.length,0);
+});
+
 test("RPC adapter fixes the scope from trusted Worker environment and delegates only ledger methods",async()=>{
  const calls=[];
  class Base { constructor(ctx,env){calls.push(["base",ctx,env]);} }
@@ -90,7 +101,11 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   getFreeze(){return {frozen:false};}
  }
  const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b"};
- const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const accessFactory=()=>async request=>{
+  assert.equal(request.headers.get("Cf-Access-Jwt-Assertion"),"verified-test-token");
+  return {subject:"verified-subject",reviewer:"owner@example.test"};
+ };
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger,accessFactory);
  const instance=new Rpc(ctx,env);
  assert.deepEqual(calls[0],["base",ctx,env]);
  assert.equal(calls[1][0],"ledger");
@@ -99,8 +114,11 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.equal(calls[1][2].cryptoProvider,globalThis.crypto);
  assert.equal(calls[1][2].approvalAuthority.capability,"trusted-reviewer-boundary");
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
- assert.deepEqual(await instance.approveIntent({intentId:"i"}),{approved:true});
- assert.deepEqual(await instance.rejectIntent({intentId:"i"}),{rejected:true});
+ assert.deepEqual(await instance.approveIntent({intentId:"i",accessToken:"verified-test-token",reviewer:"spoofed@example.test"}),{approved:true});
+ assert.deepEqual(await instance.rejectIntent({intentId:"i",accessToken:"verified-test-token",reviewer:"spoofed@example.test"}),{rejected:true});
+ assert.equal(calls.find(x=>x[0]==="approveIntent")[1].reviewer,"owner@example.test");
+ assert.equal(calls.find(x=>x[0]==="rejectIntent")[1].reviewer,"owner@example.test");
+ assert.equal(calls.find(x=>x[0]==="approveIntent")[1].authority.capability,"trusted-reviewer-boundary");
  assert.deepEqual(await instance.claimSubmission({intentId:"i"}),{claimed:true});
  assert.equal(await instance.recoverAbandonedSubmissions({now:1}),1);
  assert.deepEqual(await instance.listReconciliationCandidates({now:1}),[{intentId:"i"}]);
