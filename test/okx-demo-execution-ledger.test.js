@@ -135,6 +135,61 @@ test("unknown submission freezes new entries until read-only reconciliation prov
  } finally {db.close();}
 });
 
+async function freezeWithPendingIntent({secondExpiresAt=now+60000}={}) {
+ const fixtureState=fixture();
+ const {db,ledger,authority}=fixtureState;
+ const first=await prepared(ledger,{intentId:"freeze-owner",notionalUsdt:20,clientOrderId:"cl-freeze",algoClientOrderId:"algo-freeze"});
+ const secondProposal=proposal("ETH-USDT-SWAP",20,"cl-pending","algo-pending");
+ await ledger.createIntent({intentId:"pending",proposal:secondProposal,riskDecision:risk(),now,expiresAt:secondExpiresAt});
+ ledger.approveIntent({intentId:"freeze-owner",fingerprint:first.result.fingerprint,
+  confirmationPhrase:"APPROVE freeze-owner",reviewer:"reviewer",authority,now});
+ ledger.claimSubmission({intentId:"freeze-owner",fingerprint:first.result.fingerprint,
+  reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+ ledger.recordSubmissionOutcome({intentId:"freeze-owner",outcome:"UNKNOWN",now});
+ ledger.recordReconciliation({intentId:"freeze-owner",now:now+1000,observation:{
+  verified:true,state:"CANCELED",clOrdId:"cl-freeze",observedAt:now+1000,
+  exchangeOrderUpdatedAt:now+1000,accountSnapshotAt:now+1000,filledSize:"0",
+  cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+  reconciledFilledNotionalUsdt:0,positionReconciled:true,protectionVerified:false,parentTerminal:true
+ }});
+ return fixtureState;
+}
+
+async function finishFreezeRecovery(ledger) {
+ const result=ledger.recordReconciliation({intentId:"freeze-owner",now:now+7000,observation:{
+  verified:true,state:"CANCELED",clOrdId:"cl-freeze",observedAt:now+7000,
+  exchangeOrderUpdatedAt:now+7000,accountSnapshotAt:now+7000,filledSize:"0",
+  cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+  reconciledFilledNotionalUsdt:0,positionReconciled:true,protectionVerified:false,parentTerminal:true
+ }});
+ assert.equal(result.scopeFrozen,false);
+ assert.equal(ledger.getFreeze().frozen,false);
+ assert.equal(ledger.getNextReconciliationAt(),null);
+}
+
+test("freeze owner remains reconcilable after another pending intent is rejected",async()=>{
+ const {db,ledger,authority}=await freezeWithPendingIntent();
+ try {
+  const due=ledger.listReconciliationCandidates({now:now+6000});
+  assert.ok(due.some(item=>item.intentId==="freeze-owner"&&item.reservedNotionalUsdt===0));
+  ledger.rejectIntent({intentId:"pending",fingerprint:ledger.getIntent("pending").fingerprint,
+   confirmationPhrase:"REJECT pending",reviewer:"reviewer",authority,now:now+6000});
+  const afterReject=ledger.listReconciliationCandidates({now:now+6000});
+  assert.ok(afterReject.some(item=>item.intentId==="freeze-owner"));
+  await finishFreezeRecovery(ledger);
+ } finally {db.close();}
+});
+
+test("freeze owner remains reconcilable after another pending intent expires",async()=>{
+ const {db,ledger}=await freezeWithPendingIntent({secondExpiresAt:now+5000});
+ try {
+  const due=ledger.listReconciliationCandidates({now:now+6000});
+  assert.equal(ledger.getIntent("pending").state,S.EXPIRED);
+  assert.ok(due.some(item=>item.intentId==="freeze-owner"&&item.reservedNotionalUsdt===0));
+  await finishFreezeRecovery(ledger);
+ } finally {db.close();}
+});
+
 test("submission rejection cannot release reservation without read-only exchange reconciliation",async()=>{
  const {db,ledger,authority}=fixture();
  try {
