@@ -11,7 +11,7 @@ function fixture({principal={subject:"google-sub",reviewer:"manhdungub@gmail.com
   async approveIntent(input){calls.push(["approve",input]);return {approved:true,reviewer:input.reviewer};},
   async rejectIntent(input){calls.push(["reject",input]);return {rejected:true,reviewer:input.reviewer};}
  };
- const gate=createOkxDemoDurableApprovalGate({ledger,authenticateRequest:authenticateRequest||async()=>principal});
+ const gate=createOkxDemoDurableApprovalGate({ledger,authenticateRequest:authenticateRequest || (async()=>principal)});
  return {gate,calls};
 }
 
