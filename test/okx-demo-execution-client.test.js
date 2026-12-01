@@ -32,8 +32,11 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  };
  const signer=signerOverride||{mode:"demo",writeEnabled:true,async signOrder(input){
   assert.equal(input.method,"POST");assert.equal(input.path,"/api/v5/trade/order");assert.equal(input.body,body);
-  assert.equal(input.proposal.instrumentId,"BTC-USDT-SWAP");assert.equal(input.instrument.lotSz,"1");
-  assert.equal(input.positionMode,"net_mode");assert.equal(input.maxNotionalUsdt,25);assert.equal(input.authority,signerAuthority);
+  assert.equal(input.proposal.instrumentId,"BTC-USDT-SWAP");
+  assert.equal(input.authority,signerAuthority);
+  assert.equal("instrument" in input,false);
+  assert.equal("positionMode" in input,false);
+  assert.equal("maxNotionalUsdt" in input,false);
   return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers};
  }};
  const client=createOkxDemoExecutionClient({
