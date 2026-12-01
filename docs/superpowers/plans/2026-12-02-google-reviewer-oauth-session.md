@@ -35,6 +35,8 @@
 
 ### Task 1: Atomic OAuth transaction and session primitives in the execution DO
 
+**Status:** Complete on Preview; exact-head CI run `46738743360` passed all 547 tests.
+
 **Files:**
 - Modify: `src/okx-demo-execution-durable-object.js`
 - Create: `test/okx-demo-reviewer-session-store.test.js`
@@ -46,13 +48,15 @@
 - Session record binds hashed session secret, Google subject, creation time, absolute expiry, idle expiry, and revocation state.
 - Raw state/cookie/session values are never persisted.
 
-- [ ] Write tests for one-time transaction consumption, expiry, wrong cookie binding, duplicate state, concurrent consume, session resolution, idle/absolute expiry, revocation, and DO storage failure.
-- [ ] Run focused test file and verify expected failures before implementation.
-- [ ] Implement typed, bounded RPC and atomic storage operations using the DO's existing storage transaction/serialization guarantees; no public fetch route.
-- [ ] Run focused tests and existing DO tests.
-- [ ] Run `npm run check:ledger`.
+- [x] Write tests for one-time transaction consumption, expiry, wrong cookie binding, duplicate state, concurrent consume, session resolution, idle/absolute expiry, revocation, and DO storage failure.
+- [x] Run focused test file and verify expected failures before implementation.
+- [x] Implement typed, bounded RPC and atomic storage operations using the DO's existing storage transaction/serialization guarantees; no public fetch route.
+- [x] Run focused tests and existing DO tests.
+- [x] Run `npm run check:ledger`.
 
 ### Task 2: PKCE primitives and bounded OAuth token exchange
+
+**Status:** Complete on Preview head `67d86c816e6d6ed4e8af362e4999df1e8924c422`; exact-head CI run `46739196103` passed all 554 tests.
 
 **Files:**
 - Create: `src/google-reviewer-oauth-pkce.js`
@@ -62,10 +66,10 @@
 - `createPkceTransaction({ cryptoProvider })` returns cryptographically random state, nonce, verifier, and S256 challenge.
 - `exchangeGoogleAuthorizationCode({ code, verifier, redirectUri, clientId, clientSecret, fetchImpl, timeoutMs })` posts only to the fixed Google token endpoint and returns a bounded parsed token response or a fixed error code.
 
-- [ ] Test PKCE S256 RFC vector, verifier/state/nonce entropy and format, and no weak-random fallback.
-- [ ] Test token endpoint redirect rejection, non-200, wrong content type, malformed/oversized JSON, timeout, and fetch failure.
-- [ ] Verify RED, implement minimal primitives, verify GREEN.
-- [ ] Confirm no secret or code appears in thrown errors or logs.
+- [x] Test PKCE S256 RFC vector, verifier/state/nonce entropy and format, and no weak-random fallback.
+- [x] Test token endpoint redirect rejection, non-200, wrong content type, malformed/oversized JSON, timeout, and fetch failure.
+- [x] Verify RED, implement minimal primitives, verify GREEN.
+- [x] Confirm no secret or code appears in thrown errors or logs.
 
 ### Task 3: OAuth start, callback, logout, and response policy
 
