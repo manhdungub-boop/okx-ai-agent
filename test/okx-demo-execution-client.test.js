@@ -14,19 +14,31 @@ const headers={
  "OK-ACCESS-PASSPHRASE":"demo-passphrase",
  "x-simulated-trading":"1","content-type":"application/json"
 };
+const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAgeMs:5000,maxMarketDataAgeMs:5000,maxPositionNotionalUsdt:25};
+const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",ctVal:"0.0001",
+ ctValCcy:"BTC",settleCcy:"USDT",lotSz:"1",minSz:"1",tickSz:"0.1"};
 function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const calls={claims:[],outcomes:[],requests:[]};
- const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",clientOrderId:"demoOrder0001",orderBodyJson:body,marketDataTimestamp};
+ const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
+  direction:"long",positionMode:"net_mode",marginMode:"isolated",orderType:"limit",
+  clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",
+  sz:"1",px:"50000.0",markPrice:"50000.0",slTriggerPx:"49000.0",tpTriggerPx:"52000.0",
+  instrumentMetadata,orderBodyJson:body,marketDataTimestamp};
  const ledger={
-  async getIntent(id){return {intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal};},
+  async getIntent(id){return {intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};},
   async claimSubmission(input){calls.claims.push(input);return {claimed:true,state:"SUBMITTING",clOrdId:"demoOrder0001"};},
   async recordSubmissionOutcome(input){calls.outcomes.push(input);return {intentId:input.intentId,state:input.outcome};}
  };
- const signer=signerOverride||{mode:"demo",writeEnabled:true,async signOrder(input){assert.deepEqual(input,{method:"POST",path:"/api/v5/trade/order",body});return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers};}};
+ const signer=signerOverride||{mode:"demo",writeEnabled:true,async signOrder(input){
+  assert.equal(input.method,"POST");assert.equal(input.path,"/api/v5/trade/order");assert.equal(input.body,body);
+  assert.equal(input.proposal.instrumentId,"BTC-USDT-SWAP");assert.equal(input.instrument.lotSz,"1");
+  assert.equal(input.positionMode,"net_mode");assert.equal(input.maxNotionalUsdt,25);
+  return {mode:"demo",writeEnabled:true,method:"POST",path:"/api/v5/trade/order",body,headers};
+ }};
  const client=createOkxDemoExecutionClient({
   mode:"demo",writeEnabled:true,signer,ledger,
   getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,openPositions:[]}),
-  policy:{maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAgeMs:5000,maxMarketDataAgeMs:5000},
+  policy,
   fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):{
    status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
    async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data:[{sCode:"0",clOrdId:"demoOrder0001",ordId:"order-123"}]})).buffer;}
