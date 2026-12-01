@@ -150,7 +150,7 @@ export async function exchangeGoogleAuthorizationCode({
       });
       if (!response || response.status !== 200 || response.redirected === true ||
           typeof response.headers?.get !== "function" ||
-          !/^application\\/json(?:\\s*;|\\s*$)/i.test(response.headers.get("content-type") || "")) {
+          !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
         try { void response?.body?.cancel?.(); } catch {}
         fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
       }
