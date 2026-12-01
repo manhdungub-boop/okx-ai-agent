@@ -73,7 +73,7 @@ export class OkxDemoExecutionLedger {
     this.clock = clock;
     const sql = ctx.storage.sql;
     const schema = [
-      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER)",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_scope_state ON okx_demo_execution_intents(scope_id,state)",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_events (event_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL, scope_id TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at INTEGER NOT NULL, actor TEXT, fingerprint TEXT NOT NULL, details_json TEXT NOT NULL, FOREIGN KEY(intent_id) REFERENCES okx_demo_execution_intents(intent_id))",
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_execution_events_intent ON okx_demo_execution_events(intent_id,occurred_at,event_id)",
@@ -111,8 +111,11 @@ export class OkxDemoExecutionLedger {
         !text(canonical.instrumentId) || !text(canonical.clientOrderId) ||
         !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt)) fail("INVALID_DEMO_PROPOSAL");
     const proposalJson = JSON.stringify(canonical);
-    const fingerprint = await sha256Hex(this.cryptoProvider, proposalJson);
-    const policy = riskDecision.policy, snapshot = riskDecision.snapshot;
+    const policy = canonicalize(riskDecision.policy), snapshot = canonicalize(riskDecision.snapshot);
+    const riskMetrics = canonicalize(riskDecision.metrics ?? null);
+    const fingerprintPayload = JSON.stringify(canonicalize({ proposal: canonical, riskPolicy: policy, riskSnapshot: snapshot, riskMetrics }));
+    const fingerprint = await sha256Hex(this.cryptoProvider, fingerprintPayload);
+    const riskSnapshotJson = JSON.stringify(snapshot), riskPolicyJson = JSON.stringify(policy);
     if (!positive(policy.maxAggregateExposureUsdt) || !integer(policy.maxConcurrentPositions) ||
         !integer(snapshot.observedAt) || now - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) ||
         snapshot.observedAt > now || !Array.isArray(snapshot.openPositions)) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
@@ -138,8 +141,8 @@ export class OkxDemoExecutionLedger {
       if (instruments.has(canonical.instrumentId)) fail("DUPLICATE_OPEN_INSTRUMENT");
       if (instruments.size >= policy.maxConcurrentPositions) fail("CONCURRENT_POSITION_LIMIT");
       if (exposure + canonical.notionalUsdt > policy.maxAggregateExposureUsdt) fail("AGGREGATE_EXPOSURE_LIMIT");
-      sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,instrument_id,notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        intentId,this.scopeId,fingerprint,proposalJson,canonical.instrumentId,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,now,expiresAt);
+      sql.exec("INSERT INTO okx_demo_execution_intents (intent_id,scope_id,fingerprint,proposal_json,risk_snapshot_json,risk_policy_json,instrument_id,notional_usdt,client_order_id,algo_client_order_id,state,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        intentId,this.scopeId,fingerprint,proposalJson,riskSnapshotJson,riskPolicyJson,canonical.instrumentId,canonical.notionalUsdt,canonical.clientOrderId,canonical.algoClientOrderId,STATES.AWAITING_APPROVAL,now,expiresAt);
       this.#event(sql,{intentId,type:"AWAITING_APPROVAL",now,fingerprint,details:{notionalUsdt:canonical.notionalUsdt,instrumentId:canonical.instrumentId}});
       return Object.freeze({intentId,fingerprint,state:STATES.AWAITING_APPROVAL,expiresAt});
     });
@@ -175,6 +178,10 @@ export class OkxDemoExecutionLedger {
       if (now >= row.expires_at) fail("APPROVAL_EXPIRED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
+      const approvedPolicy = JSON.parse(row.risk_policy_json);
+      if (policy.maxAggregateExposureUsdt > approvedPolicy.maxAggregateExposureUsdt ||
+          policy.maxConcurrentPositions > approvedPolicy.maxConcurrentPositions ||
+          policy.maxSnapshotAgeMs > approvedPolicy.maxSnapshotAgeMs) fail("RISK_POLICY_LOOSENED");
       let exposure = 0;
       const instruments = new Set();
       for (const p of reconciledState.openPositions) {
