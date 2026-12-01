@@ -141,7 +141,8 @@ test("rejects zero-valued order and protection prices while preserving tiny posi
     ...order,px:"0.00000003",
     attachAlgoOrds:[{...order.attachAlgoOrds[0],tpTriggerPx:"0.00000004",slTriggerPx:"0.00000002"}]
   };
-  await assert.doesNotReject(sign(tinyOrder,{...instrument,ctVal:"1",tickSz:"0.00000001"}));
+  const tinyMarket=async instrumentId=>({...trustedMarketSnapshot,instrumentId,markPrice:0.00000003});
+  await assert.doesNotReject(sign(tinyOrder,{...instrument,ctVal:"1",tickSz:"0.00000001"},25,tinyMarket));
 });
 
 
