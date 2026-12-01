@@ -19,6 +19,8 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
   return class OkxDemoExecutionLedgerRpc extends DurableObjectBase {
     #approvalAuthority;
     #authenticateGoogle;
+    #monitorFailureLatched = null;
+    #monitorFailureKey = "okx-demo-execution-monitor-failure-v1";
 
     constructor(ctx, env) {
       super(ctx, env);
@@ -48,25 +50,58 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         await this.ctx.storage.deleteAlarm();
       }
     }
+    async #assertMonitorHealthy() {
+      if(this.#monitorFailureLatched) fail("EXECUTION_MONITOR_FAIL_CLOSED");
+      if(typeof this.ctx?.storage?.get!=="function") return; // lightweight unit-test adapter only
+      let failure;
+      try { failure=await this.ctx.storage.get(this.#monitorFailureKey); }
+      catch(error) {
+        this.#monitorFailureLatched={reason:"MONITOR_HEALTH_STORAGE_UNAVAILABLE",failedAt:Date.now()};
+        throw new Error("EXECUTION_MONITOR_HEALTH_UNVERIFIED",{cause:error});
+      }
+      if(failure) {
+        this.#monitorFailureLatched=failure;
+        fail("EXECUTION_MONITOR_FAIL_CLOSED");
+      }
+    }
     async alarm() {
       try {
         await runOkxDemoExecutionMonitorCron(this.env, () => Date.now(), this.ledger);
-      } catch {
+        // Clear the independent fail-closed latch only after a complete monitor pass.
+        if(this.#monitorFailureLatched || typeof this.ctx?.storage?.get==="function") {
+          if(typeof this.ctx?.storage?.delete!=="function") fail("MONITOR_FAILURE_LATCH_CLEAR_UNAVAILABLE");
+          await this.ctx.storage.delete(this.#monitorFailureKey);
+        }
+        this.#monitorFailureLatched=null;
+      } catch (monitorError) {
+        const now=Date.now();
+        const failure=Object.freeze({reason:"MONITOR_FAILED",failedAt:now,errorCode:String(monitorError?.message||"MONITOR_FAILED").slice(0,160)});
+        this.#monitorFailureLatched=failure;
+        // This independent Durable Object storage latch is written before touching
+        // the SQL ledger. New proposal and submission RPCs consult it, so a failed
+        // SQL candidate query/freeze cannot leave the execution scope open.
         try {
-          const now = Date.now();
-          const due = this.ledger.listReconciliationCandidates({ now, limit: 10 });
-          for (const candidate of due) {
-            await this.ledger.freezeScope({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now });
-            await this.ledger.deferReconciliation({ intentId:candidate.intentId, reason:"MONITOR_FAILED", now, retryAfterMs:30000 });
+          if(typeof this.ctx?.storage?.put!=="function") fail("MONITOR_FAILURE_LATCH_STORAGE_UNAVAILABLE");
+          await this.ctx.storage.put(this.#monitorFailureKey,failure);
+        } catch (latchError) {
+          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{cause:latchError});
+        }
+        try {
+          const due=this.ledger.listReconciliationCandidates({now,limit:10});
+          for(const candidate of due) {
+            await this.ledger.freezeScope({intentId:candidate.intentId,reason:"MONITOR_FAILED",now});
+            await this.ledger.deferReconciliation({intentId:candidate.intentId,reason:"MONITOR_FAILED",now,retryAfterMs:30000});
           }
-        } catch (fallbackError) {
-          // Let the platform retry this alarm; never silently acknowledge a failed durable freeze.
-          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED", { cause:fallbackError });
+          if(typeof this.ctx?.storage?.setAlarm!=="function") fail("MONITOR_RETRY_ALARM_UNAVAILABLE");
+          await this.ctx.storage.setAlarm(now+30000);
+        } catch(fallbackError) {
+          // Keep the durable latch set and ask the platform to retry the alarm.
+          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{cause:fallbackError});
         }
       }
       await this.#scheduleAlarm();
     }
-    async createIntent(input) { return this.ledger.createIntent(input); }
+    async createIntent(input) { await this.#assertMonitorHealthy(); return this.ledger.createIntent(input); }
     async #verifiedReviewer(idToken) {
       if (!this.#authenticateGoogle || typeof idToken !== "string" || !idToken.trim()) {
         fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
@@ -93,7 +128,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const { idToken, ...safeInput } = input;
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
-    async claimSubmission(input) { const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
+    async claimSubmission(input) { await this.#assertMonitorHealthy(); const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
     async markPostStarted(input) { const result=await this.ledger.markPostStarted(input); await this.#scheduleAlarm(); return result; }
     async recordPreflightFailure(input) { const result=await this.ledger.recordPreflightFailure(input); await this.#scheduleAlarm(); return result; }
     async recordSubmissionOutcome(input) { const result=await this.ledger.recordSubmissionOutcome(input); await this.#scheduleAlarm(); return result; }
