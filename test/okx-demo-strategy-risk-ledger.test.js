@@ -196,3 +196,34 @@ test("strategy risk metrics fail closed when completed PnL history is stale",()=
   assert.throws(()=>ledger.getRiskMetrics({requireIncrementalRefresh:false,now,maxPnlAgeMs:0,requireIncrementalRefresh:false}),/INVALID_STRATEGY_RISK_WINDOW/);
  }finally{db.close();}
 });
+
+
+test("runtime risk metrics require a complete fresh incremental PnL cycle for every stream",async()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=NOW;
+  ledger.recordInitialEquityBaseline({baselineId:"incremental-baseline",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});
+  appendEquity(ledger,{eventId:"incremental-equity",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});
+  for(const streamKey of streams){
+   ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now,baselineHighWaterBillId:"100"});
+  }
+  assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_PNL_INCREMENTAL_INCOMPLETE/);
+  const envelope=data=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data});
+  const accountClient={
+   async getFillsHistory({instId}){
+    return envelope([{instType:"SWAP",instId,billId:"100",tradeId:"trade-"+instId,feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"-1",fee:"-0.1",fillTime:String(now-1000)}]);
+   },
+   async getFundingBillsHistory({instId}){
+    return envelope([{instType:"SWAP",instId,billId:"100",type:"8",ccy:"USDT",mgnMode:"isolated",subType:"1",balChg:"0",pnl:"0",ts:String(now-900)}]);
+   }
+  };
+  const result=await (await import("../src/okx-demo-history-importer.js")).syncOkxDemoPnlHistoryIncremental({
+   mode:"demo",accountClient,ledger,clock:()=>now,limit:100,maxPagesPerStream:2
+  });
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.equal(result.streams.every(item=>item.status==="COMPLETE"),true);
+  assert.equal(ledger.getRiskMetrics({now}).dailyRealizedLossUsdt,1.1);
+  assert.equal(ledger.getRiskMetrics({now}).weeklyRealizedLossUsdt,1.1);
+ }finally{db.close();}
+});
