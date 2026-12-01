@@ -1,0 +1,209 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createGoogleReviewerOAuthHandler } from "../src/google-reviewer-oauth-handler.js";
+
+const ORIGIN = "https://preview.example.test";
+const CLIENT_ID = "preview-client-id";
+const CLIENT_SECRET = "preview-client-secret";
+
+function makeLedger() {
+  const transactions = new Map();
+  const sessions = new Map();
+  return {
+    transactions, sessions,
+    async createOAuthTransaction(input) {
+      if (transactions.has(input.stateHash)) throw new Error("OAUTH_TRANSACTION_ALREADY_EXISTS");
+      transactions.set(input.stateHash, { ...input });
+      return { created: true };
+    },
+    async consumeOAuthTransaction(input) {
+      const value = transactions.get(input.stateHash);
+      if (!value || value.cookieHash !== input.cookieHash) return null;
+      transactions.delete(input.stateHash);
+      if (input.now >= value.expiresAt) return null;
+      return {
+        nonce: value.nonce, codeVerifier: value.codeVerifier,
+        redirectUri: value.redirectUri, expiresAt: value.expiresAt
+      };
+    },
+    async createReviewerSession(input) {
+      sessions.set(input.sessionHash, { ...input, revokedAt: null });
+      return { created: true };
+    },
+    async resolveReviewerSession(input) {
+      const value = sessions.get(input.sessionHash);
+      if (!value || value.revokedAt !== null || input.now >= value.idleExpiresAt ||
+          input.now >= value.absoluteExpiresAt) return null;
+      return value;
+    },
+    async touchReviewerSession(input) {
+      const value = sessions.get(input.sessionHash);
+      if (!value || value.revokedAt !== null || input.now >= value.idleExpiresAt ||
+          input.now >= value.absoluteExpiresAt) return null;
+      value.idleExpiresAt = Math.min(input.idleExpiresAt, value.absoluteExpiresAt);
+      return value;
+    },
+    async revokeReviewerSession(input) {
+      const value = sessions.get(input.sessionHash);
+      if (!value) return { revoked: false };
+      value.revokedAt = input.now;
+      return { revoked: true };
+    }
+  };
+}
+
+function cookieValue(headers, name) {
+  const raw = headers.get("set-cookie") || "";
+  const match = raw.match(new RegExp("(?:^|,\\s*)" + name + "=([^;]+)"));
+  return match?.[1] || null;
+}
+
+function makeHarness({ clock = () => 1_800_000_000_000, authResult = true } = {}) {
+  const ledger = makeLedger();
+  const exchangeCalls = [];
+  const authenticateGoogle = async (_request, { expectedNonce } = {}) => {
+    if (authResult !== true || expectedNonce !== exchangeCalls[0]?.nonce) return null;
+    return { subject: "google-subject-123", roles: ["reviewer"] };
+  };
+  const fetchImpl = async (url, init) => {
+    exchangeCalls.push({ url, init });
+    return new Response(JSON.stringify({ id_token: "signed-google-id-token" }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  const handler = createGoogleReviewerOAuthHandler({
+    env: {
+      OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
+      GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
+      GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET
+    },
+    executionLedger: ledger,
+    authenticateGoogle,
+    fetchImpl,
+    cryptoProvider: globalThis.crypto,
+    clock
+  });
+  return { handler, ledger, exchangeCalls, clock };
+}
+
+async function startLogin(handler) {
+  const response = await handler(new Request(ORIGIN + "/auth/google/start"));
+  const location = new URL(response.headers.get("location"));
+  return {
+    response, location,
+    transactionCookie: cookieValue(response.headers, "__Host-okx_oauth_tx")
+  };
+}
+
+test("OAuth start uses fixed origin/callback, PKCE S256 and a host-only transaction cookie", async () => {
+  const { handler, ledger } = makeHarness();
+  const { response, location, transactionCookie } = await startLogin(handler);
+  assert.equal(response.status, 302);
+  assert.equal(location.origin, "https://accounts.google.com");
+  assert.equal(location.pathname, "/o/oauth2/v2/auth");
+  assert.equal(location.searchParams.get("client_id"), CLIENT_ID);
+  assert.equal(location.searchParams.get("redirect_uri"), ORIGIN + "/auth/google/callback");
+  assert.equal(location.searchParams.get("response_type"), "code");
+  assert.equal(location.searchParams.get("code_challenge_method"), "S256");
+  assert.match(location.searchParams.get("code_challenge"), /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(transactionCookie);
+  const setCookie = response.headers.get("set-cookie");
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /Secure/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Path=\//);
+  assert.doesNotMatch(setCookie, /Domain=/i);
+  assert.equal(response.headers.get("cache-control"), "no-store, max-age=0");
+  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(ledger.transactions.size, 1);
+});
+
+test("OAuth callback consumes the transaction, validates its nonce and creates an opaque session", async () => {
+  const { handler, ledger, exchangeCalls, clock } = makeHarness();
+  const start = await startLogin(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get("location"), ORIGIN + "/");
+  assert.equal(exchangeCalls.length, 1);
+  assert.equal(exchangeCalls[0].url, "https://oauth2.googleapis.com/token");
+  assert.equal(new URLSearchParams(exchangeCalls[0].init.body).get("code_verifier") !== null, true);
+  assert.equal(ledger.transactions.size, 0);
+  assert.equal(ledger.sessions.size, 1);
+  const sessionCookie = cookieValue(callback.headers, "__Host-okx_reviewer_session");
+  const csrfCookie = cookieValue(callback.headers, "__Host-okx_reviewer_csrf");
+  assert.ok(sessionCookie);
+  assert.ok(csrfCookie);
+  assert.match(callback.headers.get("set-cookie"), /SameSite=Lax/);
+  assert.match(callback.headers.get("set-cookie"), /SameSite=Strict/);
+  assert.equal(callback.headers.get("cache-control"), "no-store, max-age=0");
+  assert.equal([...ledger.sessions.values()][0].subject, "google-subject-123");
+  assert.equal([...ledger.sessions.values()][0].absoluteExpiresAt, clock() + 12 * 60 * 60 * 1000);
+});
+
+test("OAuth callback replay is rejected before a second token exchange", async () => {
+  const { handler, exchangeCalls } = makeHarness();
+  const start = await startLogin(handler);
+  const state = start.location.searchParams.get("state");
+  const url = ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state);
+  const request = () => new Request(url, {
+    headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie }
+  });
+  assert.equal((await handler(request())).status, 302);
+  assert.equal((await handler(request())).status, 400);
+  assert.equal(exchangeCalls.length, 1);
+});
+
+test("OAuth callback rejects wrong origin, missing cookie and duplicate parameters without exchange", async () => {
+  const { handler, exchangeCalls } = makeHarness();
+  assert.equal((await handler(new Request("https://evil.example/auth/google/start"))).status, 404);
+  const start = await startLogin(handler);
+  const state = start.location.searchParams.get("state");
+  const missingCookie = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state)
+  ));
+  assert.equal(missingCookie.status, 400);
+  const duplicate = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state) +
+    "&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(duplicate.status, 400);
+  assert.equal(exchangeCalls.length, 0);
+});
+
+test("logout requires same Origin and session-bound double-submit CSRF then revokes session", async () => {
+  const { handler, ledger } = makeHarness();
+  const start = await startLogin(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_oauth_tx=" + start.transactionCookie } }
+  ));
+  const session = cookieValue(callback.headers, "__Host-okx_reviewer_session");
+  const csrf = cookieValue(callback.headers, "__Host-okx_reviewer_csrf");
+  const cookies = "__Host-okx_reviewer_session=" + session + "; __Host-okx_reviewer_csrf=" + csrf;
+  const denied = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST", headers: { origin: "https://evil.example", cookie: cookies, "x-csrf-token": csrf }
+  }));
+  assert.equal(denied.status, 403);
+  const missingCsrf = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST", headers: { origin: ORIGIN, cookie: cookies }
+  }));
+  assert.equal(missingCsrf.status, 403);
+  const accepted = await handler(new Request(ORIGIN + "/auth/logout", {
+    method: "POST", headers: { origin: ORIGIN, cookie: cookies, "x-csrf-token": csrf }
+  }));
+  assert.equal(accepted.status, 204);
+  assert.equal([...ledger.sessions.values()][0].revokedAt !== null, true);
+  assert.match(accepted.headers.get("set-cookie"), /Max-Age=0/);
+});
+
+test("unknown paths are not captured by the OAuth handler", async () => {
+  const { handler } = makeHarness();
+  assert.equal(await handler(new Request(ORIGIN + "/unrelated")), null);
+  assert.equal(await handler(new Request(ORIGIN + "/auth/google/start", { method: "POST" })), null);
+});
