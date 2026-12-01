@@ -8,6 +8,8 @@ const ROOT_KEYS = new Set([
 ]);
 const ALLOWED_INSTRUMENTS = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
 
+import { prepareOkxDemoSwapLimitOrder } from "./okx-demo-swap-order-payload.js";
+
 function fail(code) { throw new Error(code); }
 function nonempty(value) { return typeof value === "string" && value.trim().length > 0; }
 
@@ -25,7 +27,7 @@ function validateOrderBody(rawBody) {
   if (!ALLOWED_INSTRUMENTS.has(body.instId) || body.tdMode !== "isolated" ||
       typeof body.clOrdId !== "string" || !ID.test(body.clOrdId) ||
       !["buy", "sell"].includes(body.side) || body.ordType !== "limit" ||
-      typeof body.px !== "string" || !DECIMAL.test(body.px) ||
+      typeof body.px !== "string" || !DECIMAL.test(body.px) || !/[1-9]/.test(body.px) ||
       typeof body.sz !== "string" || !DECIMAL.test(body.sz) ||
       !/[1-9]/.test(body.sz)) fail("OKX_DEMO_ORDER_BODY_NOT_ALLOWED");
   if (body.posSide !== undefined &&
@@ -46,8 +48,8 @@ function validateOrderBody(rawBody) {
       Object.keys(algo).some(key => !algoKeys.has(key)) ||
       typeof algo.attachAlgoClOrdId !== "string" || !ID.test(algo.attachAlgoClOrdId) ||
       algo.attachAlgoClOrdId === body.clOrdId ||
-      typeof algo.tpTriggerPx !== "string" || !DECIMAL.test(algo.tpTriggerPx) ||
-      typeof algo.slTriggerPx !== "string" || !DECIMAL.test(algo.slTriggerPx) ||
+      typeof algo.tpTriggerPx !== "string" || !DECIMAL.test(algo.tpTriggerPx) || !/[1-9]/.test(algo.tpTriggerPx) ||
+      typeof algo.slTriggerPx !== "string" || !DECIMAL.test(algo.slTriggerPx) || !/[1-9]/.test(algo.slTriggerPx) ||
       algo.tpTriggerPxType !== "mark" || algo.slTriggerPxType !== "mark" ||
       algo.tpOrdPx !== "-1" || algo.slOrdPx !== "-1") {
     fail("OKX_DEMO_PROTECTION_INVALID");
@@ -84,9 +86,18 @@ export function createOkxDemoOrderSigner({
     fail("WEB_CRYPTO_UNAVAILABLE");
   }
 
-  async function signOrder({ method, path, body } = {}) {
+  async function signOrder({ method, path, body, proposal, instrument, positionMode, maxNotionalUsdt } = {}) {
     if (method !== "POST" || path !== ORDER_PATH) fail("OKX_DEMO_WRITE_PATH_NOT_ALLOWED");
     validateOrderBody(body);
+    if (!proposal || !instrument || typeof proposal !== "object" || typeof instrument !== "object" ||
+        !["net_mode","long_short_mode"].includes(positionMode) ||
+        !(typeof maxNotionalUsdt === "string" || typeof maxNotionalUsdt === "number")) {
+      fail("OKX_DEMO_BUILDER_CONTEXT_REQUIRED");
+    }
+    const rebuilt = prepareOkxDemoSwapLimitOrder({
+      mode:"demo",positionMode,proposal,instrument,maxNotionalUsdt
+    });
+    if (JSON.stringify(rebuilt.body) !== body) fail("OKX_DEMO_ORDER_BUILDER_MISMATCH");
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_CLOCK");
     const timestamp = new Date(now).toISOString();
