@@ -74,10 +74,11 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         headers: { Authorization: "Bearer " + idToken }
       });
       const principal = await this.#authenticateGoogle(request);
-      if (!principal || typeof principal.reviewer !== "string" || !principal.reviewer.trim()) {
+      if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
+          !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
         fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
-      return principal.reviewer;
+      return principal.subject;
     }
     // The Durable Object independently verifies the pinned Google OIDC ID token.
     // Caller-supplied reviewer fields are ignored; the private capability is injected only after verification.
