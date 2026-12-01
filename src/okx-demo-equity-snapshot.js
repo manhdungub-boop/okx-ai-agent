@@ -51,7 +51,7 @@ export async function syncOkxDemoEquitySnapshot({
     await ledger.recordInitialEquityBaseline({
       baselineId:`okx_demo_equity_baseline:${accountSnapshotTimestamp}`,
       occurredAt:accountSnapshotTimestamp,equityUsdt,
-      source:"OKX_DEMO_PRIVATE_REST",sourceRef
+      source:"OKX_DEMO_PRIVATE_REST",sourceRef:baselineSourceRef
     });
   }
   return ledger.appendEquitySnapshot({
@@ -59,7 +59,7 @@ export async function syncOkxDemoEquitySnapshot({
     occurredAt: observedAt,
     equityUsdt,
     source: "okx_demo_account_position_risk",
-    sourceRef,
+    sourceRef:observationSourceRef,
     details: Object.freeze({
       currency: "USDT",
       accountSnapshotTimestamp,
