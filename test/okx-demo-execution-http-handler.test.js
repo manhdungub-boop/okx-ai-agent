@@ -144,12 +144,12 @@ test("manual reconciliation is read-only and no cancel or amend routes exist",as
 test("rejects oversized JSON and non-JSON content types",async()=>{
  const {handler}=fixture();
  const oversized=new Request("https://preview.example.test/api/demo/execution/proposals",{
-  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"application/json"},
+  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"application/json",cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+CSRF,"x-csrf-token":CSRF},
   body:JSON.stringify({proposal,extra:"x".repeat(9000)})
  });
  assert.equal((await handler(oversized)).status,400);
  const wrongType=new Request("https://preview.example.test/api/demo/execution/proposals",{
-  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"text/plain"},body:"{}"
+  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"text/plain",cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+CSRF,"x-csrf-token":CSRF},body:"{}"
  });
  assert.equal((await handler(wrongType)).status,400);
 });
