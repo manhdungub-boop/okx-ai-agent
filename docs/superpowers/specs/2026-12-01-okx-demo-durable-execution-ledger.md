@@ -47,7 +47,7 @@ Enforce unique constraints for intent ID, approval ticket ID, client order ID, a
 
 All state-changing operations must run inside Durable Object SQLite `transactionSync` (or an equivalent documented atomic transaction), with time checked inside the transaction after lock acquisition. The transaction callback must be synchronous and must not perform network I/O or await.
 
-At proposal/risk acceptance, create a reservation before the intent can become `AWAITING_APPROVAL`. Reservations remain active for every non-terminal intent in `AWAITING_APPROVAL`, `APPROVED`, `SUBMITTING`, `UNKNOWN`, `ACKNOWLEDGED`, `PARTIALLY_FILLED`, `PARTIALLY_FILLED_UNPROTECTED`, or `PROTECTION_FAILED`. Expiry or rejection may release a reservation only through a verified atomic transition. A timeout never releases exposure.
+At proposal/risk acceptance, create a reservation before the intent can become `AWAITING_APPROVAL`. The reservation is the unfilled parent-order remainder plus fills not yet reflected in the reconciled position snapshot. When a verified observation reports cumulative filled notional `F`, remaining order notional `R`, and reconciled position notional `P`, update the reservation atomically to `R + max(0, F - P)`; when the position snapshot is not yet reconciled, use `P = 0`. This avoids both undercounting unreflected fills and double-counting fills already present in positions. The observation must identify the same order by `clOrdId`; all values must be nonnegative and their totals must not exceed the approved notional. A fill counts as reconciled only when a fresh, verified account-position observation confirms its notional. Reservations remain active for every non-terminal intent in `AWAITING_APPROVAL`, `APPROVED`, `SUBMITTING`, `UNKNOWN`, `ACKNOWLEDGED`, `PARTIALLY_FILLED`, `PARTIALLY_FILLED_UNPROTECTED`, or `PROTECTION_FAILED`. Expired `AWAITING_APPROVAL` or `APPROVED` intents must atomically transition to `EXPIRED`, append an event, and release the reservation before another proposal is admitted. A timeout never releases exposure.
 
 The `APPROVED -> SUBMITTING` claim MUST, in the same serialized transaction, re-check the aggregate risk limits using reconciled positions plus every active reservation in this scope. Re-check aggregate notional/exposure, maximum concurrent positions, duplicate-instrument rules, current entry-freeze state, and the proposal fingerprint. If any limit is exceeded, reject the claim and preserve the reservation/freeze state. This closes the race where two separately approved intents could each pass against the same stale account snapshot. The check and claim cannot be split across objects or transactions.
 
@@ -56,11 +56,11 @@ Allowed transitions:
 - `AWAITING_APPROVAL -> APPROVED` only after authenticated reviewer identity, exact confirmation phrase, unexpired ticket, one-time atomic consumption, and matching fingerprint.
 - `APPROVED -> SUBMITTING` only through the atomic reservation/risk re-check and one-time claim immediately before the only allowed network POST.
 - `SUBMITTING -> ACKNOWLEDGED | REJECTED | UNKNOWN`
-- `UNKNOWN -> ACKNOWLEDGED | REJECTED | PARTIALLY_FILLED | FILLED | CANCELED` only after read-only lookup by the exact `clOrdId` and a verified exchange observation.
+- `UNKNOWN -> ACKNOWLEDGED | REJECTED | PARTIALLY_FILLED | FILLED | CANCELED` only after read-only lookup by the exact `clOrdId` and a verified exchange observation; `REJECTED` is valid only with zero filled exposure.
 - `ACKNOWLEDGED -> PARTIALLY_FILLED | FILLED | CANCELED` only from verified exchange observations.
 - `PARTIALLY_FILLED -> FILLED | CANCELED | PARTIALLY_FILLED_UNPROTECTED` only from verified exchange observations; cancellation must preserve recorded filled quantity and protection status.
 - `PARTIALLY_FILLED_UNPROTECTED` and `PROTECTION_FAILED` remain blocked states. Read-only observations may update cumulative filled quantity, remaining parent quantity, parent order status, and attached-algo protection status without clearing the freeze.
-- A verified exchange observation may record the parent order as terminal (`FILLED` or `CANCELED`) from either unprotected state. The freeze is cleared only after reconciliation confirms the parent order is terminal, the actual position quantity matches cumulative fills, and live accepted TP/SL protection covers the entire remaining position. If any condition is unknown, stale, missing, or mismatched, the freeze remains.
+- A verified exchange observation may record the parent order as terminal (`FILLED`, `CANCELED`, or `REJECTED`) from an allowed prior state. `ACKNOWLEDGED` with zero fills is not a protection failure merely because an attached algo order has not yet been created; OKX activates attached TP/SL after the parent fills. Missing protection is actionable only after exposure exists or protection should already be active. The freeze may be cleared when the parent is terminal, the position is freshly reconciled, and either (a) the verified position is flat (zero notional), or (b) live accepted TP/SL covers the entire remaining position and the position matches cumulative fills. If any condition is unknown, stale, missing, or mismatched, the freeze remains.
 - `ACKNOWLEDGED` live orders must be durably monitored and reconciled read-only until terminal state. Monitoring resumes after object restart using persisted non-terminal intents and scheduled alarms. If monitoring fails, data becomes stale, or the alarm cannot be scheduled, freeze new entries immediately and record the failure.
 - Any missing, rejected, canceled, stale, or unverified attached TP/SL protection transitions to `PROTECTION_FAILED` or `PARTIALLY_FILLED_UNPROTECTED`, as appropriate.
 
@@ -98,14 +98,14 @@ The signer remains fixed to `POST /api/v5/trade/order`; the client must use the 
 2. Concurrent approvals: exactly one succeeds.
 3. Expiry while waiting for the SQLite transaction lock.
 4. Fingerprint mutation between proposal, approval, and submission is rejected.
-5. Duplicate approval and submission idempotency keys are rejected or return the exact original result without a second write.
-6. Two concurrent intents cannot exceed aggregate exposure, concurrent-position, or duplicate-instrument limits; reservation check and claim are atomic.
+5. Duplicate approval and submission idempotency keys are rejected or return the exact original result without a second write; expired approvals transition to `EXPIRED` and release reservations atomically.
+6. Two concurrent intents cannot exceed aggregate exposure, concurrent-position, or duplicate-instrument limits; reservation check and claim are atomic. Include fills observed before the next position snapshot and fills already reflected in positions to prove reservations neither undercount nor double-count exposure.
 7. Two object instances cannot bypass a scope-wide freeze or create duplicate scope identifiers.
 8. Crash after the durable `SUBMITTING` claim but before/after POST remains `UNKNOWN`; no automatic second POST.
 9. Reconciliation by `clOrdId` transitions unknown live, partially filled, filled, rejected, and canceled orders correctly.
 10. Acknowledged live orders are monitored through later partial fills and terminal state; monitoring resumes after restart; monitoring failure freezes entries.
 11. Partial fill without verified live TP/SL covering the actual position freezes new entries.
-12. Parent order must be terminal and position/protection quantities reconciled before an unprotected-state freeze can clear.
+12. Parent order must be terminal and position reconciled before an unprotected-state freeze can clear; allow a verified flat-position path without requiring an inactive TP/SL order, while requiring live protection for non-flat positions.
 13. Missing/rejected/canceled TP/SL becomes `PROTECTION_FAILED` and only verified human remediation can clear the freeze.
 14. Append-only triggers reject event and reconciliation mutation.
 15. No credentials or signed headers appear in persisted data, logs, responses, or audit.
