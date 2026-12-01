@@ -121,7 +121,8 @@ test("OAuth start uses fixed origin/callback, PKCE S256 and a host-only transact
 });
 
 test("OAuth callback consumes the transaction, validates its nonce and creates an opaque session", async () => {
-  const { handler, ledger, exchangeCalls, clock } = makeHarness();
+  const harness = makeHarness();
+  const { handler, ledger, exchangeCalls, clock } = harness;
   const start = await startLogin(handler);
   const state = start.location.searchParams.get("state");
   const callback = await handler(new Request(
@@ -131,8 +132,8 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   assert.equal(callback.status, 302);
   assert.equal(callback.headers.get("location"), ORIGIN + "/");
   assert.equal(exchangeCalls.length, 1);
-  assert.match((await Promise.resolve("")).toString(), /^$/);
-  assert.match(exchangeCalls[0].url, /^https:\/\/oauth2\.googleapis\.com\/token$/);
+  assert.match(harness.observedNonce, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(exchangeCalls[0].url, "https://oauth2.googleapis.com/token");
   assert.equal(new URLSearchParams(exchangeCalls[0].init.body).get("code_verifier") !== null, true);
   assert.equal(ledger.transactions.size, 0);
   assert.equal(ledger.sessions.size, 1);
