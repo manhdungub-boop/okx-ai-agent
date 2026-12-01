@@ -452,7 +452,7 @@ export class OkxDemoExecutionLedger {
       const observationId = this.cryptoProvider?.randomUUID?.();
       if (!text(observationId)) fail("SECURE_RANDOM_UNAVAILABLE");
       const observationJson = JSON.stringify({
-        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,accountSnapshotAt:observation.accountSnapshotAt,
+        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,exchangeOrderUpdatedAt:observation.exchangeOrderUpdatedAt,accountSnapshotAt:observation.accountSnapshotAt,
         filledSize:observation.filledSize,cumulativeFilledNotionalUsdt:cumulativeFilled,
         reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,
         remainingOrderNotionalUsdt:remainingOrder,positionNotionalUsdt:positionNotional,
