@@ -94,6 +94,48 @@ export function createOkxDemoWorkerAccountClient({
     }
     return tagged(data);
   }
+  function validateHistoryQuery({instId,after,limit}) {
+    if(!ALLOWED_INSTRUMENTS.has(instId))fail("INSTRUMENT_NOT_ALLOWED");
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail("INVALID_HISTORY_LIMIT");
+    if(after!==undefined&&(typeof after!=="string"||!/^\\d{1,24}$/.test(after)))fail("INVALID_HISTORY_CURSOR");
+  }
+  async function getFillsHistory({instId,after,limit=100}={}) {
+    validateHistoryQuery({instId,after,limit});
+    const params=new URLSearchParams({instType:"SWAP",instId,limit:String(limit)});
+    if(after!==undefined)params.set("after",after);
+    const data=await get("/api/v5/trade/fills-history?"+params);
+    for(const row of data) {
+      if(!row||row.instType!=="SWAP"||row.instId!==instId||
+        typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||
+        typeof row.tradeId!=="string"||!row.tradeId||
+        typeof row.fillTime!=="string"||!/^\\d{13}$/.test(row.fillTime)||
+        typeof row.fillPnl!=="string"||!row.fillPnl.trim()||!Number.isFinite(Number(row.fillPnl))||
+        typeof row.fee!=="string"||!row.fee.trim()||!Number.isFinite(Number(row.fee))||
+        row.feeCcy!=="USDT"||!["net","long","short"].includes(row.posSide)||
+        typeof row.subType!=="string"||!/^\\d+$/.test(row.subType))fail("OKX_DEMO_FILL_HISTORY_INVALID");
+    }
+    return tagged(data);
+  }
+  async function getFundingBillsHistory({instId,after,limit=100}={}) {
+    validateHistoryQuery({instId,after,limit});
+    const params=new URLSearchParams({instType:"SWAP",instId,ccy:"USDT",mgnMode:"isolated",ctType:"linear",type:"8",limit:String(limit)});
+    if(after!==undefined)params.set("after",after);
+    const data=await get("/api/v5/account/bills-archive?"+params);
+    for(const row of data) {
+      if(!row||row.instType!=="SWAP"||row.instId!==instId||
+        typeof row.billId!=="string"||!/^\\d{1,24}$/.test(row.billId)||
+        row.type!=="8"||typeof row.subType!=="string"||!/^\\d+$/.test(row.subType))fail("OKX_DEMO_FUNDING_HISTORY_INVALID");
+      if(!["173","174"].includes(row.subType))continue;
+      if(row.ccy!=="USDT"||row.mgnMode!=="isolated"||
+        typeof row.ts!=="string"||!/^\\d{13}$/.test(row.ts)||
+        typeof row.balChg!=="string"||!row.balChg.trim()||!Number.isFinite(Number(row.balChg))||
+        typeof row.pnl!=="string"||!row.pnl.trim()||!Number.isFinite(Number(row.pnl)))fail("OKX_DEMO_FUNDING_HISTORY_INVALID");
+      const delta=Number(row.balChg);
+      if((row.subType==="173"&&delta>0)||(row.subType==="174"&&delta<0))fail("OKX_DEMO_FUNDING_SIGN_MISMATCH");
+    }
+    return tagged(data);
+  }
+
   async function getPositionsHistory(instId) {
     if (!ALLOWED_INSTRUMENTS.has(instId)) fail("INSTRUMENT_NOT_ALLOWED");
     const data = await get("/api/v5/account/positions-history?instType=SWAP&instId=" + instId + "&limit=100");
@@ -164,6 +206,8 @@ export function createOkxDemoWorkerAccountClient({
     },
     getPositions,
     getPositionsHistory,
+    getFillsHistory,
+    getFundingBillsHistory,
     getAccountConfig,
     getLeverageInfo,
     getOrderByClientId,
