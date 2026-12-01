@@ -24,12 +24,14 @@ function fixture() {
 }
 const now=1800000000000;
 const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000};
-const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1",algoClientOrderId="algo-1")=>({
-  mode:"demo",product:"SWAP",marginMode:"isolated",orderType:"limit",
-  accountScopeId:"demo-account-scope-1",instrumentId,notionalUsdt,
-  clientOrderId,algoClientOrderId,side:"buy",sz:"1",px:"20000",
-  tpTriggerPx:"22000",slTriggerPx:"19000",triggerPxType:"mark"
-});
+const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1",algoClientOrderId="algo-1")=>{
+ const body={instId:instrumentId,tdMode:"isolated",clOrdId:clientOrderId,side:"buy",ordType:"limit",px:"20000",sz:"1",
+  attachAlgoOrds:[{attachAlgoClOrdId:algoClientOrderId,tpTriggerPx:"22000",tpTriggerPxType:"mark",tpOrdPx:"-1",slTriggerPx:"19000",slTriggerPxType:"mark",slOrdPx:"-1"}]};
+ return {mode:"demo",product:"SWAP",marginMode:"isolated",orderType:"limit",direction:"long",
+  accountScopeId:"demo-account-scope-1",instrumentId,notionalUsdt,clientOrderId,algoClientOrderId,
+  side:"long",sz:"1",px:"20000",tpTriggerPx:"22000",slTriggerPx:"19000",triggerPxType:"mark",
+  orderBodyJson:JSON.stringify(body)};
+};
 const risk=()=>({approved:true,policy,snapshot:{observedAt:now,openPositions:[]}});
 async function prepared(ledger, values={}) {
   const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId);
