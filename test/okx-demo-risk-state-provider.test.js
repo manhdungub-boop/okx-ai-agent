@@ -25,7 +25,7 @@ test("does not initialize for Live or missing strategy ledger",()=>{
  assert.throws(()=>createOkxDemoRiskStateProvider({mode:"demo",...c}),/STRATEGY_RISK_LEDGER_REQUIRED/);
 });
 test("requires complete strategy loss and drawdown metrics",async()=>{
- const c=clients();const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({dailyRealizedLossUsdt:0}),clock:()=>now});
+ const c=clients();const p=createOkxDemoRiskStateProvider({mode:"demo",...c,getStrategyRiskMetrics:async()=>({...metrics,weeklyRealizedLossUsdt:undefined}),clock:()=>now});
  await assert.rejects(()=>p(),/STRATEGY_RISK_METRICS_INVALID/);
 });
 test("fails closed when account leverage differs from configured position leverage",async()=>{
