@@ -105,6 +105,48 @@ test("stale observations, fingerprint mismatch, and expiry fail closed",async()=
 
 
 
+test("local preflight failure releases its reservation without freezing the account scope",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  const failed=ledger.recordPreflightFailure({intentId:"intent-1",reason:"LOCAL_SIGNING_FAILED",now:now+1});
+  assert.equal(failed.state,S.LOCAL_FAILED);
+  assert.equal(failed.scopeFrozen,false);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  assert.equal(ledger.getFreeze().frozen,false);
+  assert.equal(ledger.getEvents("intent-1").at(-1).event_type,"LOCAL_PREFLIGHT_FAILED");
+ } finally {db.close();}
+});
+
+test("abandoned claim without POST-start marker recovers as local failure",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  assert.equal(ledger.recoverAbandonedSubmissions({now:now+20000,timeoutMs:1000}),1);
+  assert.equal(ledger.getIntent("intent-1").state,S.LOCAL_FAILED);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
+  assert.equal(ledger.getFreeze().frozen,false);
+ } finally {db.close();}
+});
+
+test("abandoned claim after durable POST-start marker recovers as UNKNOWN and freezes scope",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger);
+  ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.markPostStarted({intentId:"intent-1",now:now+1});
+  assert.equal(ledger.recoverAbandonedSubmissions({now:now+20000,timeoutMs:1000}),1);
+  assert.equal(ledger.getIntent("intent-1").state,S.UNKNOWN);
+  assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,20);
+  assert.equal(ledger.getFreeze().frozen,true);
+ } finally {db.close();}
+});
+
 test("unknown submission freezes new entries until read-only reconciliation proves terminal flat",async()=>{
  const {db,ledger,authority}=fixture();
  try {
