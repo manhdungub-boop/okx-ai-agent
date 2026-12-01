@@ -1037,7 +1037,12 @@ export class SqliteStrategyLedger {
       if(prior) {
         if(prior.ticket_id!==ticketId||prior.payload_fingerprint!==payloadFingerprint||prior.reviewer_subject!==subject)
           throw new Error("RECOVERY_IDEMPOTENCY_COLLISION");
-        return Object.freeze({attestationId:prior.attestation_id,duplicate:true,status:"COMPLETE"});
+        if(prior.recovered_rows===null) throw new Error("RECOVERY_REPLAY_LEGACY_COUNTS_UNAVAILABLE");
+        return Object.freeze({
+          attestationId:prior.attestation_id,duplicate:true,status:"COMPLETE",
+          streamKey:prior.stream_key,recoveredRows:prior.recovered_rows,evidenceRows:prior.row_count,
+          reviewerSubject:prior.reviewer_subject,committedAt:prior.committed_at
+        });
       }
       const ticket=this.#db.prepare("SELECT * FROM demo_history_recovery_approval_tickets WHERE ticket_id=?").get(ticketId);
       if(!ticket||ticket.payload_fingerprint!==payloadFingerprint||ticket.approved_by!==subject||
@@ -1095,10 +1100,10 @@ export class SqliteStrategyLedger {
           recoveredRows += 1;
         }
       } else {
-        // The persisted cursor marks the oldest bill already committed by the interrupted cycle.
-        // Count only evidence rows older than that cursor as newly recovered raw rows.
+        // Fill recovery progress counts only newly appended realized-PnL events.
+        // Funding rows remain raw evidence rows and are counted by the persisted cursor.
         const committedCursor=BigInt(state.inProgressAfterBillId);
-        recoveredRows=records.filter(row=>BigInt(row.billId)<committedCursor).length;
+        if(kind!=="fills") recoveredRows=records.filter(row=>BigInt(row.billId)<committedCursor).length;
         const match=state.streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
         const kind=match[1],instrument=match[2]+"-USDT-SWAP";
         const expected=new Set();
@@ -1127,8 +1132,7 @@ export class SqliteStrategyLedger {
             pnlUsdt:event.pnlUsdt,equityUsdt:null,source:event.source,sourceRef:event.sourceRef,
             detailsJson:safeDetails(event.details)
           });
-          // The cursor, not the PnL event count, defines raw import progress (funding bills
-          // can be valid source rows without creating a realized-PnL event).
+          if(kind==="fills" && appended.appended) recoveredRows += 1;
         }
       }
       const rows=current.rows_committed+recoveredRows;
