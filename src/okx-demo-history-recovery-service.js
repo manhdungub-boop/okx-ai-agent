@@ -48,7 +48,9 @@ export function createOkxDemoHistoryRecoveryService({
   if(!ledger||typeof ledger.getIncrementalRefreshState!=="function"||
      typeof ledger.createHistoryRecoveryApprovalTicket!=="function"||
      typeof ledger.approveHistoryRecoveryTicket!=="function"||
-     typeof ledger.commitApprovedHistoryRecovery!=="function") fail("RECOVERY_LEDGER_REQUIRED");
+     typeof ledger.commitApprovedHistoryRecovery!=="function"||
+     typeof ledger.getHistoryRecoveryApprovalTicket!=="function"||
+     typeof ledger.getHistoryRecoveryAttestationByIdempotencyKey!=="function") fail("RECOVERY_LEDGER_REQUIRED");
   if(typeof authenticatePrincipal!=="function") fail("RECOVERY_AUTHENTICATOR_REQUIRED");
   if(!Array.isArray(trustedKeys)||trustedKeys.length===0||
      !Array.isArray(trustedSources)||trustedSources.length===0||
@@ -72,8 +74,10 @@ export function createOkxDemoHistoryRecoveryService({
   }
 
   function replayRecovery(prior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal}={}) {
-    const ticket=ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
-    if(!ticket||prior.ticketId!==ticketId||ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+    const ticket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
+    if(!ticket||prior.ticketId!==ticketId||
+       ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+       ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
        ticket.approvedBy!==principal.subject||ticket.consumedAt===null||
        ticket.payloadFingerprint!==prior.payloadFingerprint)
       fail("RECOVERY_IDEMPOTENCY_COLLISION");
@@ -137,9 +141,12 @@ export function createOkxDemoHistoryRecoveryService({
         value=prepareEvidence({manifest,evidenceBytes});
       } catch(error) {
         if(error?.message!=="RECOVERY_GAP_STATE_REQUIRED") throw error;
-        const ticket=ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
-        if(!ticket||ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
-           ticket.approvedBy!==principal.subject||ticket.consumedAt!==null) throw error;
+        const ticket=ledger.getHistoryRecoveryApprovalTicket(ticketId);
+        if(!ticket) throw error;
+        if(ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
+           ticket.approvalIdempotencyKey!==approvalIdempotencyKey||
+           ticket.approvedBy!==principal.subject||ticket.consumedAt!==null)
+          fail("RECOVERY_IDEMPOTENCY_COLLISION");
         const prepared=prepareHistoryRecoveryApproval({
           manifest,evidenceBytes,trustedKeys,trustedSources,expectedAccountScope,
           refreshState:ticket.expectedState
@@ -164,7 +171,7 @@ export function createOkxDemoHistoryRecoveryService({
 
       // A completed recovery changes HISTORY_GAP to COMPLETE. Resolve an exact
       // persisted replay before requiring the current state to still be a gap.
-      const prior=ledger.getHistoryRecoveryAttestationByIdempotencyKey?.(approvalIdempotencyKey);
+      const prior=ledger.getHistoryRecoveryAttestationByIdempotencyKey(approvalIdempotencyKey);
       if(prior) return replayRecovery(prior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal});
 
       let value;
@@ -174,7 +181,7 @@ export function createOkxDemoHistoryRecoveryService({
         // A concurrent exact request may have persisted the receipt before any
         // preparation failure becomes visible here. Re-read on every error,
         // but return only through replayRecovery's full identity/evidence checks.
-        const racedPrior=ledger.getHistoryRecoveryAttestationByIdempotencyKey?.(approvalIdempotencyKey);
+        const racedPrior=ledger.getHistoryRecoveryAttestationByIdempotencyKey(approvalIdempotencyKey);
         if(!racedPrior) throw error;
         return replayRecovery(racedPrior,{ticketId,approvalIdempotencyKey,manifest,evidenceBytes,principal});
       }

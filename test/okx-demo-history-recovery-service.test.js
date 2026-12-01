@@ -106,6 +106,23 @@ test("concurrent exact recovery retry returns persisted receipt after the gap cl
  }finally{f.close();}
 });
 
+test("persisted recovery replay rejects a ticket whose approval idempotency key differs",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const original=f.ledger.getHistoryRecoveryApprovalTicket.bind(f.ledger);
+  f.ledger.getHistoryRecoveryApprovalTicket=key=>({
+   ...original(key),approvalIdempotencyKey:"different-approval-key"
+  });
+  await assert.rejects(()=>f.service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer"}),
+   /RECOVERY_IDEMPOTENCY_COLLISION/);
+ }finally{f.close();}
+});
+
 test("exact approval replay remains available for a second approved ticket after another ticket closes the gap",async()=>{
  const f=fixture();try{
   const first=f.service.prepare({manifest,evidenceBytes});
@@ -119,6 +136,26 @@ test("exact approval replay remains available for a second approved ticket after
    manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
   assert.equal(replay.duplicate,true);
   assert.equal(replay.approved,true);
+ }finally{f.close();}
+});
+
+test("approval replay rejects a ticket whose persisted approval key differs",async()=>{
+ const f=fixture();try{
+  const first=f.service.prepare({manifest,evidenceBytes});
+  const second=f.service.prepare({manifest,evidenceBytes});
+  for(const ticket of [first,second]) await f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:first.ticketId,approvalIdempotencyKey:first.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const original=f.ledger.getHistoryRecoveryApprovalTicket.bind(f.ledger);
+  f.ledger.getHistoryRecoveryApprovalTicket=key=>{
+   const ticket=original(key);
+   return key===second.ticketId?{...ticket,approvalIdempotencyKey:"different-approval-key"}:ticket;
+  };
+  await assert.rejects(()=>f.service.approve({ticketId:second.ticketId,
+   approvalIdempotencyKey:second.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"}),/RECOVERY_IDEMPOTENCY_COLLISION/);
  }finally{f.close();}
 });
 
