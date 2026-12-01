@@ -14,7 +14,7 @@ const streamKey="okx_demo_fills:"+instrument;
 const fill=(billId,pnl="0.10")=>({instType:"SWAP",instId:instrument,billId:String(billId),
  tradeId:"trade-"+billId,fillTime:"1799999999000",fillPnl:pnl,fee:"-0.01",
  feeCcy:"USDT",subType:"5",posSide:"long"});
-function fixture(){
+function fixture({cycleMaxBillId="102",records=[fill("102"),fill("101")]}={}){
  const directory=mkdtempSync(join(tmpdir(),"okx-recovery-"));
  const filename=join(directory,"ledger.sqlite");
  const recoveryAuthority=Symbol("recovery-authority");
@@ -27,19 +27,24 @@ function fixture(){
  const gapRows=[fill("102")];
  ledger.commitIncrementalPnlRefreshPage({streamKey,records:gapRows,events:gapRows.map(normalizeOkxDemoFill),
   cursorBillId:"102",status:"HISTORY_GAP",committedAt:11});
+ if(cycleMaxBillId!=="102"){
+  const db=new DatabaseSyncRef(filename);
+  db.prepare("UPDATE okx_demo_incremental_refresh_state SET target_high_water_bill_id=?,cycle_max_bill_id=? WHERE stream_key=?")
+    .run(cycleMaxBillId,cycleMaxBillId,streamKey);
+  db.close();
+ }
  const expectedState=ledger.getIncrementalRefreshState(streamKey);
  const ticketId="recovery-ticket-0001";
  ledger.createHistoryRecoveryApprovalTicket({authority:recoveryAuthority,ticketId,payloadFingerprint:fingerprint,
   expectedState,approvalIdempotencyKey:"recovery-approval-0001",createdAt:20,expiresAt:1000});
  ledger.approveHistoryRecoveryTicket({authority:recoveryAuthority,ticketId,payloadFingerprint:fingerprint,principal,
   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvalIdempotencyKey:"recovery-approval-0001",approvedAt:30});
- const records=[fill("102"),fill("101")];
  const events=records.map(normalizeOkxDemoFill);
  const commit=()=>ledger.commitApprovedHistoryRecovery({authority:recoveryAuthority,ticketId,payloadFingerprint:fingerprint,
   approvalIdempotencyKey:"recovery-approval-0001",principal,expectedState,records,events,
   accountScope:"demo-account-scope-01",evidenceSha256:"b".repeat(64),
   attestationId:"recovery-attestation-0001",fromBillIdExclusive:"100",
-  toBillIdInclusive:"102",committedAt:40});
+  toBillIdInclusive:cycleMaxBillId,committedAt:40});
  return {directory,ledger,expectedState,records,events,commit,setLedgerNow(value){ledgerNow=value;},recoveryAuthority,close(){ledger.close();rmSync(directory,{recursive:true,force:true});}};
 }
 
@@ -69,7 +74,36 @@ test("replay with the same idempotency key returns the committed attestation wit
   const first=f.commit(),second=f.commit();
   assert.equal(second.duplicate,true);
   assert.equal(second.attestationId,first.attestationId);
+  assert.equal(second.streamKey,streamKey);
+  assert.equal(second.recoveredRows,first.recoveredRows);
+  assert.equal(second.evidenceRows,first.evidenceRows);
+  assert.equal(second.reviewerSubject,principal.subject);
+  assert.equal(second.committedAt,40);
   assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,3);
+ }finally{f.close();}
+});
+
+
+test("fill recovery counts newly appended events above and below the persisted cursor",()=>{
+ const f=fixture({cycleMaxBillId:"103",records:[fill("103"),fill("102"),fill("101")]});
+ try{
+  const result=f.commit();
+  assert.equal(result.recoveredRows,2);
+  assert.equal(result.evidenceRows,3);
+  assert.equal(f.ledger.getIncrementalRefreshState(streamKey).rowsCommitted,3);
+  assert.equal(f.ledger.getIncrementalRefreshAudit(streamKey).at(-1).pageRows,2);
+  assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).length,4);
+ }finally{f.close();}
+});
+
+test("legacy attestations without exact recovered row counts fail closed on idempotent replay",()=>{
+ const f=fixture();try{
+  f.commit();
+  const db=new DatabaseSyncRef(f.directory+"/ledger.sqlite");
+  db.prepare("UPDATE demo_history_recovery_attestations SET recovered_rows=NULL WHERE idempotency_key=?")
+    .run("recovery-approval-0001");
+  db.close();
+  assert.throws(()=>f.commit(),/RECOVERY_REPLAY_LEGACY_COUNTS_UNAVAILABLE/);
  }finally{f.close();}
 });
 
