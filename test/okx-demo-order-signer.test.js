@@ -39,8 +39,10 @@ const validationFor = (value, instrumentMetadata=instrument, maxNotionalUsdt=25)
   },
   instrument:instrumentMetadata,positionMode:"net_mode",maxNotionalUsdt
 });
+const signingAuthority = Object.freeze({});
 const config = {
   mode: "demo",
+  signingAuthority,
   writeEnabled: true,
   apiKey: "demo-api-key",
   secretKey: "demo-secret-key",
