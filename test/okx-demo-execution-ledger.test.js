@@ -41,7 +41,7 @@ async function prepared(ledger, values={}) {
 }
 
 test("persists immutable Demo intent, approval, and one-time submission claim",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   assert.equal(result.state,S.AWAITING_APPROVAL);
@@ -58,7 +58,7 @@ test("persists immutable Demo intent, approval, and one-time submission claim",a
 });
 
 test("reserves aggregate exposure and instrument slots before approval",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   await prepared(ledger,{intentId:"first",notionalUsdt:30,clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
   await assert.rejects(()=>prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:25,clientOrderId:"cl-b",algoClientOrderId:"algo-b"}),/AGGREGATE_EXPOSURE_LIMIT/);
@@ -67,7 +67,7 @@ test("reserves aggregate exposure and instrument slots before approval",async()=
 });
 
 test("submission claim rechecks aggregate positions plus other active reservations atomically",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger,{intentId:"first",notionalUsdt:20,clientOrderId:"cl-a",algoClientOrderId:"algo-a"});
   const other=await prepared(ledger,{intentId:"second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:20,clientOrderId:"cl-b",algoClientOrderId:"algo-b"});
@@ -79,7 +79,7 @@ test("submission claim rechecks aggregate positions plus other active reservatio
 });
 
 test("stale observations, fingerprint mismatch, and expiry fail closed",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   assert.throws(()=>ledger.approveIntent({intentId:"intent-1",fingerprint:"0".repeat(64),confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now}),/APPROVAL_FINGERPRINT_OR_PHRASE_MISMATCH/);
@@ -91,7 +91,7 @@ test("stale observations, fingerprint mismatch, and expiry fail closed",async()=
 
 
 test("submission rejection cannot release reservation without read-only exchange reconciliation",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -103,7 +103,7 @@ test("submission rejection cannot release reservation without read-only exchange
 });
 
 test("position reconciliation cannot use a snapshot taken before the fill observation",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -119,7 +119,7 @@ test("position reconciliation cannot use a snapshot taken before the fill observ
 });
 
 test("acknowledged unfilled parent does not freeze merely because attached TP/SL is pending",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -137,7 +137,7 @@ test("acknowledged unfilled parent does not freeze merely because attached TP/SL
 });
 
 test("unprotected partial fill freezes the whole scope until terminal position and protection reconciliation",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -167,7 +167,7 @@ test("unprotected partial fill freezes the whole scope until terminal position a
 
 
 test("moves reconciled filled exposure out of the pending-order reservation exactly once",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -190,7 +190,7 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
 
 
 test("fill observed before position snapshot remains fully reserved and is not undercounted",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -218,7 +218,7 @@ test("fill observed before position snapshot remains fully reserved and is not u
 });
 
 test("terminal canceled partial fill remains reserved until position snapshot includes it",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger,{notionalUsdt:20});
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -241,7 +241,7 @@ test("terminal canceled partial fill remains reserved until position snapshot in
 });
 
 test("expired pending approvals transition terminal and release their reservation",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const first=proposal("BTC-USDT-SWAP",20,"cl-expired","algo-expired");
   await ledger.createIntent({intentId:"expired-intent",proposal:first,riskDecision:risk(),now,expiresAt:now+1000});
@@ -270,7 +270,7 @@ test("reviewer approval and rejection require the trusted authentication capabil
 });
 
 test("human rejection atomically releases a pending reservation",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger,{notionalUsdt:40});
   const rejected=ledger.rejectIntent({intentId:"intent-1",fingerprint:result.fingerprint,
@@ -285,7 +285,7 @@ test("human rejection atomically releases a pending reservation",async()=>{
 });
 
 test("submission cannot loosen the risk policy after approval",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -315,7 +315,7 @@ test("any approved risk-policy field change invalidates the one-time approval",a
 });
 
 test("rejects stale position snapshots and regressing cumulative fills",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -344,7 +344,7 @@ test("rejects stale position snapshots and regressing cumulative fills",async()=
 
 
 test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only reconciliation",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -361,7 +361,7 @@ test("recovers a crashed SUBMITTING intent as UNKNOWN and schedules read-only re
 });
 
 test("expired approvals are excluded from reconciliation and release reservations",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   await prepared(ledger,{notionalUsdt:40});
   assert.deepEqual(ledger.listReconciliationCandidates({now:now+60000}),[]);
@@ -373,7 +373,7 @@ test("expired approvals are excluded from reconciliation and release reservation
 
 
 test("unresolved order lookups persist a retry deadline for the Durable Object alarm",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   const {result}=await prepared(ledger);
   ledger.approveIntent({intentId:"intent-1",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE intent-1",reviewer:"reviewer",authority,now});
@@ -390,7 +390,7 @@ test("unresolved order lookups persist a retry deadline for the Durable Object a
 });
 
 test("append-only event history rejects update and delete",async()=>{
- const {db,ledger}=fixture();
+ const {db,ledger,authority}=fixture();
  try {
   await prepared(ledger);
   assert.throws(()=>db.prepare("UPDATE okx_demo_execution_events SET event_type='CORRUPTED'").run(),/append-only/);
