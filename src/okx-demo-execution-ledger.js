@@ -83,14 +83,16 @@ async function sha256Hex(cryptoProvider, value) {
  * Instantiate one object per opaque Demo account/risk scope.
  */
 export class OkxDemoExecutionLedger {
-  constructor(ctx, { scopeId, cryptoProvider = globalThis.crypto, clock = () => Date.now() } = {}) {
+  constructor(ctx, { scopeId, cryptoProvider = globalThis.crypto, clock = () => Date.now(), approvalAuthority } = {}) {
     if (!ctx?.storage?.sql?.exec || typeof ctx.storage.transactionSync !== "function") fail("DO_SQLITE_TRANSACTION_SYNC_REQUIRED");
     if (!text(scopeId) || scopeId.length > 128) fail("INVALID_EXECUTION_SCOPE");
     if (typeof clock !== "function") fail("INVALID_LEDGER_CLOCK");
+    if (!approvalAuthority || typeof approvalAuthority !== "object") fail("APPROVAL_AUTHORITY_REQUIRED");
     this.ctx = ctx;
     this.scopeId = scopeId;
     this.cryptoProvider = cryptoProvider;
     this.clock = clock;
+    this.approvalAuthority = approvalAuthority;
     const sql = ctx.storage.sql;
     const schema = [
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER)",
@@ -246,7 +248,8 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  approveIntent({ intentId, fingerprint, confirmationPhrase, reviewer, now = this.clock() } = {}) {
+  approveIntent({ intentId, fingerprint, confirmationPhrase, reviewer, authority, now = this.clock() } = {}) {
+    if (authority !== this.approvalAuthority) fail("APPROVAL_AUTHORITY_REQUIRED");
     if (!text(intentId) || !text(reviewer) || !integer(now) || !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_APPROVAL_REQUEST");
     return this.#tx(sql => {
       this.#expireDue(sql, now);
@@ -263,7 +266,8 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  rejectIntent({ intentId, fingerprint, confirmationPhrase, reviewer, now = this.clock() } = {}) {
+  rejectIntent({ intentId, fingerprint, confirmationPhrase, reviewer, authority, now = this.clock() } = {}) {
+    if (authority !== this.approvalAuthority) fail("APPROVAL_AUTHORITY_REQUIRED");
     if (!text(intentId) || !text(reviewer) || !integer(now) ||
         !/^[a-f0-9]{64}$/.test(fingerprint || "")) fail("INVALID_REJECTION_REQUEST");
     return this.#tx(sql => {
