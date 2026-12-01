@@ -349,7 +349,6 @@ export class OkxDemoExecutionLedger {
         observation.parentTerminal === true &&
         observation.positionReconciled === true && reconciledFilledUnits === cumulativeUnits &&
         (positionNotional === 0 || observation.protectionVerified === true);
-      const terminalFlatReconciled = observation.parentTerminal === true && observation.positionReconciled === true && positionUnits === 0;
       const unreflectedUnits = Math.max(0, cumulativeUnits - reconciledFilledUnits);
       const reservation = (remainingUnits + unreflectedUnits) / 100000000;
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=? WHERE intent_id=?",
