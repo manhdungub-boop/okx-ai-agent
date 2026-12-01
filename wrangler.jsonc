@@ -10,6 +10,10 @@
       {
         "name": "OKX_DEMO_LEDGER",
         "class_name": "OkxDemoSnapshotLedger"
+      },
+      {
+        "name": "OKX_DEMO_EXECUTION_LEDGER",
+        "class_name": "OkxDemoExecutionLedger"
       }
     ]
   },
@@ -18,6 +22,12 @@
       "tag": "v1",
       "new_sqlite_classes": [
         "OkxDemoSnapshotLedger"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "OkxDemoExecutionLedger"
       ]
     }
   ],
