@@ -174,9 +174,11 @@ export function createOkxDemoOrderReconciler({
       };
       const recorded=await ledger.recordReconciliation({intentId,observation,now});
       return Object.freeze({status:"RECONCILED",intentId,...recorded});
-    } catch {
+    } catch (error) {
       await ledger.freezeScope({intentId,reason:"RECONCILIATION_FAILED",now:clock()});
-      return Object.freeze({status:"ATTENTION_REQUIRED",intentId,scopeFrozen:true});
+      const code = typeof error?.message === "string" && /^[A-Z0-9_]{1,64}$/.test(error.message)
+        ? error.message : "RECONCILIATION_FAILED";
+      return Object.freeze({status:"ATTENTION_REQUIRED",intentId,scopeFrozen:true,reason:code});
     }
   }
   return Object.freeze({mode:"demo",readOnly:true,reconcileIntent});
