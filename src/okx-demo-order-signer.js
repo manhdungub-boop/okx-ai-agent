@@ -71,6 +71,7 @@ function toBase64(bytes) {
  */
 export function createOkxDemoOrderSigner({
   mode, writeEnabled, apiKey, secretKey, passphrase, signingAuthority, trustedPolicy,
+  trustedMarketSnapshotProvider,
   cryptoProvider = globalThis.crypto,
   clock = () => Date.now()
 } = {}) {
@@ -78,14 +79,17 @@ export function createOkxDemoOrderSigner({
   if (!signingAuthority || typeof signingAuthority !== "object") fail("SIGNING_AUTHORITY_REQUIRED");
   if (!trustedPolicy || !trustedPolicy.instrument || typeof trustedPolicy.instrument !== "object" ||
       !["net_mode","long_short_mode"].includes(trustedPolicy.positionMode) ||
-      !(typeof trustedPolicy.maxNotionalUsdt === "string" || typeof trustedPolicy.maxNotionalUsdt === "number")) {
+      !(typeof trustedPolicy.maxNotionalUsdt === "string" || typeof trustedPolicy.maxNotionalUsdt === "number") ||
+      !Number.isSafeInteger(trustedPolicy.maxMarketDataAgeMs) || trustedPolicy.maxMarketDataAgeMs < 1 ||
+      trustedPolicy.maxMarketDataAgeMs > 60000 || typeof trustedMarketSnapshotProvider !== "function") {
     fail("TRUSTED_SIGNER_POLICY_REQUIRED");
   }
   // Snapshot policy at signer construction. Per-order callers cannot replace
-  // instrument metadata, position mode, or the configured notional ceiling.
+  // instrument metadata, position mode, the notional ceiling, or the market source.
   const trustedInstrument = Object.freeze(structuredClone(trustedPolicy.instrument));
   const trustedPositionMode = trustedPolicy.positionMode;
   const trustedMaxNotionalUsdt = trustedPolicy.maxNotionalUsdt;
+  const trustedMaxMarketDataAgeMs = trustedPolicy.maxMarketDataAgeMs;
   if (writeEnabled !== true) fail("DEMO_ORDER_WRITES_DISABLED");
   if (!nonempty(apiKey) || !nonempty(secretKey) || !nonempty(passphrase)) {
     fail("OKX_DEMO_CREDENTIALS_REQUIRED");
@@ -104,13 +108,31 @@ export function createOkxDemoOrderSigner({
     if (!proposal || typeof proposal !== "object") {
       fail("OKX_DEMO_BUILDER_CONTEXT_REQUIRED");
     }
+    if (proposal.instrumentId !== trustedInstrument.instrumentId) {
+      fail("TRUSTED_INSTRUMENT_MISMATCH");
+    }
+    const marketSnapshot = await trustedMarketSnapshotProvider(trustedInstrument.instrumentId);
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_CLOCK");
+    if (!marketSnapshot || marketSnapshot.source !== "OKX_PUBLIC_REST" ||
+        marketSnapshot.authenticated !== false ||
+        marketSnapshot.instrumentId !== trustedInstrument.instrumentId ||
+        !Number.isFinite(marketSnapshot.markPrice) || marketSnapshot.markPrice <= 0 ||
+        !Number.isSafeInteger(marketSnapshot.marketDataTimestamp) ||
+        marketSnapshot.marketDataTimestamp > now ||
+        now - marketSnapshot.marketDataTimestamp > trustedMaxMarketDataAgeMs) {
+      fail("FRESH_PUBLIC_MARKET_SNAPSHOT_REQUIRED");
+    }
+    const trustedProposal = {
+      ...proposal,
+      markPrice:String(marketSnapshot.markPrice),
+      marketDataTimestamp:marketSnapshot.marketDataTimestamp
+    };
     const rebuilt = prepareOkxDemoSwapLimitOrder({
-      mode:"demo",positionMode:trustedPositionMode,proposal,
+      mode:"demo",positionMode:trustedPositionMode,proposal:trustedProposal,
       instrument:trustedInstrument,maxNotionalUsdt:trustedMaxNotionalUsdt
     });
     if (JSON.stringify(rebuilt.body) !== body) fail("OKX_DEMO_ORDER_BUILDER_MISMATCH");
-    const now = clock();
-    if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_CLOCK");
     const timestamp = new Date(now).toISOString();
     const prehash = timestamp + "POST" + ORDER_PATH + body;
     const key = await cryptoProvider.subtle.importKey(
