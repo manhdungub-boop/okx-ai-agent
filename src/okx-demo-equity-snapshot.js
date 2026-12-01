@@ -6,14 +6,14 @@ function fail(code) { throw new Error(code); }
  * position-risk response. It never substitutes USD totalEq for USDT eq.
  */
 export async function syncOkxDemoEquitySnapshot({
-  mode, accountClient, ledger, clock = () => Date.now()
+  mode, accountClient, ledger, clock = () => Date.now(), maxExchangeSnapshotAgeMs = 30000
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!accountClient || typeof accountClient.getAccountPositionRisk !== "function" ||
       !ledger || typeof ledger.appendEquitySnapshot !== "function") {
     fail("EQUITY_SNAPSHOT_DEPENDENCIES_REQUIRED");
   }
-  if (typeof clock !== "function") {
+  if (typeof clock !== "function" || !Number.isSafeInteger(maxExchangeSnapshotAgeMs) || maxExchangeSnapshotAgeMs < 1) {
     fail("INVALID_EQUITY_SNAPSHOT_CONFIGURATION");
   }
   const requestedAt = clock();
@@ -32,7 +32,7 @@ export async function syncOkxDemoEquitySnapshot({
   }
   const accountSnapshotTimestamp = Number(snapshot.ts);
   if (!Number.isSafeInteger(accountSnapshotTimestamp) || accountSnapshotTimestamp <= 0 ||
-      accountSnapshotTimestamp > observedAt) fail("EQUITY_SNAPSHOT_TIMESTAMP_INVALID");
+      accountSnapshotTimestamp > observedAt) fail("EQUITY_SNAPSHOT_TIMESTAMP_INVALID");\n  if (observedAt - accountSnapshotTimestamp > maxExchangeSnapshotAgeMs) fail("EQUITY_SNAPSHOT_EXCHANGE_DATA_STALE");
   const rows = snapshot.balData.filter(row => row && row.ccy === "USDT");
   if (rows.length !== 1 || typeof rows[0].eq !== "string" || !rows[0].eq.trim()) {
     fail("USDT_EQUITY_MISSING_OR_AMBIGUOUS");
