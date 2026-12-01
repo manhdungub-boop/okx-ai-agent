@@ -167,6 +167,38 @@ test("reviewer allowlist is rechecked when an existing session is resolved and t
  db.close();
 });
 
+test("reviewer session touch uses the DO clock and cannot revive an idle-expired session",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-touch-clock",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
+ const secret="b".repeat(43),hash=await sessionHash(secret),created=Date.now();
+ await instance.createReviewerSession({sessionHash:hash,subject:"reviewer-a",createdAt:created,now:created,
+  absoluteExpiresAt:created+60000,idleExpiresAt:created+20});
+ await new Promise(resolve=>setTimeout(resolve,30));
+ const touched=await instance.touchReviewerSession({sessionHash:hash,now:created,idleExpiresAt:created+30000});
+ assert.equal(touched,null);
+ db.close();
+});
+
+test("concurrent reviewer session touches never shorten the stored idle deadline",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-touch-monotonic",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
+ const secret="c".repeat(43),hash=await sessionHash(secret),now=Date.now();
+ await instance.createReviewerSession({sessionHash:hash,subject:"reviewer-a",createdAt:now,now,
+  absoluteExpiresAt:now+120000,idleExpiresAt:now+1000});
+ const [first,second]=await Promise.all([
+  instance.touchReviewerSession({sessionHash:hash,now,idleExpiresAt:now+10000}),
+  instance.touchReviewerSession({sessionHash:hash,now:now+1,idleExpiresAt:now+20000})
+ ]);
+ const stored=db.prepare("SELECT idle_expires_at FROM okx_demo_reviewer_sessions WHERE session_hash=?").get(hash);
+ assert.ok(stored.idle_expires_at>=Math.max(first.idleExpiresAt,second.idleExpiresAt));
+ assert.ok(stored.idle_expires_at<=now+120000);
+ db.close();
+});
+
 test("bounded storage maintenance prunes expired OAuth transactions and absolute-expired sessions only",async()=>{
  const db=new DatabaseSync(":memory:");
  const ctx={storage:sqliteStorage(db)};
