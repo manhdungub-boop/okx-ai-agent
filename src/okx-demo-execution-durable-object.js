@@ -113,7 +113,22 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         idle_expires_at INTEGER NOT NULL,
         revoked_at INTEGER
       )`);
-      return storage.transactionSync(() => callback(storage.sql));
+      storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_okx_demo_oauth_transactions_expires_at ON okx_demo_oauth_transactions(expires_at)");
+      storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_okx_demo_reviewer_sessions_absolute_expires_at ON okx_demo_reviewer_sessions(absolute_expires_at)");
+      return storage.transactionSync(() => {
+        const now = Date.now();
+        // Bound cleanup work on every storage transaction; never prune a live transaction
+        // or a session before its absolute expiry (idle expiry alone is not sufficient).
+        storage.sql.exec(
+          "DELETE FROM okx_demo_oauth_transactions WHERE rowid IN (SELECT rowid FROM okx_demo_oauth_transactions WHERE expires_at <= ? ORDER BY expires_at LIMIT 100)",
+          now
+        );
+        storage.sql.exec(
+          "DELETE FROM okx_demo_reviewer_sessions WHERE rowid IN (SELECT rowid FROM okx_demo_reviewer_sessions WHERE absolute_expires_at <= ? ORDER BY absolute_expires_at LIMIT 100)",
+          now
+        );
+        return callback(storage.sql);
+      });
     }
     async createOAuthTransaction(input) {
       const value = input && typeof input === "object" ? input : {};
@@ -201,8 +216,8 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
           sessionHash
         ).toArray()[0];
-        if (!record || record.revoked_at !== null || now >= record.idle_expires_at ||
-            now >= record.absolute_expires_at) return null;
+        if (!record || record.revoked_at !== null || !this.#allowedReviewerSubjects.has(record.subject) ||
+            now >= record.idle_expires_at || now >= record.absolute_expires_at) return null;
         return {
           subject: record.subject,
           createdAt: record.created_at,
@@ -223,8 +238,8 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
           sessionHash
         ).toArray()[0];
-        if (!record || record.revoked_at !== null || now >= record.idle_expires_at ||
-            now >= record.absolute_expires_at) return null;
+        if (!record || record.revoked_at !== null || !this.#allowedReviewerSubjects.has(record.subject) ||
+            now >= record.idle_expires_at || now >= record.absolute_expires_at) return null;
         const nextIdleExpiresAt = Math.min(idleExpiresAt, record.absolute_expires_at);
         if (nextIdleExpiresAt <= now) return null;
         sql.exec(
