@@ -85,6 +85,43 @@ test("service prepares evidence-bound ticket, requires verified reviewer, then c
  }finally{f.close();}
 });
 
+test("concurrent exact recovery retry returns persisted receipt after the gap closes",async()=>{
+ const f=fixture();try{
+  const ticket=f.service.prepare({manifest,evidenceBytes});
+  await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const first=await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const original=f.ledger.getHistoryRecoveryAttestationByIdempotencyKey.bind(f.ledger);
+  let calls=0;
+  f.ledger.getHistoryRecoveryAttestationByIdempotencyKey=(key)=>{
+   calls++;
+   return calls===1?null:original(key);
+  };
+  const retry=await f.service.recover({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(calls,2);
+  assert.equal(retry.duplicate,true);
+  assert.equal(retry.attestationId,first.attestationId);
+ }finally{f.close();}
+});
+
+test("exact approval replay remains available for a second approved ticket after another ticket closes the gap",async()=>{
+ const f=fixture();try{
+  const first=f.service.prepare({manifest,evidenceBytes});
+  const second=f.service.prepare({manifest,evidenceBytes});
+  for(const ticket of [first,second]) await f.service.approve({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer",
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  await f.service.recover({ticketId:first.ticketId,approvalIdempotencyKey:first.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer"});
+  const replay=await f.service.approve({ticketId:second.ticketId,approvalIdempotencyKey:second.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  assert.equal(replay.duplicate,true);
+  assert.equal(replay.approved,true);
+ }finally{f.close();}
+});
+
 test("recover uses a private evidence snapshot across reviewer authentication",async()=>{
  let mutableManifest=structuredClone(manifest);
  let mutableBytes=Buffer.from(evidenceBytes);
