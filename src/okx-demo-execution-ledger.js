@@ -132,7 +132,22 @@ export class OkxDemoExecutionLedger {
     if (canonical.mode !== "demo" || canonical.product !== "SWAP" || canonical.marginMode !== "isolated" ||
         canonical.orderType !== "limit" || canonical.accountScopeId !== this.scopeId ||
         !text(canonical.instrumentId) || !text(canonical.clientOrderId) ||
-        !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt)) fail("INVALID_DEMO_PROPOSAL");
+        !text(canonical.algoClientOrderId) || !positive(canonical.notionalUsdt) ||
+        !["long","short"].includes(canonical.direction) || !text(canonical.orderBodyJson)) fail("INVALID_DEMO_PROPOSAL");
+    let orderBody;
+    try { orderBody = JSON.parse(canonical.orderBodyJson); } catch { fail("INVALID_APPROVED_ORDER_BODY"); }
+    if (!orderBody || typeof orderBody !== "object" || Array.isArray(orderBody) ||
+        JSON.stringify(orderBody) !== canonical.orderBodyJson ||
+        orderBody.instId !== canonical.instrumentId || orderBody.tdMode !== "isolated" ||
+        orderBody.ordType !== "limit" || orderBody.clOrdId !== canonical.clientOrderId ||
+        orderBody.px !== canonical.px || orderBody.sz !== canonical.sz ||
+        orderBody.side !== (canonical.direction === "long" ? "buy" : "sell") ||
+        !Array.isArray(orderBody.attachAlgoOrds) || orderBody.attachAlgoOrds.length !== 1) fail("INVALID_APPROVED_ORDER_BODY");
+    const approvedAlgo = orderBody.attachAlgoOrds[0];
+    if (!approvedAlgo || approvedAlgo.attachAlgoClOrdId !== canonical.algoClientOrderId ||
+        approvedAlgo.tpTriggerPx !== canonical.tpTriggerPx || approvedAlgo.slTriggerPx !== canonical.slTriggerPx ||
+        approvedAlgo.tpTriggerPxType !== "mark" || approvedAlgo.slTriggerPxType !== "mark" ||
+        approvedAlgo.tpOrdPx !== "-1" || approvedAlgo.slOrdPx !== "-1") fail("INVALID_APPROVED_ORDER_PROTECTION");
     const proposalJson = JSON.stringify(canonical);
     const policy = canonicalize(riskDecision.policy), snapshot = canonicalize(riskDecision.snapshot);
     const riskMetrics = canonicalize(riskDecision.metrics ?? null);
