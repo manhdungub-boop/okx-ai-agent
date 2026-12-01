@@ -700,7 +700,7 @@ export class OkxDemoExecutionLedger {
     const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
     if(!match||!integer(committedAt)) fail("INVALID_IMPORT_BASELINE_BACKFILL");
     return this.#tx(sql=>{
-      const checkpoint=rows(sql.exec("SELECT complete,baseline_high_water_bill_id FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+      const checkpoint=rows(sql.exec("SELECT complete,cursor_bill_id,baseline_high_water_bill_id FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(!checkpoint||checkpoint.complete!==1) fail("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
       if(checkpoint.baseline_high_water_bill_id) return Object.freeze({streamKey,baselineHighWaterBillId:checkpoint.baseline_high_water_bill_id,backfilled:false});
       // The original scan completed down to cursorBillId. Replaying from that
