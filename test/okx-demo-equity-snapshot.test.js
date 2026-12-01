@@ -9,21 +9,30 @@ const response=(overrides={})=>({
 });
 
 test("records a fresh observation while retaining OKX account-update timestamp separately",async()=>{
-  let event;
+  let event,baseline;
   const result=await syncOkxDemoEquitySnapshot({
     mode:"demo",accountClient:{getAccountPositionRisk:async()=>response({totalEq:"999999"})},
-    ledger:{appendEquitySnapshot:value=>{event=value;return {appended:true};}},
+    ledger:{
+      getInitialEquityBaseline:()=>null,
+      recordInitialEquityBaseline:value=>{baseline=value;return {appended:true};},
+      appendEquitySnapshot:value=>{event=value;return {appended:true};}
+    },
     clock:()=>now
   });
   assert.deepEqual(result,{appended:true});
   assert.equal(event.equityUsdt,48.5);
   assert.equal(event.occurredAt,now);
   assert.equal(event.source,"okx_demo_account_position_risk");
-  assert.equal(event.sourceRef,String(now-1000));
+  assert.equal(event.sourceRef,String(now-1000)+":"+String(now));
   assert.equal(event.details.accountSnapshotTimestamp,now-1000);
   assert.equal(event.details.observedAt,now);
   assert.equal(event.details.accountingField,"balData.USDT.eq");
   assert.equal(event.details.totalEqIgnored,true);
+  assert.equal(baseline.baselineId,`okx_demo_equity_baseline:${now-1000}`);
+  assert.equal(baseline.occurredAt,now-1000);
+  assert.equal(baseline.equityUsdt,48.5);
+  assert.equal(baseline.source,"OKX_DEMO_PRIVATE_REST");
+  assert.equal(baseline.sourceRef,String(now-1000));
 });
 
 test("fails closed for Live, untrusted, future-dated and malformed account snapshots",async()=>{
@@ -53,4 +62,16 @@ test("requires a durable equity ledger and valid clock configuration",async()=>{
     mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},
     ledger:{appendEquitySnapshot(){}},clock:()=>Number.NaN
   }),/INVALID_EQUITY_SNAPSHOT_CLOCK/);
+});
+
+
+test("same exchange timestamp creates distinct receipt observations",async()=>{
+  const events=[];
+  const ledger={appendEquitySnapshot:value=>{events.push(value);return {appended:true};}};
+  let tick=0;
+  const clock=()=>now+(++tick);
+  await syncOkxDemoEquitySnapshot({mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},ledger,clock});
+  await syncOkxDemoEquitySnapshot({mode:"demo",accountClient:{getAccountPositionRisk:async()=>response()},ledger,clock});
+  assert.notEqual(events[0].sourceRef,events[1].sourceRef);
+  assert.equal(events[0].details.accountSnapshotTimestamp,events[1].details.accountSnapshotTimestamp);
 });

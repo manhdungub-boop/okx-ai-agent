@@ -49,7 +49,7 @@ export async function syncOkxDemoPnlHistory({
 
     for (const instId of INSTRUMENTS) {
       const streamKey = `${config.streamPrefix}:${instId}`;
-      let checkpoint = ledger.getImportCheckpoint(streamKey);
+      let checkpoint = await ledger.getImportCheckpoint(streamKey);
       if (checkpoint?.complete) {
         results.push({ streamKey, skipped: true, reason: "ALREADY_COMPLETE" });
         continue;
@@ -59,7 +59,7 @@ export async function syncOkxDemoPnlHistory({
       let appendedThisRun = 0;
       let duplicatesThisRun = 0;
       while (pagesThisRun < maxPagesPerStream) {
-        checkpoint = ledger.getImportCheckpoint(streamKey);
+        checkpoint = await ledger.getImportCheckpoint(streamKey);
         if (checkpoint?.complete) break;
         const after = checkpoint?.cursorBillId ?? undefined;
         let taggedPage;
@@ -85,7 +85,7 @@ export async function syncOkxDemoPnlHistory({
         const pageEnvelope = Object.freeze({
           source: SOURCE, mode: "demo", readOnly: true, data: importRows
         });
-        const committed = commitOkxDemoPnlImportPage({
+        const committed = await commitOkxDemoPnlImportPage({
           streamKey, page: pageEnvelope, ledger,
           cursorBillId, complete, committedAt: clock()
         });
@@ -96,7 +96,7 @@ export async function syncOkxDemoPnlHistory({
         if (!pageResult.nextAfter) fail("IMPORT_CURSOR_MISSING");
       }
 
-      const finalCheckpoint = ledger.getImportCheckpoint(streamKey);
+      const finalCheckpoint = await ledger.getImportCheckpoint(streamKey);
       results.push(Object.freeze({
         streamKey, pagesThisRun, appendedThisRun, duplicatesThisRun,
         complete: finalCheckpoint?.complete === true,

@@ -8,7 +8,13 @@ export function createStrategyRiskMetricsProvider({ledger,getRiskWindow}={}){
  return async function getStrategyRiskMetrics(){
   const window=await getRiskWindow();
   if(!window||typeof window!=="object")throw new Error("RISK_WINDOW_INVALID");
-  const metrics=ledger.getRiskMetrics(window);
+  const metrics=await ledger.getRiskMetrics(window);
+  if(!metrics||typeof metrics!=="object"||metrics.readOnly!==true||
+      !["SQLITE_STRATEGY_LEDGER","OKX_DEMO_DURABLE_STRATEGY_LEDGER"].includes(metrics.source)||
+      typeof metrics.currentEquityUsdt!=="number"||!Number.isFinite(metrics.currentEquityUsdt)||metrics.currentEquityUsdt<=0||
+      !Number.isSafeInteger(metrics.equitySnapshotAt)||metrics.equitySnapshotAt<=0) {
+   throw new Error("STRATEGY_RISK_METRICS_INVALID");
+  }
   for(const key of ["dailyRealizedLossUsdt","weeklyRealizedLossUsdt","strategyDrawdownUsdt"]){
    if(typeof metrics[key]!=="number"||!Number.isFinite(metrics[key])||metrics[key]<0)throw new Error("STRATEGY_RISK_METRICS_INVALID");
   }

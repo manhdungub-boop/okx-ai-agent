@@ -14,6 +14,21 @@ test("uses explicit trusted calendar boundaries and returns only validated risk 
  assert.equal(result.strategyDrawdownUsdt,1.2);
  assert.equal(result.source,"SQLITE_STRATEGY_LEDGER");
 });
+
+test("awaits asynchronous Durable Object RPC risk metrics and rejects untrusted results",async()=>{
+ const durableMetrics={...metrics,source:"OKX_DEMO_DURABLE_STRATEGY_LEDGER"};
+ const provider=createStrategyRiskMetricsProvider({
+  ledger:{getRiskMetrics:async()=>durableMetrics},
+  getRiskWindow:async()=>({now:2000,maxSnapshotAgeMs:30000})
+ });
+ const result=await provider();
+ assert.equal(result.source,"OKX_DEMO_DURABLE_STRATEGY_LEDGER");
+ await assert.rejects(()=>createStrategyRiskMetricsProvider({
+  ledger:{getRiskMetrics:async()=>({...durableMetrics,readOnly:false})},
+  getRiskWindow:async()=>({now:2000,maxSnapshotAgeMs:30000})
+ })(),/STRATEGY_RISK_METRICS_INVALID/);
+});
+
 test("requires a ledger and explicit trusted risk-window provider",()=>{
  assert.throws(()=>createStrategyRiskMetricsProvider({getRiskWindow:()=>({})}),/STRATEGY_LEDGER_REQUIRED/);
  assert.throws(()=>createStrategyRiskMetricsProvider({ledger:{getRiskMetrics:()=>metrics}}),/TRUSTED_RISK_WINDOW_PROVIDER_REQUIRED/);

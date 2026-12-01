@@ -20,9 +20,31 @@ function allowedGetPath(value) {
     (value.startsWith(algoPrefix) &&
       /^[A-Za-z0-9]{1,32}$/.test(value.slice(algoPrefix.length))) ||
     (value.startsWith(leveragePrefix) &&
-      /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&mgnMode=isolated$/.test(value.slice(leveragePrefix.length)));
+      /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&mgnMode=isolated$/.test(value.slice(leveragePrefix.length))) ||
+    allowedHistoryPath(value,"/api/v5/trade/fills-history", {instType:"SWAP"}) &&
+      (new URLSearchParams(value.slice(value.indexOf("?")+1)).get("instId")==="BTC-USDT-SWAP" ||
+       new URLSearchParams(value.slice(value.indexOf("?")+1)).get("instId")==="ETH-USDT-SWAP") ||
+    allowedHistoryPath(value,"/api/v5/account/bills-archive", {instType:"SWAP",ccy:"USDT",mgnMode:"isolated",ctType:"linear",type:"8"}) &&
+      (new URLSearchParams(value.slice(value.indexOf("?")+1)).get("instId")==="BTC-USDT-SWAP" ||
+       new URLSearchParams(value.slice(value.indexOf("?")+1)).get("instId")==="ETH-USDT-SWAP");
 }
 function validSecret(value) { return typeof value === "string" && value.trim().length > 0; }
+function allowedHistoryPath(value,path,fixedKeys){
+  if(typeof value!=="string")return false;
+  const q=value.indexOf("?");
+  if(q<0||value.slice(0,q)!==path)return false;
+  const query=value.slice(q+1),params=new URLSearchParams(query);
+  if(!query||params.toString()!==query)return false;
+  const entries=[...params.entries()],seen=new Set();
+  for(const [key] of entries){if(seen.has(key))return false;seen.add(key);}
+  const allowed=new Set([...Object.keys(fixedKeys),"instId","limit","after"]);
+  if(entries.some(([key])=>!allowed.has(key)))return false;
+  for(const [key,expected] of Object.entries(fixedKeys))if(params.get(key)!==expected)return false;
+  const limit=params.get("limit");
+  if(!limit||!/^(?:[1-9]|[1-9][0-9]|100)$/.test(limit))return false;
+  const after=params.get("after");
+  return after===null||/^\d{1,24}$/.test(after);
+}
 
 function toBase64(bytes) {
   let binary = "";

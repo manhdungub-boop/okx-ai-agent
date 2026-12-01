@@ -40,12 +40,26 @@ export async function syncOkxDemoEquitySnapshot({
   const equityUsdt = Number(rows[0].eq);
   if (!Number.isFinite(equityUsdt) || equityUsdt <= 0) fail("USDT_EQUITY_INVALID");
 
+  const baselineSourceRef=String(accountSnapshotTimestamp);
+  const observationSourceRef=String(accountSnapshotTimestamp)+":"+String(observedAt);
+  const baselineMethods=typeof ledger.getInitialEquityBaseline==="function"&&
+    typeof ledger.recordInitialEquityBaseline==="function";
+  if((typeof ledger.getInitialEquityBaseline==="function")!==(typeof ledger.recordInitialEquityBaseline==="function")) {
+    fail("EQUITY_BASELINE_LEDGER_INCOMPLETE");
+  }
+  if(baselineMethods&&!await ledger.getInitialEquityBaseline()) {
+    await ledger.recordInitialEquityBaseline({
+      baselineId:`okx_demo_equity_baseline:${accountSnapshotTimestamp}`,
+      occurredAt:accountSnapshotTimestamp,equityUsdt,
+      source:"OKX_DEMO_PRIVATE_REST",sourceRef:baselineSourceRef
+    });
+  }
   return ledger.appendEquitySnapshot({
-    eventId: `okx_demo_equity:${observedAt}`,
+    eventId: "okx_demo_equity:"+observationSourceRef,
     occurredAt: observedAt,
     equityUsdt,
     source: "okx_demo_account_position_risk",
-    sourceRef: String(accountSnapshotTimestamp),
+    sourceRef:observationSourceRef,
     details: Object.freeze({
       currency: "USDT",
       accountSnapshotTimestamp,
