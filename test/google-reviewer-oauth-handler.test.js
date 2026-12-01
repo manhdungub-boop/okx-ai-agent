@@ -142,9 +142,9 @@ test("OAuth callback consumes the transaction, validates its nonce and creates a
   assert.ok(sessionCookie);
   assert.ok(csrfCookie);
   const cookies = callback.headers.get("set-cookie");
-  assert.match(cookies, /__Host-okx_reviewer_session=.*; Path=\\/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax/);
-  assert.match(cookies, /__Host-okx_reviewer_csrf=.*; Path=\\/; Max-Age=43200; Secure; SameSite=Strict/);
-  assert.match(cookies, /__Host-okx_oauth_tx=; Path=\\/; Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
+  assert.match(cookies, /__Host-okx_reviewer_session=.*; Path=\/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax/);
+  assert.match(cookies, /__Host-okx_reviewer_csrf=.*; Path=\/; Max-Age=43200; Secure; SameSite=Strict/);
+  assert.match(cookies, /__Host-okx_oauth_tx=; Path=\/; Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
   assert.doesNotMatch(cookies, /Domain=/i);
   assert.equal(callback.headers.get("cache-control"), "no-store, max-age=0");
   assert.equal([...ledger.sessions.values()][0].subject, "google-subject-123");
