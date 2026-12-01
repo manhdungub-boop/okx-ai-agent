@@ -1,5 +1,4 @@
 import { OkxDemoExecutionLedger as CoreLedger } from "./okx-demo-execution-ledger.js";
-import { createGoogleReviewerAuthenticator } from "./google-reviewer-authenticator.js";
 import { runOkxDemoExecutionMonitorCron } from "./okx-demo-execution-monitor-cron.js";
 import { getOkxDemoExecutionLedgerStub, okxDemoExecutionObjectName } from "./okx-demo-execution-ledger-binding.js";
 export { getOkxDemoExecutionLedgerStub, okxDemoExecutionObjectName } from "./okx-demo-execution-ledger-binding.js";
@@ -12,13 +11,13 @@ const validScope = value => typeof value === "string" && value.trim().length > 0
  * methods through a general-purpose proxy. The Worker coordinator must still
  * authenticate every request; this object independently verifies the Google OIDC ID token.
  */
-export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, GoogleAuthenticatorFactory = createGoogleReviewerAuthenticator) {
-  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof GoogleAuthenticatorFactory !== "function") {
+export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger) {
+  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function") {
     fail("INVALID_EXECUTION_DURABLE_OBJECT_CONFIGURATION");
   }
   return class OkxDemoExecutionLedgerRpc extends DurableObjectBase {
     #approvalAuthority;
-    #authenticateGoogle;
+    #allowedReviewerSubjects;
 
     constructor(ctx, env) {
       super(ctx, env);
@@ -28,14 +27,9 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       this.env = env;
       this.#approvalAuthority = Object.freeze({ capability: "trusted-reviewer-boundary" });
       const allowedSubjects = typeof env?.GOOGLE_REVIEWER_SUBJECTS === "string"
-        ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim())
+        ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim()).filter(Boolean)
         : [];
-      this.#authenticateGoogle = typeof env?.GOOGLE_OAUTH_CLIENT_ID === "string" && allowedSubjects.length
-        ? GoogleAuthenticatorFactory({
-            clientId:env.GOOGLE_OAUTH_CLIENT_ID,
-            allowedSubjects,fetchImpl:globalThis.fetch,cryptoProvider:globalThis.crypto
-          })
-        : null;
+      this.#allowedReviewerSubjects = new Set(allowedSubjects);
       this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority });
     }
     async #scheduleAlarm() {
@@ -66,30 +60,35 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       await this.#scheduleAlarm();
     }
     async createIntent(input) { return this.ledger.createIntent(input); }
-    async #verifiedReviewer(idToken) {
-      if (!this.#authenticateGoogle || typeof idToken !== "string" || !idToken.trim()) {
+    async #verifiedReviewer(sessionSecret) {
+      if (typeof sessionSecret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(sessionSecret)) {
         fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
-      const request = new Request("https://internal.invalid/okx-demo-approval", {
-        headers: { Authorization: "Bearer " + idToken }
-      });
-      const principal = await this.#authenticateGoogle(request);
-      if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
-          !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
+      try {
+        const digest = await globalThis.crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode("okx-google-reviewer-session:v1:" + sessionSecret)
+        );
+        const sessionHash = [...new Uint8Array(digest)]
+          .map(byte => byte.toString(16).padStart(2, "0")).join("");
+        const session = await this.resolveReviewerSession({ sessionHash, now: Date.now() });
+        if (!session || !this.#allowedReviewerSubjects.has(session.subject)) {
+          fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
+        }
+        return session.subject;
+      } catch {
         fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
-      return principal.subject;
     }
-    // The Durable Object independently verifies the pinned Google OIDC ID token.
-    // Caller-supplied reviewer fields are ignored; the private capability is injected only after verification.
+    // The Durable Object independently resolves the opaque session and derives the allowlisted subject.
     async approveIntent(input) {
-      const reviewer = await this.#verifiedReviewer(input?.idToken);
-      const { idToken, ...safeInput } = input;
+      const reviewer = await this.#verifiedReviewer(input?.sessionSecret);
+      const { sessionSecret, ...safeInput } = input;
       return this.ledger.approveIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
     async rejectIntent(input) {
-      const reviewer = await this.#verifiedReviewer(input?.idToken);
-      const { idToken, ...safeInput } = input;
+      const reviewer = await this.#verifiedReviewer(input?.sessionSecret);
+      const { sessionSecret, ...safeInput } = input;
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
     #storageTransaction(callback) {
@@ -172,6 +171,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const { sessionHash, subject, createdAt, absoluteExpiresAt, idleExpiresAt, now } = value;
       if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
           typeof subject !== "string" || !subject.trim() || subject.length > 256 ||
+          !this.#allowedReviewerSubjects.has(subject) ||
           !Number.isSafeInteger(createdAt) || !Number.isSafeInteger(now) || createdAt !== now ||
           !Number.isSafeInteger(absoluteExpiresAt) || absoluteExpiresAt <= now ||
           absoluteExpiresAt - now > 12 * 60 * 60 * 1000 ||
