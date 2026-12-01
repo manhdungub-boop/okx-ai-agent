@@ -701,8 +701,8 @@ export class OkxDemoExecutionLedger {
       .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}));
   }
 
-  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000}={}) {
-    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0) fail("INVALID_STRATEGY_RISK_WINDOW");
+  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000}={}) {
+    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1) fail("INVALID_STRATEGY_RISK_WINDOW");
     const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
     const streams=this.getStrategyImportStreams();
     if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");\n    if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");
