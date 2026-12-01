@@ -91,6 +91,14 @@ test("rejects wrong issuer, audience, expired and future-issued Google tokens",a
  assert.equal(await auth(request(await token(pair,{iat:Math.floor(now/1000)+300}))),null);
 });
 
+test("validates authorized party when Google audience is an array",async()=>{
+ const {pair,auth}=await fixture();
+ assert.equal(await auth(request(await token(pair,{aud:[clientId,"another-client"]}))),null);
+ const accepted=await auth(request(await token(pair,{aud:[clientId,"another-client"],azp:clientId})));
+ assert.deepEqual(accepted,{subject:"google-reviewer-subject",roles:["reviewer"]});
+ assert.equal(await auth(request(await token(pair,{azp:"attacker-client"}))),null);
+});
+
 test("rejects altered signatures, token-selected JWKS URLs, and unsupported algorithms",async()=>{
  const {pair,auth}=await fixture();
  const jwt=await token(pair);
