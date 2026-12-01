@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCloudflareAccessAuthenticator } from "../src/cloudflare-access-authenticator.js";
+import { createOkxDemoHumanApprovalGate } from "../src/okx-demo-human-approval-gate.js";
 
 const now=1800000000000;
 const issuer="https://demo-team.cloudflareaccess.com";
@@ -54,6 +55,26 @@ test("accepts a valid Cloudflare Access JWT for the allowlisted reviewer and cac
  assert.equal(calls.length,1);
  assert.equal(calls[0].url,issuer+"/cdn-cgi/access/certs");
  assert.equal(calls[0].options.redirect,"error");
+});
+
+test("allowlisted Cloudflare Access identity passes the durable human approval gate",async()=>{
+ const {pair,auth}=await fixture();
+ const calls=[];
+ const gate=createOkxDemoHumanApprovalGate({
+  authenticateRequest:auth,
+  ledger:{
+   approveIntent(input){calls.push(input);return {approved:true};},
+   rejectIntent(){return {rejected:true};}
+  },
+  clock:()=>now
+ });
+ const result=await gate.approve({
+  request:request(await token(pair)),intentId:"intent-access-review",
+  fingerprint:"a".repeat(64),confirmationPhrase:"APPROVE intent-access-review"
+ });
+ assert.equal(result.approved,true);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].reviewer,"google-oauth-subject");
 });
 
 test("rejects non-allowlisted email, wrong audience, wrong issuer, and expired tokens",async()=>{
