@@ -21,7 +21,7 @@ const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"l
 function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const calls={claims:[],outcomes:[],requests:[]};
  const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
-  direction:"long",positionMode:"net_mode",posSide:"net",leverage:2,marginMode:"isolated",orderType:"limit",
+  direction:"long",positionMode:"net_mode",leverage:2,marginMode:"isolated",orderType:"limit",
   clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",
   sz:"1",px:"50000.0",markPrice:"50000.0",slTriggerPx:"49000.0",tpTriggerPx:"52000.0",
   instrumentMetadata,orderBodyJson:body,marketDataTimestamp};

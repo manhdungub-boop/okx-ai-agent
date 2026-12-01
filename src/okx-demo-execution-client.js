@@ -71,8 +71,11 @@ export function createOkxDemoExecutionClient({
     const leverageResult = await getLeverageInfo(proposal.instrumentId);
     if (!leverageResult || leverageResult.mode !== "demo" || leverageResult.readOnly !== true ||
         leverageResult.source !== "OKX_DEMO_PRIVATE_REST" || !Array.isArray(leverageResult.data)) fail("UNTRUSTED_LEVERAGE_RESPONSE");
+    const expectedPosSide = proposal.positionMode === "net_mode" ? "net" :
+      proposal.positionMode === "long_short_mode" && ["long","short"].includes(proposal.direction) ? proposal.direction : null;
+    if (!expectedPosSide) fail("POSITION_MODE_INVALID");
     const matchingLeverage = leverageResult.data.filter(row => row && row.instId === proposal.instrumentId &&
-      row.mgnMode === "isolated" && row.posSide === proposal.posSide);
+      row.mgnMode === "isolated" && row.posSide === expectedPosSide);
     if (matchingLeverage.length !== 1 || typeof matchingLeverage[0].lever !== "string" ||
         !/^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(matchingLeverage[0].lever) ||
         Number(matchingLeverage[0].lever) !== proposal.leverage) fail("LEVERAGE_CONFIGURATION_MISMATCH");
