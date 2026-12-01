@@ -83,7 +83,9 @@ export function createOkxDemoExecutionHttpHandler({
 
     let principal;
     try{principal=await authenticateRequest(request);}catch{return json(401,{error:"AUTHENTICATION_REQUIRED"});}
-    if(!principal||typeof principal.subject!=="string"||!principal.subject.trim()) {
+    if(!principal||typeof principal.subject!=="string"||!principal.subject.trim()||
+      !Array.isArray(principal.roles)||!principal.roles.includes("reviewer")||
+      typeof principal.sessionSecret!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(principal.sessionSecret)) {
       return json(401,{error:"AUTHENTICATION_REQUIRED"});
     }
     if(request.method==="POST"){
