@@ -62,8 +62,8 @@ function sameSecret(left, right) {
   return difference === 0;
 }
 
-function clearCookie(name, sameSite) {
-  return name + "=; Path=/; Max-Age=0; Secure; HttpOnly" +
+function clearCookie(name, sameSite, httpOnly = true) {
+  return name + "=; Path=/; Max-Age=0; Secure" + (httpOnly ? "; HttpOnly" : "") +
     (sameSite ? "; SameSite=" + sameSite : "");
 }
 
@@ -217,9 +217,11 @@ export function createGoogleReviewerOAuthHandler({
       return json(403, "SAME_ORIGIN_REQUIRED");
     }
     if (new URL(request.url).search || new URL(request.url).hash) return json(400, "LOGOUT_REQUEST_INVALID");
+    const body = await request.arrayBuffer();
+    if (body.byteLength !== 0) return json(400, "LOGOUT_BODY_INVALID");
     const sessionSecret = readCookie(request, SESSION_COOKIE);
     if (!sessionSecret) {
-      return empty(204, [clearCookie(SESSION_COOKIE, "Lax"), clearCookie(CSRF_COOKIE, "Strict")]);
+      return empty(204, [clearCookie(SESSION_COOKIE, "Lax"), clearCookie(CSRF_COOKIE, "Strict", false)]);
     }
     const csrfCookie = request.headers.get("cookie")?.split(";")
       .map(part => part.trim()).find(part => part.startsWith(CSRF_COOKIE + "="))?.slice(CSRF_COOKIE.length + 1) || "";
