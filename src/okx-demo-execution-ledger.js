@@ -326,7 +326,7 @@ export class OkxDemoExecutionLedger {
       const rowUnits = moneyUnits(row.notional_usdt), maxExposureUnits = moneyUnits(policy.maxAggregateExposureUsdt);
       if (rowUnits === null || maxExposureUnits === null || exposureUnits + rowUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=?,next_reconcile_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
-        STATES.SUBMITTING,now,now+1000,intentId,STATES.APPROVED,fingerprint);
+        STATES.SUBMITTING,now,now+15000,intentId,STATES.APPROVED,fingerprint);
       this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,
         details:{reconciledAt:reconciledState.observedAt}});
       return Object.freeze({claimed:true,intentId,fingerprint,state:STATES.SUBMITTING,clOrdId:row.client_order_id});
@@ -436,7 +436,7 @@ export class OkxDemoExecutionLedger {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,filled_size=?,reserved_notional_usdt=?,protection_status=?,last_reconciled_at=?,next_reconcile_at=? WHERE intent_id=?",
         next,observation.filledSize,reservation,
         observation.protectionVerified?"VERIFIED":"UNVERIFIED",observation.observedAt,
-        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || this.#frozen(sql)?.frozen===1) ? now+2000 : null,intentId);
+        (!["FILLED","CANCELED","REJECTED"].includes(next) || reservation>0 || this.#frozen(sql)?.frozen===1) ? now+5000 : null,intentId);
       if (["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(next) ||
           !safeToUnfreeze && ["PARTIALLY_FILLED_UNPROTECTED","PROTECTION_FAILED"].includes(row.state)) {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
