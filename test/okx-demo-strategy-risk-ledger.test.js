@@ -90,14 +90,29 @@ test("strategy ledger is idempotent for repeated PnL pages and rejects conflicti
   const second={...first,cursorBillId:"899",complete:false};
   assert.equal(ledger.commitRealizedPnlImportPage(first).appended,1);
   assert.throws(()=>ledger.commitRealizedPnlImportPage({...second,events:[{...event,pnlUsdt:-3}]}),/STRATEGY_IMPORT_EVENT_COLLISION/);
-  const repeated={...second,complete:true};
-  const result=ledger.commitRealizedPnlImportPage(repeated);
-  assert.equal(result.appended,0);
-  assert.equal(result.duplicates,1);
-  assert.throws(()=>ledger.commitRealizedPnlImportPage({...repeated,events:[]}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
+  const repeated=ledger.commitRealizedPnlImportPage({...first,events:[event],cursorBillId:"899",complete:false});
+  assert.equal(repeated.appended,0);
+  assert.equal(repeated.duplicates,1);
+  const terminal=ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:null,complete:true,committedAt:now});
+  assert.equal(terminal.cursorBillId,"900");
+  assert.equal(ledger.getStrategyImportStreams().find(item=>item.streamKey===streams[0]).cursorBillId,"900");
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({...first,events:[],complete:false}),/STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE/);
  }finally{db.close();}
 });
 
+
+
+test("strategy PnL import rejects future-dated events and preserves cursor on terminal empty page",()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=Date.now(),event={eventId:"future-fill",occurredAt:now+1000,pnlUsdt:-1,source:"okx_demo_fills",
+   sourceRef:"BTC-USDT-SWAP:future",details:{instrumentId:"BTC-USDT-SWAP"}};
+  assert.throws(()=>ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[event],cursorBillId:"100",complete:false,committedAt:now}),/STRATEGY_IMPORT_EVENT_INVALID/);
+  ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:"100",complete:false,committedAt:now});
+  const terminal=ledger.commitRealizedPnlImportPage({streamKey:streams[0],events:[],cursorBillId:null,complete:true,committedAt:now});
+  assert.equal(terminal.cursorBillId,"100");
+ }finally{db.close();}
+});
 
 test("drawdown metrics require an explicit immutable private-account equity baseline",()=>{
  const {ledger,db}=makeLedger();
