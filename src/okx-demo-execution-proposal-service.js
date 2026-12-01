@@ -75,6 +75,9 @@ export async function createOkxDemoExecutionProposal({
     sz:built.body.sz, px:built.body.px,
     tpTriggerPx:algo.tpTriggerPx, slTriggerPx:algo.slTriggerPx,
     triggerPxType:"mark",
+    entryPrice:proposal.entryPrice, markPrice:proposal.markPrice,
+    stopLossPrice:proposal.stopLossPrice, takeProfitPrice:proposal.takeProfitPrice,
+    liquidationPrice:proposal.liquidationPrice,
     orderBodyJson:bodyJson,
     marketDataTimestamp:proposal.marketDataTimestamp,
     accountSnapshotTimestamp:riskState.accountSnapshotTimestamp
