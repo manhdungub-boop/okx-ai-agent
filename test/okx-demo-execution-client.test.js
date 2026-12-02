@@ -18,7 +18,7 @@ const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAg
 const signerAuthority=Object.freeze({trustedExecutionClient:true});
 const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",ctVal:"0.0001",
  ctValCcy:"BTC",settleCcy:"USDT",lotSz:"1",minSz:"1",tickSz:"0.1"};
-function setup({fetchImpl,signerOverride,marketDataTimestamp=now,ledgerOverrides={}}={}){
+function setup({fetchImpl,signerOverride,marketDataTimestamp=now,ledgerOverrides={},getIntentOverride}={}){
  const calls={claims:[],outcomes:[],postStarts:[],preflightFailures:[],requests:[]};
  const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
   direction:"long",positionMode:"net_mode",leverage:2,marginMode:"isolated",orderType:"limit",
@@ -163,11 +163,7 @@ test("definite pre-POST marker denial is recorded as local failure without excha
 
 test("late POST acknowledgement after durable UNKNOWN recovery returns reconciliation status",async()=>{
  let reads=0;
- const {client,calls}=setup({ledgerOverrides:{
-  async getIntent(id){
-   reads++;
-   return {intent_id:id,state:reads===1?"APPROVED":"UNKNOWN",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};
-  },
+ const {client,calls}=setup({getIntentOverride:(base)=>{reads++;return {...base,state:reads===1?"APPROVED":"UNKNOWN"};},ledgerOverrides:{
   async recordSubmissionOutcome(input){
    calls.outcomes.push(input);
    throw new Error("INTENT_NOT_SUBMITTING");
