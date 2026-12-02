@@ -96,7 +96,7 @@ test("partial fill without active protection is recorded for fail-closed freeze"
 
 
 test("does not query an attached algo before the parent order is fully filled",async()=>{
- const order={...liveOrder,accFillSz:"0.4",avgPx:"50000",state:"partially_filled"};
+ const order={...liveOrder,accFillSz:"0.4",avgPx:"50000",fillTime:String(now-1500),state:"partially_filled"};
  const {reconciler,calls}=setup({order,algo:[],state:riskState({
   openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:2.1,marginUsdt:1.05}],
   positionRisk:[{instrumentId:proposal.instrumentId,side:"long",contracts:0.4}]
