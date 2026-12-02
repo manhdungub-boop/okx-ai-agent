@@ -107,7 +107,13 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           if(typeof this.ctx?.storage?.setAlarm!=="function") fail("MONITOR_RETRY_ALARM_UNAVAILABLE");
           await this.ctx.storage.setAlarm(now+30000);
         } catch(fallbackError) {
-          // Keep the durable latch set and ask the platform to retry the alarm.
+          // SQL enumeration/freeze can fail before #scheduleAlarm() runs. Keep
+          // the independent latch and retain a retry even with no SQL deadline.
+          try {
+            if(typeof this.ctx?.storage?.setAlarm==="function") {
+              await this.ctx.storage.setAlarm(now+30000);
+            }
+          } catch {}
           throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{cause:fallbackError});
         }
       }
