@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   secrets-and-dependencies:
-    name: Gitleaks and npm audit
+    name: Gitleaks and dependency audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -52,22 +52,39 @@ jobs:
         run: |
           report="${RUNNER_TEMP}/gitleaks-report.json"
           if [[ -s "${report}" ]]; then
-            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) commit=\(.Commit) description=\(.Description)"' "${report}"
+            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) commit=\(.Commit) fingerprint=\(.Fingerprint) description=\(.Description)"' "${report}"
           else
             echo "No Gitleaks JSON report was produced."
           fi
 
-      - name: Audit locked npm dependencies
-        id: npm_audit
+      - name: Audit dependencies or verify none are declared
+        id: dependency_audit
         continue-on-error: true
-        run: npm audit --audit-level=high
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f package-lock.json || -f npm-shrinkwrap.json ]]; then
+            npm audit --audit-level=high
+          else
+            node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+          const sections = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+          const declared = sections.flatMap((section) => Object.keys(manifest[section] ?? {}).map((name) => section + ":" + name));
+          if (declared.length) {
+            console.error("Dependencies are declared without a lockfile; add a lockfile before release.");
+            process.exit(1);
+          }
+          console.log("No third-party npm dependencies are declared; npm audit is not applicable.");
+          NODE
+          fi
 
       - name: Enforce security gates
         if: always()
         env:
           GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
-          NPM_AUDIT_OUTCOME: ${{ steps.npm_audit.outcome }}
+          DEPENDENCY_AUDIT_OUTCOME: ${{ steps.dependency_audit.outcome }}
         shell: bash
         run: |
           test "${GITLEAKS_OUTCOME}" = "success"
-          test "${NPM_AUDIT_OUTCOME}" = "success"
+          test "${DEPENDENCY_AUDIT_OUTCOME}" = "success"
