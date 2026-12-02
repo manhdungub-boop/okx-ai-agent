@@ -124,6 +124,17 @@ export function createOkxDemoWorkerAccountClient({
     }
     return tagged(data);
   }
+  function validOrderTimestamps(row) {
+    const createdAt=Number(row?.cTime),updatedAt=Number(row?.uTime);
+    if(!/^\d+$/.test(row?.cTime||"")||!/^\d+$/.test(row?.uTime||"")||
+        !Number.isSafeInteger(createdAt)||!Number.isSafeInteger(updatedAt)||updatedAt<createdAt) return false;
+    if(Number(row.accFillSz)>0) {
+      const fillAt=Number(row.fillTime);
+      if(!/^\d+$/.test(row.fillTime||"")||!Number.isSafeInteger(fillAt)||
+          fillAt<createdAt||fillAt>updatedAt) return false;
+    }
+    return true;
+  }
   async function getOrderByClientId(instId, clOrdId) {
     if (!ALLOWED_INSTRUMENTS.has(instId) || typeof clOrdId !== "string" || !CLIENT_ID.test(clOrdId)) {
       fail("INVALID_ORDER_LOOKUP");
@@ -131,11 +142,7 @@ export function createOkxDemoWorkerAccountClient({
     const data = await get("/api/v5/trade/order?instId=" + instId + "&clOrdId=" + clOrdId, { acceptedErrorCodes:["51603"] });
     if (data.length > 1 || data.some(row => !row || row.instId !== instId || row.clOrdId !== clOrdId ||
         typeof row.state !== "string" || typeof row.accFillSz !== "string" ||
-        typeof row.sz !== "string" || typeof row.ordId !== "string" ||
-        !/^\d+$/.test(row.cTime||"") || !/^\d+$/.test(row.uTime||"") ||
-        Number(row.uTime)<Number(row.cTime) ||
-        (Number(row.accFillSz)>0&&(!/^\d+$/.test(row.fillTime||"")||
-          Number(row.fillTime)<Number(row.cTime)||Number(row.fillTime)>Number(row.uTime)))) {
+        typeof row.sz !== "string" || typeof row.ordId !== "string" || !validOrderTimestamps(row))) {
       fail("OKX_DEMO_ORDER_LOOKUP_INVALID");
     }
     return tagged(data);
