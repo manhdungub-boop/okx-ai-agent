@@ -53,7 +53,7 @@ export async function createOkxDemoExecutionRuntime({
  if(text(env.GOOGLE_OAUTH_CLIENT_ID)){
   try{
    authenticateGoogle=createGoogleReviewerAuthenticator({
-    clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,fetchImpl,cryptoProvider,clock
+    clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,allowedEmails,fetchImpl,cryptoProvider,clock
    });
   }catch{
    // Invalid OAuth provisioning must not prevent existing-session logout or
