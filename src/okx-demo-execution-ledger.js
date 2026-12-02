@@ -143,6 +143,22 @@ export class OkxDemoExecutionLedger {
   #frozen(sql) {
     return rows(sql.exec("SELECT frozen,reason FROM okx_demo_execution_freeze WHERE scope_id=?", this.scopeId))[0];
   }
+  #maybeClearScopeFreeze(sql,now) {
+    if(this.#frozen(sql)?.frozen!==1) return false;
+    const unresolved=rows(sql.exec(
+      "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? LIMIT 1",this.scopeId
+    ));
+    if(unresolved.length) return false;
+    const active=rows(sql.exec(
+      "SELECT intent_id FROM okx_demo_execution_intents WHERE scope_id=? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0) LIMIT 1",
+      this.scopeId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
+      STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
+    ));
+    if(active.length) return false;
+    sql.exec("UPDATE okx_demo_execution_freeze SET frozen=0,reason=NULL,updated_at=? WHERE scope_id=? AND frozen=1",
+      now,this.scopeId);
+    return true;
+  }
   #positionSnapshotWatermark(sql) {
     return rows(sql.exec("SELECT position_snapshot_watermark FROM okx_demo_execution_scope_state WHERE scope_id=?",this.scopeId))[0]?.position_snapshot_watermark ?? 0;
   }
@@ -208,6 +224,7 @@ export class OkxDemoExecutionLedger {
         STATES.EXPIRED, item.intent_id, STATES.AWAITING_APPROVAL, STATES.APPROVED, now);
       this.#event(sql, { intentId:item.intent_id, type:"EXPIRED", now, actor:"ledger-expiry", fingerprint:item.fingerprint });
     }
+    if(due.length) this.#maybeClearScopeFreeze(sql,now);
     return due.length;
   }
 
@@ -333,6 +350,7 @@ export class OkxDemoExecutionLedger {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL,reviewer=?,rejected_at=? WHERE intent_id=? AND state IN (?,?) AND expires_at>?",
         STATES.REJECTED,reviewer,transactionNow,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,transactionNow);
       this.#event(sql,{intentId,type:"REJECTED",now:transactionNow,actor:reviewer,fingerprint,details:{reason:"human_reviewer_rejected"}});
+      this.#maybeClearScopeFreeze(sql,transactionNow);
       return Object.freeze({rejected:true,intentId,reviewer,rejectedAt:transactionNow});
     });
   }
@@ -435,6 +453,7 @@ export class OkxDemoExecutionLedger {
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL WHERE intent_id=? AND state=? AND post_started_at IS NULL",
         STATES.LOCAL_FAILED,intentId,STATES.SUBMITTING);
       this.#event(sql,{intentId,type:"LOCAL_PREFLIGHT_FAILED",now,actor:"execution-client",fingerprint:row.fingerprint,details:{reason}});
+      this.#maybeClearScopeFreeze(sql,now);
       return Object.freeze({intentId,state:STATES.LOCAL_FAILED,scopeFrozen:this.#frozen(sql)?.frozen===1});
     });
   }
@@ -586,24 +605,13 @@ export class OkxDemoExecutionLedger {
           positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
-        // A successful, verified reconciliation resolves only this intent's
-        // freeze obligation. Other failed intents keep the account frozen.
+        // Resolve this intent's recovery obligation. Other failed intents keep
+        // the account frozen; pending approvals are re-evaluated on expiry or rejection.
         sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
-        const remaining = rows(sql.exec(
-          "SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0)",
-          this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
-          STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
-        ));
-        const unresolvedFreezes=rows(sql.exec(
-          "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? LIMIT 1",this.scopeId
-        ));
-        if (remaining.length === 0 && unresolvedFreezes.length === 0) {
-          sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
-            this.scopeId,now);
-          // A terminal flat intent may drop its alarm; an open position must
-          // keep its durable monitor deadline even when TP/SL is verified.
-          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
-        }
+        this.#maybeClearScopeFreeze(sql,now);
+        // A terminal flat intent may drop its alarm; an open position retains
+        // the durable monitor deadline even when its TP/SL is verified.
+        sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
       }
       return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
     });
