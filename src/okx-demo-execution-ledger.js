@@ -144,7 +144,8 @@ export class OkxDemoExecutionLedger {
     return rows(sql.exec("SELECT frozen,reason FROM okx_demo_execution_freeze WHERE scope_id=?", this.scopeId))[0];
   }
   #maybeClearScopeFreeze(sql,now) {
-    if(this.#frozen(sql)?.frozen!==1) return false;
+    const freeze=this.#frozen(sql);
+    if(freeze?.frozen!==1 || freeze.reason==="MONITOR_FAILED") return false;
     const unresolved=rows(sql.exec(
       "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? LIMIT 1",this.scopeId
     ));
@@ -206,9 +207,9 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze_intents fi WHERE fi.scope_id=okx_demo_execution_intents.scope_id AND fi.intent_id=okx_demo_execution_intents.intent_id)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze_intents fi WHERE fi.scope_id=okx_demo_execution_intents.scope_id AND fi.intent_id=okx_demo_execution_intents.intent_id)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-        "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
+        "PROTECTION_FAILED","FILLED","CANCELED","REJECTED",now,"FILLED","CANCELED","REJECTED",limit
       )).map(row=>Object.freeze({
         intentId:row.intent_id,state:row.state,nextReconcileAt:row.next_reconcile_at,
         reservedNotionalUsdt:row.reserved_notional_usdt
@@ -633,7 +634,7 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const row=this.#intent(sql,intentId);
       if(!row||!["UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-        "PROTECTION_FAILED","FILLED","CANCELED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
+        "PROTECTION_FAILED","FILLED","CANCELED","REJECTED"].includes(row.state)) fail("INTENT_NOT_RECONCILABLE");
       const next=now+retryAfterMs;
       sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",next,intentId);
       this.#event(sql,{intentId,type:"RECONCILIATION_DEFERRED",now,actor:"read-only-reconciler",
@@ -644,9 +645,9 @@ export class OkxDemoExecutionLedger {
 
   getNextReconciliationAt() {
     const row=rows(this.ctx.storage.sql.exec(
-      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?,?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1))",
+      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?,?,?) AND (state NOT IN (?,?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze_intents fi WHERE fi.scope_id=okx_demo_execution_intents.scope_id AND fi.intent_id=okx_demo_execution_intents.intent_id))",
       this.scopeId,"SUBMITTING","UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
-      "PROTECTION_FAILED","FILLED","CANCELED","FILLED","CANCELED"
+      "PROTECTION_FAILED","FILLED","CANCELED","REJECTED","FILLED","CANCELED","REJECTED"
     ))[0];
     return row?.next_at ?? null;
   }
@@ -665,6 +666,30 @@ export class OkxDemoExecutionLedger {
       sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",now+5000,intentId);
       this.#event(sql,{intentId,type:"SCOPE_FROZEN",now,actor:"execution-monitor",fingerprint:row.fingerprint,details:{reason}});
       return Object.freeze({frozen:true,reason});
+    });
+  }
+
+  freezeScopeForMonitorFailure({now=this.clock()}={}) {
+    if(!integer(now)) fail("INVALID_MONITOR_FAILURE_FREEZE");
+    return this.#tx(sql=>{
+      sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
+        this.scopeId,"MONITOR_FAILED",now);
+      return Object.freeze({frozen:true,reason:"MONITOR_FAILED"});
+    });
+  }
+
+  clearMonitorFailureFreeze({now=this.clock()}={}) {
+    if(!integer(now)) fail("INVALID_MONITOR_FAILURE_RECOVERY");
+    return this.#tx(sql=>{
+      const freeze=this.#frozen(sql);
+      if(freeze?.frozen!==1||freeze.reason!=="MONITOR_FAILED") return false;
+      const unresolved=rows(sql.exec(
+        "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? LIMIT 1",this.scopeId
+      ));
+      if(unresolved.length) return false;
+      sql.exec("UPDATE okx_demo_execution_freeze SET frozen=0,reason=NULL,updated_at=? WHERE scope_id=? AND frozen=1 AND reason=?",
+        now,this.scopeId,"MONITOR_FAILED");
+      return true;
     });
   }
 
