@@ -107,8 +107,8 @@ test("does not query an attached algo before the parent order is fully filled",a
  assert.equal(calls.algoLookups,0);
 });
 
-test("position snapshot predating exchange order update cannot reconcile a fill",async()=>{
- const order={...filledOrder,cTime:String(now-2000),uTime:String(now-1000)};
+test("position snapshot after the last fill but before later cancellation update can reconcile the fill",async()=>{
+ const order={...filledOrder,cTime:String(now-2000),fillTime:String(now-1500),uTime:String(now-1000)};
  const {reconciler,calls}=setup({order,algo:[liveAlgo],state:riskState({
   accountSnapshotTimestamp:now-1500,
   openPositions:[{instrumentId:proposal.instrumentId,notionalUsdt:5.2,marginUsdt:2.6}],
@@ -117,8 +117,9 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
  const observation=calls.recorded[0].observation;
- assert.equal(observation.positionReconciled,false);
- assert.equal(observation.reconciledFilledNotionalUsdt,0);
+ assert.equal(observation.positionReconciled,true);
+ assert.equal(observation.reconciledFilledNotionalUsdt,5);
+ assert.equal(observation.exchangeOrderFillAt,now-1500);
  assert.equal(observation.exchangeOrderUpdatedAt,now-1000);
  assert.equal(observation.accountSnapshotAt,now-1500);
 });
