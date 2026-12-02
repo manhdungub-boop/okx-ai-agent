@@ -57,7 +57,7 @@ test("Workers client exposes fixed read-only risk, order and attached-algo recon
   if(parsed.pathname.endsWith("/account/positions")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",pos:"0"}]);
   if(parsed.pathname.endsWith("/account/config")) return response([{acctLv:"2",posMode:"net_mode"}]);
   if(parsed.pathname.endsWith("/account/leverage-info")) return response([{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]);
-  if(parsed.pathname.endsWith("/trade/order")) return response([{instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-1",state:"live",accFillSz:"0",sz:"1"}]);
+  if(parsed.pathname.endsWith("/trade/order")) return response([{instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-1",state:"live",accFillSz:"0",sz:"1",cTime:"1799999999000",uTime:"1799999999500"}]);
   if(parsed.pathname.endsWith("/trade/order-algo")) return response([{instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",state:"effective"}]);
   throw new Error("UNEXPECTED_ENDPOINT");
  });
