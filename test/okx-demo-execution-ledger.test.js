@@ -24,7 +24,7 @@ function fixture({clock=()=>1800000000000}={}) {
   return {db,ledger,authority};
 }
 const now=1800000000000;
-const policy={capitalUsdt:50,maxLeverage:2,maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000};
+const policy={capitalUsdt:50,maxLeverage:2,maxAggregateExposureUsdt:50,maxConcurrentPositions:3,maxSnapshotAgeMs:10000,maxMarketDataAgeMs:5000};
 const proposal=(instrumentId="BTC-USDT-SWAP",notionalUsdt=20,clientOrderId="cl-1",algoClientOrderId="algo-1",leverage=2)=>{
  const body={instId:instrumentId,tdMode:"isolated",clOrdId:clientOrderId,side:"buy",ordType:"limit",px:"20000",sz:"1",
   attachAlgoOrds:[{attachAlgoClOrdId:algoClientOrderId,tpTriggerPx:"22000",tpTriggerPxType:"mark",tpOrdPx:"-1",slTriggerPx:"19000",slTriggerPxType:"mark",slOrdPx:"-1"}]};
@@ -37,6 +37,7 @@ const risk=(equityUsdt=50,openPositions=[])=>({approved:true,policy,snapshot:{ob
 async function prepared(ledger, values={}) {
   const p=proposal(values.instrumentId,values.notionalUsdt,values.clientOrderId,values.algoClientOrderId,values.leverage??2);
   const intentNow=values.now??now;
+  p.marketDataTimestamp=intentNow;
   const riskDecision=risk(values.equityUsdt??50);
   riskDecision.snapshot.observedAt=values.observedAt??intentNow;
   const result=await ledger.createIntent({intentId:values.intentId||"intent-1",proposal:p,riskDecision,now:intentNow,expiresAt:intentNow+60000});
