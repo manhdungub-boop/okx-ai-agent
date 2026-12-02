@@ -137,30 +137,49 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     }
     async admitOAuthStart(input) {
       const value = input && typeof input === "object" ? input : {};
-      const { now } = value;
-      if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_OAUTH_ADMISSION_CLOCK");
+      const { now, bucket } = value;
+      if (!Number.isSafeInteger(now) || now <= 0 ||
+          typeof bucket !== "string" || !/^[a-f0-9]{64}$/.test(bucket)) {
+        fail("INVALID_OAUTH_ADMISSION_INPUT");
+      }
       const windowMs = 10 * 60 * 1000;
-      const limit = 20;
+      const limit = 5;
+      const maxActiveBuckets = 1000;
       return this.#storageTransaction(sql => {
+        // Keep the per-source admission index bounded even if many distinct
+        // addresses appear. Only expired buckets are pruned, in fixed batches.
+        sql.exec(
+          "DELETE FROM okx_demo_oauth_start_admission WHERE bucket IN (SELECT bucket FROM okx_demo_oauth_start_admission WHERE window_started_at <= ? ORDER BY window_started_at LIMIT 25)",
+          now - windowMs
+        );
         const record = sql.exec(
           "SELECT window_started_at,request_count FROM okx_demo_oauth_start_admission WHERE bucket = ?",
-          "global"
+          bucket
         ).toArray()[0];
-        if (!record || now >= record.window_started_at + windowMs) {
+        if (record && now < record.window_started_at + windowMs) {
+          if (record.request_count >= limit) {
+            return { allowed: false, retryAt: record.window_started_at + windowMs };
+          }
           sql.exec(
-            "INSERT INTO okx_demo_oauth_start_admission (bucket,window_started_at,request_count) VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET window_started_at=excluded.window_started_at,request_count=1",
-            "global", now
+            "UPDATE okx_demo_oauth_start_admission SET request_count = request_count + 1 WHERE bucket = ?",
+            bucket
           );
-          return { allowed: true, retryAt: now + windowMs };
+          return { allowed: true, retryAt: record.window_started_at + windowMs };
         }
-        if (record.request_count >= limit) {
-          return { allowed: false, retryAt: record.window_started_at + windowMs };
+        const active = sql.exec(
+          "SELECT COUNT(*) AS count, MIN(window_started_at) AS oldest FROM okx_demo_oauth_start_admission WHERE window_started_at > ?",
+          now - windowMs
+        ).toArray()[0] || {};
+        if ((active.count || 0) >= maxActiveBuckets) {
+          const retryAt = Number.isSafeInteger(active.oldest)
+            ? active.oldest + windowMs : now + windowMs;
+          return { allowed: false, retryAt };
         }
         sql.exec(
-          "UPDATE okx_demo_oauth_start_admission SET request_count = request_count + 1 WHERE bucket = ?",
-          "global"
+          "INSERT INTO okx_demo_oauth_start_admission (bucket,window_started_at,request_count) VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET window_started_at=excluded.window_started_at,request_count=1",
+          bucket, now
         );
-        return { allowed: true, retryAt: record.window_started_at + windowMs };
+        return { allowed: true, retryAt: now + windowMs };
       }, now);
     }
     async createOAuthTransaction(input) {
