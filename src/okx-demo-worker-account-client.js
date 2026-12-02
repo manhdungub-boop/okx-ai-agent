@@ -135,7 +135,7 @@ export function createOkxDemoWorkerAccountClient({
         !/^\d+$/.test(row.cTime||"") || !/^\d+$/.test(row.uTime||"") ||
         Number(row.uTime)<Number(row.cTime) ||
         (Number(row.accFillSz)>0&&(!/^\d+$/.test(row.fillTime||"")||
-          Number(row.fillTime)<Number(row.cTime)||Number(row.fillTime)>Number(row.uTime)))) {
+          Number(row.fillTime)<Number(row.cTime)||Number(row.fillTime)>Number(row.uTime))) {
       fail("OKX_DEMO_ORDER_LOOKUP_INVALID");
     }
     return tagged(data);
