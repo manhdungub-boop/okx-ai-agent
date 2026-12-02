@@ -15,7 +15,7 @@ const riskState=(overrides={})=>({
  accountSnapshotTimestamp:now,openPositions:[],positionRisk:[],...overrides
 });
 function setup({order,algo=[],history=[],state=riskState(),orderRows=[order],clock=()=>now,onHistory}={}){
- const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0};
+ const calls={risk:0,recorded:[],frozen:[],deferred:[],historyLookups:0,algoLookups:0};
  const ledger={
   async getIntent(){return {intent_id:"intent-1",state:"UNKNOWN",proposal};},
   async recordReconciliation(input){calls.recorded.push(input);return {intentId:"intent-1",state:input.observation.state,scopeFrozen:false};},
@@ -24,7 +24,7 @@ function setup({order,algo=[],history=[],state=riskState(),orderRows=[order],clo
  };
  const accountClient={
   async getOrderByClientId(instId,clOrdId){assert.equal(instId,proposal.instrumentId);assert.equal(clOrdId,proposal.clientOrderId);return tagged(orderRows);},
-  async getAlgoOrderByClientId(id){assert.equal(id,proposal.algoClientOrderId);return tagged(algo);},
+  async getAlgoOrderByClientId(id){calls.algoLookups++;assert.equal(id,proposal.algoClientOrderId);return tagged(algo);},
   async getPositionsHistory(instId){assert.equal(instId,proposal.instrumentId);calls.historyLookups=(calls.historyLookups||0)+1;onHistory?.();return tagged(history);}
  };
  const reconciler=createOkxDemoOrderReconciler({
@@ -38,7 +38,8 @@ const liveOrder={instId:proposal.instrumentId,clOrdId:proposal.clientOrderId,ord
  cTime:String(now-2000),uTime:String(now-1000)};
 const filledOrder={...liveOrder,accFillSz:"1",avgPx:"50000",state:"filled"};
 const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"live",
- sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
+ side:"sell",tdMode:"isolated",posSide:"net",sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",
+ tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
 
 test("reconciles a filled order and verifies protection against a fresh position snapshot",async()=>{
  const {reconciler,calls}=setup({
@@ -103,6 +104,7 @@ test("does not query an attached algo before the parent order is fully filled",a
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
  assert.equal(calls.recorded[0].observation.state,"PARTIALLY_FILLED");
+ assert.equal(calls.algoLookups,0);
 });
 
 test("position snapshot predating exchange order update cannot reconcile a fill",async()=>{
