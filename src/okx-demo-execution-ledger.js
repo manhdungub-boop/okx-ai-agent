@@ -898,7 +898,7 @@ export class OkxDemoExecutionLedger {
     if (!text(ticketId)||ticketId.length<16||ticketId.length>128||
         typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
         !text(approvalIdempotencyKey)||approvalIdempotencyKey.length<16||approvalIdempotencyKey.length>128||
-        !integer(createdAt)||!integer(expiresAt)||expiresAt<=createdAt||expiresAt-createdAt>10*60*1000) {
+        !integer(createdAt)||!integer(expiresAt)||expiresAt<=createdAt||expiresAt-createdAt>15*60*1000) {
       fail("INVALID_HISTORY_RECOVERY_TICKET");
     }
     const state=this.#recoveryStateInput(expectedState);
