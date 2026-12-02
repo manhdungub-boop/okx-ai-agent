@@ -162,7 +162,15 @@ export async function createOkxDemoExecutionRuntime({
    if(balance.data.length!==1||accountPositionRisk.data.length!==1||accountConfig.data.length!==1) fail("OKX_DEMO_ACCOUNT_SNAPSHOT_INVALID");
    const snapshot=accountPositionRisk.data[0];
    const timestamp=Number(snapshot.ts),now=clock();
-   if(!Number.isSafeInteger(timestamp)||timestamp<=0||timestamp>now||now-timestamp>5000) fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
+   if(!Number.isSafeInteger(timestamp)||timestamp<=0||timestamp>now||now-timestamp>5000||
+      !Array.isArray(snapshot.posData)||!Array.isArray(snapshot.balData)) fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
+   const positionSignature=rows=>JSON.stringify(rows.filter(row=>row&&Number(row.pos)!==0).map(row=>{
+    if(!["BTC-USDT-SWAP","ETH-USDT-SWAP"].includes(row.instId)||row.instType!=="SWAP"||
+       !["net","long","short"].includes(row.posSide)||!["isolated","cross"].includes(row.mgnMode)) fail("POSITION_SNAPSHOT_INVALID");
+    const pos=Number(row.pos);if(!Number.isFinite(pos))fail("POSITION_SNAPSHOT_INVALID");
+    return {instId:row.instId,posSide:row.posSide,mgnMode:row.mgnMode,ccy:row.ccy??"",pos};
+   }).sort((a,b)=>(a.instId+a.posSide).localeCompare(b.instId+b.posSide)));
+   if(positionSignature(snapshot.posData)!==positionSignature(positions.data)) fail("ACCOUNT_POSITION_SNAPSHOT_MISMATCH");
    const compactPositions=positions.data.map(row=>({
     instId:row.instId,pos:row.pos,posSide:row.posSide,mgnMode:row.mgnMode,
     lever:row.lever,avgPx:row.avgPx,markPx:row.markPx,liqPx:row.liqPx,uTime:row.uTime
