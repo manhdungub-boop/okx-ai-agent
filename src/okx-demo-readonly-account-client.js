@@ -3,6 +3,31 @@ const API_BASE="https://openapi.okx.com", DEMO_HEADER="1", ALLOWED=["BTC-USDT-SW
 function fail(code){throw new Error(code);}
 function timestamp(clock){const d=new Date(clock());if(!Number.isFinite(d.getTime()))fail("INVALID_CLOCK");return d.toISOString();}
 function sign(secret,t,path){return createHmac("sha256",secret).update(t+"GET"+path).digest("base64");}
+async function readBoundedErrorJson(response){
+ const reader=response?.body?.getReader?.();
+ if(!reader)return null;
+ const chunks=[];let total=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(!(value instanceof Uint8Array))return null;
+   if(value.byteLength>MAX_BYTES-total){
+    try{await reader.cancel();}catch{}
+    return null;
+   }
+   total+=value.byteLength;chunks.push(value);
+  }
+ }catch{
+  try{await reader.cancel();}catch{}
+  return null;
+ }finally{
+  try{reader.releaseLock();}catch{}
+ }
+ const bytes=new Uint8Array(total);let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ try{return JSON.parse(new TextDecoder().decode(bytes));}catch{return null;}
+}
 async function requestJson(ctx,path){
  const t=timestamp(ctx.clock), controller=new AbortController(); let timer;
  try{
@@ -13,10 +38,8 @@ async function requestJson(ctx,path){
    if(Number.isInteger(response?.status))error.statusCode=response.status;
    // Preserve only the numeric exchange error code for safe diagnostics.
    // Never include the response message or request headers in thrown errors.
-   try{
-    const failureBody=await response.clone().json();
-    if(typeof failureBody?.code==="string"&&/^\d{1,8}$/.test(failureBody.code))error.apiCode=failureBody.code;
-   }catch{}
+   const failureBody=await readBoundedErrorJson(response);
+   if(typeof failureBody?.code==="string"&&/^\d{1,8}$/.test(failureBody.code))error.apiCode=failureBody.code;
    throw error;
   }
   const len=response.headers?.get?.("content-length");if(len!=null){const n=Number(len);if(!Number.isSafeInteger(n)||n<0||n>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");}
