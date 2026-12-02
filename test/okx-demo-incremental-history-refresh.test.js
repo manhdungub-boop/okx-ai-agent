@@ -133,14 +133,34 @@ test("a conflicting event aborts the whole page transaction without cursor or au
   assert.equal(f.ledger.getEvents({eventType:"realized_pnl"}).some(x=>x.sourceRef==="BTC-USDT-SWAP:102"),false);
  }finally{f.close();}
 });
-test("legacy completed baseline without explicit high-water metadata fails closed",()=>{
+test("empty completed PnL baseline uses zero sentinel and starts a safe first refresh",()=>{
  const f=fixture();try{
-  f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_funding:BTC-USDT-SWAP",events:[],
+  const key="okx_demo_funding:BTC-USDT-SWAP";
+  f.ledger.commitRealizedPnlImportPage({streamKey:key,events:[],
    cursorBillId:"90",complete:true,committedAt:1});
-  assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_funding:BTC-USDT-SWAP",2),/HIGH_WATER_MISSING/);
+  assert.equal(f.ledger.getImportCheckpoint(key).baselineHighWaterBillId,"0");
+  assert.equal(f.ledger.beginIncrementalRefresh(key,2).targetHighWaterBillId,"0");
  }finally{f.close();}
 });
 
+test("empty PnL baselines scan the first non-empty exchange history to its end",async()=>{
+ const f=fixture();try{
+  for(const kind of ["fills","funding"])for(const instId of ["BTC-USDT-SWAP","ETH-USDT-SWAP"]){
+   f.ledger.commitRealizedPnlImportPage({streamKey:"okx_demo_"+kind+":"+instId,events:[],
+    cursorBillId:null,complete:true,committedAt:1});
+  }
+  const client={
+   getFillsHistory:async({instId})=>tagged([fill(instId,"100")]),
+   getFundingBillsHistory:async({instId})=>tagged([funding(instId,"100","173")])
+  };
+  const result=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:client,
+   ledger:f.ledger,limit:10,maxPagesPerStream:1,clock:()=>20});
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.ok(result.streams.every(x=>x.status==="COMPLETE"));
+  assert.ok(f.ledger.getIncrementalRefreshStates().every(x=>x.lastSuccessfulHighWaterBillId==="100"));
+ }finally{f.close();}
+});
 test("a conflicting account-bill baseline target rolls back the entire page",()=>{
  const f=fixture();try{
   f.ledger.commitAccountBillsImportPage({records:[accountBill("100")],cursorBillId:"100",complete:true,committedAt:1});
@@ -181,7 +201,6 @@ test("account-bills retention gap preserves last successful high-water and canno
   assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_account_bills:USDT",20),/OPERATOR_RECOVERY/);
  } finally { f.close(); }
 });
-
 
 test("awaits Promise-based Durable Object RPC methods throughout incremental PnL refresh",async()=>{
  const states=new Map(),calls=[];
