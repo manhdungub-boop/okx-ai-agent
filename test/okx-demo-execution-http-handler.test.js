@@ -135,3 +135,22 @@ test("rejects oversized JSON and non-JSON content types",async()=>{
  });
  assert.equal((await handler(wrongType)).status,400);
 });
+
+test("cancels oversized streamed JSON request bodies without content-length",async()=>{
+ let canceled=false;
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new TextEncoder().encode(JSON.stringify({proposal:{}})+" ".repeat(9000)));},
+  cancel(){canceled=true;}
+ });
+ const handler=createOkxDemoExecutionHttpHandler({
+  enabled:true,coordinator:coordinator(),ledger:ledger(),
+  authenticateRequest:async()=>({subject:"reviewer",roles:["reviewer"]})
+ });
+ const request=new Request("https://preview.example.test/api/demo/execution/proposals",{
+  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"application/json"},body:stream,duplex:"half"
+ });
+ const response=await handler(request);
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"REQUEST_BODY_TOO_LARGE");
+ assert.equal(canceled,true);
+});
