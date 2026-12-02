@@ -9,8 +9,18 @@ const CLIENT_SECRET = "preview-client-secret";
 function makeLedger() {
   const transactions = new Map();
   const sessions = new Map();
+  let admissionWindowStart = 0, admissionCount = 0;
   return {
     transactions, sessions,
+    async admitOAuthStart({ now }) {
+      if (admissionWindowStart === 0 || now >= admissionWindowStart + 600000) {
+        admissionWindowStart = now;
+        admissionCount = 0;
+      }
+      if (admissionCount >= 20) return { allowed: false, retryAt: admissionWindowStart + 600000 };
+      admissionCount += 1;
+      return { allowed: true, retryAt: admissionWindowStart + 600000 };
+    },
     async createOAuthTransaction(input) {
       if (transactions.has(input.stateHash)) throw new Error("OAUTH_TRANSACTION_ALREADY_EXISTS");
       transactions.set(input.stateHash, { ...input });
@@ -135,6 +145,19 @@ test("OAuth handler remains constructible without the OAuth client secret and re
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "OAUTH_UNAVAILABLE");
   assert.equal(ledger.transactions.size, 0);
+});
+
+test("OAuth start admission caps transaction creation at 20 per ten-minute window", async () => {
+  const { handler, ledger } = makeHarness();
+  const responses = [];
+  for (let index = 0; index < 21; index += 1) {
+    responses.push(await handler(new Request(ORIGIN + "/auth/google/start")));
+  }
+  assert.equal(responses.slice(0, 20).every(response => response.status === 302), true);
+  assert.equal(responses[20].status, 429);
+  assert.equal(responses[20].headers.get("retry-after"), "600");
+  assert.equal((await responses[20].json()).error, "OAUTH_RATE_LIMITED");
+  assert.equal(ledger.transactions.size, 20);
 });
 
 test("OAuth callback consumes the transaction, validates its nonce and creates an opaque session", async () => {
