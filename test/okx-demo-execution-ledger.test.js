@@ -686,3 +686,25 @@ test("final POST marker refuses to cross the boundary after an account scope fre
   assert.equal(ledger.getIntent("post-frozen").post_started_at,null);
  } finally {db.close();}
 });
+
+test("clears a safe terminal freeze after the blocking pending approval expires",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const terminal=await prepared(ledger,{intentId:"safe-terminal",notionalUsdt:20,clientOrderId:"cl-safe",algoClientOrderId:"algo-safe"});
+  await prepared(ledger,{intentId:"expiring-pending",instrumentId:"ETH-USDT-SWAP",notionalUsdt:10,clientOrderId:"cl-pending",algoClientOrderId:"algo-pending"});
+  ledger.approveIntent({intentId:"safe-terminal",fingerprint:terminal.result.fingerprint,
+   confirmationPhrase:"APPROVE safe-terminal",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"safe-terminal",fingerprint:terminal.result.fingerprint,
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"safe-terminal",outcome:"UNKNOWN",now});
+  ledger.recordReconciliation({intentId:"safe-terminal",now,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-safe",observedAt:now,exchangeOrderFillAt:now,exchangeOrderUpdatedAt:now,
+   accountSnapshotAt:now,filledSize:"1",cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:20,protectionVerified:false,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(ledger.getFreeze().frozen,true);
+  ledger.listReconciliationCandidates({now:now+60001});
+  assert.equal(ledger.getIntent("expiring-pending").state,S.EXPIRED);
+  assert.equal(ledger.getFreeze().frozen,false);
+ } finally {db.close();}
+});
