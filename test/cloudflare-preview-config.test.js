@@ -31,5 +31,6 @@ test("Cloudflare config has no Cron, route or secret and keeps exchange writes d
   assert.equal(config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED, "false");
   assert.equal(config.vars?.GOOGLE_REVIEWER_SUBJECTS, "cloudflare-access-owner");
   assert.equal(config.vars?.OKX_DEMO_ACCESS_REVIEWER_SUBJECT, "cloudflare-access-owner");
+  assert.equal(config.vars?.OKX_DEMO_ACCESS_REVIEWER_EMAIL, "manhdungub@gmail.com");
   assert.equal(config.preview_urls, false);
 });
