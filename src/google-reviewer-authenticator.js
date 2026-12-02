@@ -36,7 +36,7 @@ function validJwk(jwk, kid) {
  * server-side Google subject allowlist; token-supplied roles are ignored.
  */
 export function createGoogleReviewerAuthenticator({
-  clientId, allowedSubjects, allowedEmails = [], fetchImpl = globalThis.fetch,
+  clientId, allowedSubjects, fetchImpl = globalThis.fetch,
   cryptoProvider = globalThis.crypto, clock = () => Date.now(),
   jwksCacheTtlMs = 300000, clockToleranceSeconds = 60
 } = {}) {
@@ -44,14 +44,8 @@ export function createGoogleReviewerAuthenticator({
     allowedSubjects.length >= 1 && allowedSubjects.length <= 100 &&
     allowedSubjects.every(value => typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value)) &&
     new Set(allowedSubjects).size === allowedSubjects.length ? new Set(allowedSubjects) : null;
-  const normalizedEmails = Array.isArray(allowedEmails)
-    ? allowedEmails.map(value => typeof value === "string" ? value.trim().toLowerCase() : "")
-    : [];
-  const emailSet = normalizedEmails.length >= 1 && normalizedEmails.length <= 100 &&
-    normalizedEmails.every(value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) &&
-    new Set(normalizedEmails).size === normalizedEmails.length ? new Set(normalizedEmails) : null;
   if (typeof clientId !== "string" || clientId.trim() !== clientId ||
-      clientId.length < 10 || clientId.length > 512 || (!subjectSet && !emailSet) ||
+      clientId.length < 10 || clientId.length > 512 || !subjectSet ||
       typeof fetchImpl !== "function" ||
       !cryptoProvider?.subtle || typeof cryptoProvider.subtle.importKey !== "function" ||
       typeof cryptoProvider.subtle.verify !== "function" ||
@@ -133,10 +127,7 @@ export function createGoogleReviewerAuthenticator({
       : claims.azp === clientId;
     const tolerance = clockToleranceSeconds;
     if (claims.iss !== GOOGLE_OIDC_ISSUER || !audienceMatches || !authorizedPartyMatches ||
-        typeof claims.sub !== "string" ||
-        !(subjectSet?.has(claims.sub) ||
-          (emailSet && claims.email_verified === true && typeof claims.email === "string" &&
-           emailSet.has(claims.email.trim().toLowerCase()))) ||
+        typeof claims.sub !== "string" || !subjectSet.has(claims.sub) ||
         !Number.isFinite(claims.exp) || claims.exp <= now - tolerance ||
         !Number.isFinite(claims.iat) || claims.iat > now + tolerance ||
         claims.exp <= claims.iat ||
