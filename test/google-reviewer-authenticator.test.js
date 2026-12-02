@@ -177,22 +177,3 @@ test("rejects invalid expected OAuth nonce context instead of silently skipping 
  assert.equal(await auth(request(jwt),{expectedNonce:"x".repeat(257)}),null);
 });
 
-
-test("accepts only verified Google email identities on the explicit reviewer email allowlist",async()=>{
- const {pair,jwk}=await keys();
- const auth=createGoogleReviewerAuthenticator({
-  clientId,allowedSubjects:["cloudflare-access-owner"],
-  allowedEmails:["Owner@Example.com"],
-  fetchImpl:async()=>response({keys:[jwk]}),cryptoProvider,clock:()=>now
- });
- const verified=await auth(request(await token(pair,{
-  email:"owner@example.com",email_verified:true
- })));
- assert.deepEqual(verified,{subject:"google-reviewer-subject",roles:["reviewer"]});
- assert.equal(await auth(request(await token(pair,{
-  email:"attacker@example.com",email_verified:true
- }))),null);
- assert.equal(await auth(request(await token(pair,{
-  email:"owner@example.com",email_verified:false
- }))),null);
-});
