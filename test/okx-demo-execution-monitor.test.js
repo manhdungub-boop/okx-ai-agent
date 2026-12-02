@@ -23,7 +23,7 @@ test("runs due reconciliations sequentially within a bounded batch and never wri
 test("does not invoke reconciler when there are no due candidates",async()=>{
  let reconciled=0;
  const result=await runOkxDemoExecutionMonitor({
-  mode:"demo",clock:()=>now,ledger:{async listReconciliationCandidates(){return[];}},
+  mode:"demo",clock:()=>now,ledger:{async listReconciliationCandidates(){return[];},async freezeScope(){return {frozen:true};}},
   reconciler:{async reconcileIntent(){reconciled++;}}
  });
  assert.equal(result.status,"NOT_DUE");
@@ -31,7 +31,7 @@ test("does not invoke reconciler when there are no due candidates",async()=>{
 });
 test("propagates reconciliation failures so the Durable Object can persist a scope freeze",async()=>{
  await assert.rejects(()=>runOkxDemoExecutionMonitor({
-  mode:"demo",clock:()=>now,ledger:{async listReconciliationCandidates(){return[{intentId:"a"}];}},
+  mode:"demo",clock:()=>now,ledger:{async listReconciliationCandidates(){return[{intentId:"a"}];},async freezeScope(){return {frozen:true};}},
   reconciler:{async reconcileIntent(){throw new Error("network error");}}
  }),/RECONCILIATION_BATCH_FAILED/);
 });
