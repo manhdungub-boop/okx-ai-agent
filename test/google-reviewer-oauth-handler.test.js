@@ -164,6 +164,14 @@ test("OAuth handler construction tolerates missing OAuth deployment config and f
   assert.equal(ledger.transactions.size, 0);
 });
 
+test("OAuth start fails closed without the trusted Cloudflare edge client address", async () => {
+  const { handler, ledger } = makeHarness();
+  const response = await handler(new Request(ORIGIN + "/auth/google/start"));
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "OAUTH_UNAVAILABLE");
+  assert.equal(ledger.transactions.size, 0);
+});
+
 test("OAuth start admission isolates each Cloudflare client and caps it at five per ten minutes", async () => {
   const { handler, ledger } = makeHarness();
   const responses = [];
