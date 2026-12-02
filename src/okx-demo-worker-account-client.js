@@ -131,7 +131,11 @@ export function createOkxDemoWorkerAccountClient({
     const data = await get("/api/v5/trade/order?instId=" + instId + "&clOrdId=" + clOrdId, { acceptedErrorCodes:["51603"] });
     if (data.length > 1 || data.some(row => !row || row.instId !== instId || row.clOrdId !== clOrdId ||
         typeof row.state !== "string" || typeof row.accFillSz !== "string" ||
-        typeof row.sz !== "string" || typeof row.ordId !== "string")) {
+        typeof row.sz !== "string" || typeof row.ordId !== "string" ||
+        !/^\d+$/.test(row.cTime||"") || !/^\d+$/.test(row.uTime||"") ||
+        Number(row.uTime)<Number(row.cTime) ||
+        (Number(row.accFillSz)>0&&(!/^\d+$/.test(row.fillTime||"")||
+          Number(row.fillTime)<Number(row.cTime)||Number(row.fillTime)>Number(row.uTime)))) {
       fail("OKX_DEMO_ORDER_LOOKUP_INVALID");
     }
     return tagged(data);
