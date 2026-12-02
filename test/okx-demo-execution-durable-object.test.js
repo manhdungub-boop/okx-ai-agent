@@ -121,7 +121,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   getFreeze(){return {frozen:false};}
  }
  const db=new DatabaseSync(":memory:");
- const ctx={storage:sqliteStorage(db)},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_REVIEWER_SUBJECTS:"verified-subject"};
+ const ctx={storage:sqliteStorage(db)},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_REVIEWER_SUBJECTS:"verified-subject",OKX_DEMO_RECOVERY_ACCOUNT_SCOPE:"verified-demo-account-scope"};
  const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
  const instance=new Rpc(ctx,env);
  assert.deepEqual(calls[0],["base",ctx,env]);
@@ -130,6 +130,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.equal(calls[1][2].scopeId,"scope-b");
  assert.equal(calls[1][2].cryptoProvider,globalThis.crypto);
  assert.equal(calls[1][2].approvalAuthority.capability,"trusted-reviewer-boundary");
+ assert.equal(calls[1][2].recoveryAccountScope,"verified-demo-account-scope");
  const sessionSecret="v".repeat(43),now=Date.now();
  await instance.createReviewerSession({sessionHash:await sessionHash(sessionSecret),subject:"verified-subject",createdAt:now,now,absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
