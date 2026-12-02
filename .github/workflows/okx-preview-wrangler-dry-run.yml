@@ -1,6 +1,7 @@
 name: OKX Preview Wrangler Dry Run
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - preview/integrate-oauth-with-pnl-freshness-v1
