@@ -354,11 +354,15 @@ test("rejects risk snapshots older than a fill whose reservation was released",a
   }});
   await assert.rejects(()=>prepared(ledger,{intentId:"stale-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
    clientOrderId:"cl-stale",algoClientOrderId:"algo-stale"}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
+  await assert.rejects(()=>prepared(ledger,{intentId:"equal-watermark-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
+   clientOrderId:"cl-equal",algoClientOrderId:"algo-equal",now:now+1000,observedAt:now+1000}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
   const staleState={observedAt:now+500,equityUsdt:50,openPositions:[
    {instrumentId:"BTC-USDT-SWAP",notionalUsdt:5.5,marginUsdt:2.75}
   ]};
   assert.throws(()=>ledger.claimSubmission({intentId:"next-entry",fingerprint:second.result.fingerprint,
    reconciledState:staleState,policy,now:now+1001}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
+  assert.throws(()=>ledger.claimSubmission({intentId:"next-entry",fingerprint:second.result.fingerprint,
+   reconciledState:{...staleState,observedAt:now+1000},policy,now:now+1001}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
   assert.equal(ledger.getIntent("next-entry").state,S.APPROVED);
   const fresh=ledger.claimSubmission({intentId:"next-entry",fingerprint:second.result.fingerprint,
    reconciledState:{...staleState,observedAt:now+1001},policy,now:now+1001});
