@@ -174,6 +174,8 @@ export class OkxDemoExecutionLedger {
         // never reached that marker cannot have reached OKX and is safe to release.
         sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL WHERE intent_id=? AND state=? AND post_started_at IS NULL",
           STATES.LOCAL_FAILED,item.intent_id,STATES.SUBMITTING);
+        sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,item.intent_id);
+        this.#maybeClearScopeFreeze(sql,now);
         this.#event(sql,{intentId:item.intent_id,type:"LOCAL_PREFLIGHT_RECOVERED",now,
           actor:"durable-restart-recovery",fingerprint:item.fingerprint,
           details:{reason:"post_start_marker_absent_no_exchange_request"}});
@@ -204,7 +206,7 @@ export class OkxDemoExecutionLedger {
       this.#expireDue(sql,now);
       this.#recoverAbandoned(sql,now,submissionTimeoutMs);
       return rows(sql.exec(
-        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
+        "SELECT intent_id,state,next_reconcile_at,reserved_notional_usdt FROM okx_demo_execution_intents WHERE scope_id=? AND state IN (?,?,?,?,?,?,?) AND (next_reconcile_at IS NULL OR next_reconcile_at<=?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze_intents fi WHERE fi.scope_id=okx_demo_execution_intents.scope_id AND fi.intent_id=okx_demo_execution_intents.intent_id)) ORDER BY COALESCE(next_reconcile_at,0),created_at LIMIT ?",
         this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
         "PROTECTION_FAILED","FILLED","CANCELED",now,"FILLED","CANCELED",limit
       )).map(row=>Object.freeze({
@@ -456,6 +458,7 @@ export class OkxDemoExecutionLedger {
       if(!row||row.state!==STATES.SUBMITTING||row.post_started_at!==null&&row.post_started_at!==undefined) fail("PREFLIGHT_FAILURE_NOT_ALLOWED");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,reserved_notional_usdt=0,next_reconcile_at=NULL WHERE intent_id=? AND state=? AND post_started_at IS NULL",
         STATES.LOCAL_FAILED,intentId,STATES.SUBMITTING);
+      sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
       this.#event(sql,{intentId,type:"LOCAL_PREFLIGHT_FAILED",now,actor:"execution-client",fingerprint:row.fingerprint,details:{reason}});
       this.#maybeClearScopeFreeze(sql,now);
       return Object.freeze({intentId,state:STATES.LOCAL_FAILED,scopeFrozen:this.#frozen(sql)?.frozen===1});
@@ -609,28 +612,14 @@ export class OkxDemoExecutionLedger {
           positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
-        const ownsRecovery=rows(sql.exec(
-          "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=? LIMIT 1",
-          this.scopeId,intentId
-        )).length>0;
-        const remaining=rows(sql.exec(
-          "SELECT intent_id FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0) LIMIT 1",
-          this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
-          STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
-        ));
-        if(ownsRecovery&&remaining.length>0) {
-          // Keep this verified terminal intent as a wake-up sentinel. Once the
-          // blocking approval is rejected/expired, it gets one more pass to clear
-          // the account freeze instead of leaving the scope frozen indefinitely.
-          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=? AND reserved_notional_usdt=0",
-            now+5000,intentId);
-        } else {
-          sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
-          this.#maybeClearScopeFreeze(sql,now);
-          // A terminal flat intent may drop its alarm; an open position retains
-          // the durable monitor deadline even when its TP/SL is verified.
-          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
-        }
+        // Terminal exchange evidence resolves this intent's freeze ownership.
+        // Other active intents keep the scope frozen independently; they must
+        // not depend on a dormant terminal intent remaining in the retry batch.
+        sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
+        this.#maybeClearScopeFreeze(sql,now);
+        // Keep a durable deadline when the verified terminal intent still owns
+        // an open position; otherwise its reconciliation alarm can be dropped.
+        sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
       }
       return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
     });
