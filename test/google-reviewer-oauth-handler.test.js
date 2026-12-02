@@ -121,6 +121,22 @@ test("OAuth start uses fixed origin/callback, PKCE S256 and a host-only transact
   assert.equal(ledger.transactions.size, 1);
 });
 
+test("OAuth handler remains constructible without the OAuth client secret and rejects sign-in before storage", async () => {
+  const ledger = makeLedger();
+  const handler = createGoogleReviewerOAuthHandler({
+    env: { OKX_DEMO_PREVIEW_ORIGIN: ORIGIN, GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID },
+    executionLedger: ledger,
+    authenticateGoogle: async () => ({ subject: "google-subject-123", roles: ["reviewer"] }),
+    fetchImpl: async () => new Response("{}"),
+    cryptoProvider: globalThis.crypto,
+    clock: () => 1_800_000_000_000
+  });
+  const response = await handler(new Request(ORIGIN + "/auth/google/start"));
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "OAUTH_UNAVAILABLE");
+  assert.equal(ledger.transactions.size, 0);
+});
+
 test("OAuth callback consumes the transaction, validates its nonce and creates an opaque session", async () => {
   const harness = makeHarness();
   const { handler, ledger, exchangeCalls, clock } = harness;
