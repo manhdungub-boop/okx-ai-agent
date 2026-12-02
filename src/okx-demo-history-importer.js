@@ -79,6 +79,8 @@ export async function syncOkxDemoPnlHistory({
         const rows = pageResult.records;
         const cursorBillId = pageResult.oldestBillId;
         const complete = pageResult.complete;
+        const baselineHighWaterBillId = checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId;
+        if (rows.length === 0 && !baselineHighWaterBillId) fail("EMPTY_HISTORY_BASELINE_REQUIRED");
         const importRows = kind === "funding"
           ? rows.filter(row => row.subType === "173" || row.subType === "174")
           : rows;
@@ -88,7 +90,7 @@ export async function syncOkxDemoPnlHistory({
         const committed = await commitOkxDemoPnlImportPage({
           streamKey, page: pageEnvelope, ledger,
           cursorBillId, complete, committedAt: clock(),
-          baselineHighWaterBillId: checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId
+          baselineHighWaterBillId
         });
         pagesThisRun += 1;
         appendedThisRun += committed.appended;
