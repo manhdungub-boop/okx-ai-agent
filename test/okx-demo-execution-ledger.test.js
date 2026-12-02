@@ -327,10 +327,11 @@ test("moves reconciled filled exposure out of the pending-order reservation exac
   }});
   assert.equal(rec.reservedNotionalUsdt,15);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,15);
+  ledger.clock=()=>now+1;
   const nextProposal=proposal("SOL-USDT-SWAP",29.5,"cl-next","algo-next");
   const next=await ledger.createIntent({intentId:"intent-next",proposal:nextProposal,
-   riskDecision:{approved:true,policy,snapshot:{observedAt:now,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:5.5,marginUsdt:2.75}]}},
-   now,expiresAt:now+60000});
+   riskDecision:{approved:true,policy,snapshot:{observedAt:now+1,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:5.5,marginUsdt:2.75}]}},
+   now:now+1,expiresAt:now+60001});
   assert.equal(next.state,S.AWAITING_APPROVAL);
  } finally {db.close();}
 });
@@ -352,6 +353,7 @@ test("rejects risk snapshots older than a fill whose reservation was released",a
    cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5.5,
    reconciledFilledNotionalUsdt:5,protectionVerified:true,parentTerminal:false,positionReconciled:true
   }});
+  ledger.clock=()=>now+1000;
   await assert.rejects(()=>prepared(ledger,{intentId:"stale-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
    clientOrderId:"cl-stale",algoClientOrderId:"algo-stale"}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
   await assert.rejects(()=>prepared(ledger,{intentId:"equal-watermark-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
@@ -419,8 +421,8 @@ test("fill observed before position snapshot remains fully reserved and is not u
   }});
   assert.equal(settled.reservedNotionalUsdt,0);
   assert.equal(ledger.getIntent("intent-1").reserved_notional_usdt,0);
-  ledgerNow=now+1000;
-  const nextAfterPosition=await prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:30,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2",observedAt:now+1000,now:now+1000});
+  ledgerNow=now+1001;
+  const nextAfterPosition=await prepared(ledger,{intentId:"intent-next-2",instrumentId:"ETH-USDT-SWAP",notionalUsdt:30,clientOrderId:"cl-next-2",algoClientOrderId:"algo-next-2",observedAt:now+1001,now:now+1001});
   assert.equal(nextAfterPosition.result.state,S.AWAITING_APPROVAL);
  } finally {db.close();}
 });
@@ -707,8 +709,16 @@ test("clears a safe terminal freeze after the blocking pending approval expires"
    positionNotionalUsdt:0,reconciledFilledNotionalUsdt:20,protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
   assert.equal(ledger.getFreeze().frozen,true);
-  ledger.listReconciliationCandidates({now:now+60001});
+  const due=ledger.listReconciliationCandidates({now:now+60001});
   assert.equal(ledger.getIntent("expiring-pending").state,S.EXPIRED);
+  assert.ok(due.some(item=>item.intentId==="safe-terminal"));
+  assert.equal(ledger.getFreeze().frozen,true);
+  ledger.recordReconciliation({intentId:"safe-terminal",now:now+60002,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-safe",observedAt:now+60002,exchangeOrderFillAt:now,
+   exchangeOrderUpdatedAt:now,accountSnapshotAt:now+60002,filledSize:"1",
+   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
+   reconciledFilledNotionalUsdt:20,protectionVerified:false,parentTerminal:true,positionReconciled:true
+  }});
   assert.equal(ledger.getFreeze().frozen,false);
  } finally {db.close();}
 });
