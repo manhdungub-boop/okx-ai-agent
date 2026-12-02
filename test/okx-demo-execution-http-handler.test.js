@@ -165,7 +165,7 @@ test("Cloudflare Access sessions use a returned CSRF token and do not require a 
  const health=await handler(req("/api/demo/execution/health"));
  assert.equal(health.status,200);
  assert.equal((await payload(health)).csrfToken,CSRF);
- const proposalResponse=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{"x-csrf-token":CSRF}}));
+ const proposalResponse=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{"cookie":"","x-csrf-token":CSRF}}));
  assert.equal(proposalResponse.status,201);
  assert.equal(calls.filter(x=>x[0]==="propose").length,1);
  const wrong=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{"x-csrf-token":"d".repeat(64)}}));
