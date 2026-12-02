@@ -154,9 +154,21 @@ export async function createOkxDemoExecutionRuntime({
   enabled:env.OKX_DEMO_EXECUTION_ENABLED==="true",
   orderWritesEnabled,coordinator,ledger,authenticateRequest:authenticate,
   readAccount:async()=>{
+   const safeRead=async(stage,operation)=>{
+    try{return await operation();}
+    catch(error){
+     const name=typeof error?.name==="string"?error.name:"UnknownError";
+     const safeName=name.replace(/[^A-Za-z0-9]/g,"").slice(0,32)||"UnknownError";
+     // Never log exception messages, request headers, credentials, signatures, or response bodies.
+     console.error("OKX_DEMO_ACCOUNT_READ_FAILED",JSON.stringify({stage,errorType:safeName}));
+     fail("ACCOUNT_READ_"+stage.toUpperCase()+"_"+safeName.toUpperCase());
+    }
+   };
    const [balance,accountPositionRisk,positions,accountConfig]=await Promise.all([
-    accountClient.getBalance(),accountClient.getAccountPositionRisk(),
-    accountClient.getPositions(),accountClient.getAccountConfig()
+    safeRead("balance",()=>accountClient.getBalance()),
+    safeRead("position_risk",()=>accountClient.getAccountPositionRisk()),
+    safeRead("positions",()=>accountClient.getPositions()),
+    safeRead("account_config",()=>accountClient.getAccountConfig())
    ]);
    if(![balance,accountPositionRisk,positions,accountConfig].every(x=>x?.mode==="demo"&&x.readOnly===true&&x.source==="OKX_DEMO_PRIVATE_REST"&&Array.isArray(x.data))) fail("UNTRUSTED_DEMO_ACCOUNT_RESPONSE");
    if(balance.data.length!==1||accountPositionRisk.data.length!==1||accountConfig.data.length!==1) fail("OKX_DEMO_ACCOUNT_SNAPSHOT_INVALID");
