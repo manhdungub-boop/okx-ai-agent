@@ -287,3 +287,59 @@ test("restarted scope preserves the persisted monitor-failure recovery alarm",as
  assert.equal(typeof alarms[0],"number");
  assert.notEqual(alarms[0],"deleted");
 });
+
+test("SQL-wide monitor freeze survives restart when independent DO latch write fails",async()=>{
+ const alarms=[];let frozen=false;
+ const storage={
+  async get(){return undefined;},
+  async put(){throw new Error("DO storage write unavailable");},
+  async setAlarm(value){alarms.push(value);},
+  async delete(){},
+  async deleteAlarm(){}
+ };
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  freezeScopeForMonitorFailure(){frozen=true;return {frozen:true,reason:"MONITOR_FAILED"};}
+  listReconciliationCandidates(){return[];}
+  getFreeze(){return {frozen,reason:frozen?"MONITOR_FAILED":null};}
+  getNextReconciliationAt(){return null;}
+  createIntent(){return {created:true};}
+ }
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-latch-write-failed"});
+ await assert.rejects(()=>instance.alarm(),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ await assert.rejects(()=>instance.createIntent({intentId:"blocked-memory"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ const restarted=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-latch-write-failed"});
+ await assert.rejects(()=>restarted.createIntent({intentId:"blocked-after-restart"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ assert.equal(frozen,true);
+ assert.equal(alarms.length,1);
+ assert.ok(alarms[0]>Date.now());
+});
+
+test("scheduled monitor failure persists SQL fallback and alarm when DO latch write fails",async()=>{
+ const alarms=[];let frozen=false;
+ const storage={
+  async get(){return undefined;},
+  async put(){throw new Error("DO storage write unavailable");},
+  async setAlarm(value){alarms.push(value);},
+  async delete(){},
+  async deleteAlarm(){}
+ };
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  freezeScopeForMonitorFailure(){frozen=true;return {frozen:true,reason:"MONITOR_FAILED"};}
+  listReconciliationCandidates(){return[];}
+  getFreeze(){return {frozen,reason:frozen?"MONITOR_FAILED":null};}
+  getNextReconciliationAt(){return null;}
+  createIntent(){return {created:true};}
+ }
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-scheduled-latch-failed"});
+ await assert.rejects(()=>instance.recordScheduledMonitorFailure(),/MONITOR_FAILURE_RECOVERY_INCOMPLETE/);
+ const restarted=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-scheduled-latch-failed"});
+ await assert.rejects(()=>restarted.createIntent({intentId:"blocked-after-restart"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+ assert.equal(frozen,true);
+ assert.equal(alarms.length,1);
+});
