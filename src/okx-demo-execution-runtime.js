@@ -48,9 +48,18 @@ export async function createOkxDemoExecutionRuntime({
  const allowedSubjects=env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim());
  if(!allowedSubjects.length||allowedSubjects.some(value=>!value)||new Set(allowedSubjects).size!==allowedSubjects.length)fail("GOOGLE_REVIEWER_CONFIGURATION_INVALID");
  const ledger=getOkxDemoExecutionLedgerStub(env);
- const authenticateGoogle=text(env.GOOGLE_OAUTH_CLIENT_ID)
-  ?createGoogleReviewerAuthenticator({clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,fetchImpl,cryptoProvider,clock})
-  :async()=>null;
+ let authenticateGoogle=async()=>null;
+ if(text(env.GOOGLE_OAUTH_CLIENT_ID)){
+  try{
+   authenticateGoogle=createGoogleReviewerAuthenticator({
+    clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,fetchImpl,cryptoProvider,clock
+   });
+  }catch{
+   // Invalid OAuth provisioning must not prevent existing-session logout or
+   // authenticated runtime construction. OAuth callback authentication fails closed.
+   authenticateGoogle=async()=>null;
+  }
+ }
  const authenticateRequest=createGoogleReviewerSessionAuthenticator({
   executionLedger:ledger,cryptoProvider,clock
  });
