@@ -62,7 +62,7 @@ function safeIntent(intent){
  * It intentionally exposes no Live, cancel, amend, transfer, or withdrawal route.
  */
 export function createOkxDemoExecutionHttpHandler({
-  enabled=false,orderWritesEnabled=false,coordinator,ledger,authenticateRequest
+  enabled=false,orderWritesEnabled=false,coordinator,ledger,authenticateRequest,readAccount
 }={}){
   if(typeof enabled!=="boolean"||typeof orderWritesEnabled!=="boolean"||!coordinator||
     !["propose","approve","reject","submitApproved","reconcile"].every(k=>typeof coordinator[k]==="function")||
@@ -116,6 +116,12 @@ export function createOkxDemoExecutionHttpHandler({
           !exactKeys(body.proposal,PROPOSAL_KEYS)) return json(400,{error:"PROPOSAL_FIELDS_INVALID"});
         const result=await coordinator.propose({proposal:body.proposal});
         return json(result?.created===true?201:422,result);
+      }
+
+      if(request.method==="GET"&&url.pathname==="/api/demo/execution/account"){
+        if(typeof readAccount!=="function") return json(503,{error:"READ_ONLY_ACCOUNT_UNAVAILABLE"});
+        const snapshot=await readAccount();
+        return json(200,{mode:"demo",readOnly:true,account:snapshot});
       }
 
       const intentMatch=url.pathname.match(/^\/api\/demo\/execution\/intents\/([A-Za-z0-9_-]{1,128})(?:\/(approve|reject|submit|reconcile))?$/);
