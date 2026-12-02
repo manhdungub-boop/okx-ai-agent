@@ -349,12 +349,12 @@ test("real Worker router rejects unauthenticated submit before coordinator or ex
 });
 
 
-test("Preview Worker runtime completes Google OAuth and logout with order writes disabled and no OKX credentials", async () => {
+test("Preview Worker runtime completes Google OAuth and logout with execution disabled and no OKX credentials", async () => {
   const db = new DatabaseSync(":memory:");
   const Rpc = createOkxDemoExecutionLedgerRpcClass(class { constructor() {} }, IntegrationLedger);
   const env = {
     OKX_DEMO_MODE: "demo",
-    OKX_DEMO_EXECUTION_ENABLED: "true",
+    OKX_DEMO_EXECUTION_ENABLED: "false",
     OKX_DEMO_ORDER_WRITES_ENABLED: "false",
     OKX_DEMO_EXECUTION_SCOPE_ID: "preview-oauth-runtime-test",
     OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
@@ -402,6 +402,9 @@ test("Preview Worker runtime completes Google OAuth and logout with order writes
   };
 
   try {
+    const executionHealth = await worker.fetch(new Request(ORIGIN + "/api/demo/execution/health"), env);
+    assert.equal(executionHealth.status, 404);
+    assert.equal(await executionHealth.text(), "Not Found");
     const started = await worker.fetch(new Request(ORIGIN + "/auth/google/start", { headers: { "cf-connecting-ip": "203.0.113.11" } }), env);
     assert.equal(started.status, 302);
     const authorizationUrl = new URL(started.headers.get("location"));

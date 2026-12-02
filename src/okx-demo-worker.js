@@ -80,7 +80,12 @@ export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
 
 export default {
   async fetch(request, env, ctx) {
-    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true") {
+    const url = new URL(request.url);
+    const oauthRoute =
+      (url.pathname === "/auth/google/start" && request.method === "GET") ||
+      (url.pathname === "/auth/google/callback" && request.method === "GET") ||
+      (url.pathname === "/auth/logout" && request.method === "POST");
+    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true" && !oauthRoute) {
       return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
     }
     try {

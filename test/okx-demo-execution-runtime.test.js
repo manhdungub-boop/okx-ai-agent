@@ -2,10 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createOkxDemoExecutionRuntime } from "../src/okx-demo-execution-runtime.js";
 
-test("Preview execution runtime keeps the master execution flag mandatory",async()=>{
- await assert.rejects(()=>createOkxDemoExecutionRuntime({
-  env:{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"false",OKX_DEMO_ORDER_WRITES_ENABLED:"false"}
- }),/DEMO_EXECUTION_FEATURE_FLAG_REQUIRED/);
+test("Preview runtime serves OAuth-only routes while execution stays disabled",async()=>{
+ const ledger=makeExecutionLedgerStub();
+ const env={
+  OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"false",
+  OKX_DEMO_ORDER_WRITES_ENABLED:"false",
+  OKX_DEMO_EXECUTION_SCOPE_ID:"oauth-only-test",
+  OKX_DEMO_PREVIEW_ORIGIN:"https://preview.example.test",
+  GOOGLE_REVIEWER_SUBJECTS:"preview-reviewer",
+  OKX_DEMO_EXECUTION_LEDGER:{idFromName(name){return name;},get(){return ledger;}}
+ };
+ const handle=await createOkxDemoExecutionRuntime({env,fetchImpl:async()=>{throw new Error("NETWORK_SHOULD_NOT_RUN");}});
+ const execution=await handle(new Request("https://preview.example.test/api/demo/execution/health"));
+ assert.equal(execution.status,404);
+ assert.equal(await execution.text(),"Not Found");
+ const oauth=await handle(new Request("https://preview.example.test/auth/google/start",{headers:{"cf-connecting-ip":"203.0.113.9"}}));
+ assert.equal(oauth.status,503);
+ assert.deepEqual(await oauth.json(),{error:"OAUTH_UNAVAILABLE"});
 });
 
 test("Preview runtime can initialize its reviewer OAuth boundary while order writes remain disabled",async()=>{
