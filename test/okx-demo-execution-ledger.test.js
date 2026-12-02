@@ -641,6 +641,12 @@ test("Durable Object history-gap recovery is scoped, reviewer-approved, atomic, 
    payloadFingerprint:"a".repeat(64),expectedState:state,
    approvalIdempotencyKey:"recovery-approval-key-0001",
    createdAt:now+3,expiresAt:now+60000};
+  const otherScopeLedger=new OkxDemoExecutionLedger({storage},{scopeId:"different-demo-scope",
+   cryptoProvider:globalThis.crypto,clock:()=>now+3,approvalAuthority:authority,
+   recoveryAccountScope:"different-account-scope"});
+  assert.throws(()=>otherScopeLedger.createHistoryRecoveryApprovalTicket({
+   ...ticketInput,ticketId:"cross-scope-recovery-ticket-01"
+  }),/RECOVERY_GAP_STATE_CHANGED/);
   assert.throws(()=>ledger.createHistoryRecoveryApprovalTicket({...ticketInput,authority:{}}),
    /RECOVERY_SERVICE_AUTHORITY_REQUIRED/);
   clock=now+3;
@@ -740,5 +746,25 @@ test("Durable Object history recovery rejects stale state, cross-scope attestati
   assert.equal(ledger.getHistoryRecoveryApprovalTicket(ticket.ticketId).consumedAt,null);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM demo_history_recovery_attestations WHERE scope_id=?")
    .get("demo-account-scope-1").n,0);
+ }finally{db.close();}
+});
+
+
+test("Durable Object history recovery fails closed when trusted account scope is not configured",()=>{
+ const {db,storage,authority}=fixture();
+ const unconfigured=new OkxDemoExecutionLedger({storage},{
+  scopeId:"demo-account-scope-1",cryptoProvider:globalThis.crypto,clock:()=>now,
+  approvalAuthority:authority
+ });
+ try{
+  assert.throws(()=>unconfigured.commitApprovedHistoryRecovery({
+   authority,ticketId:"recovery-ticket-unconfigured-01",
+   payloadFingerprint:"f".repeat(64),approvalIdempotencyKey:"recovery-key-unconfigured-01",
+   principal:{subject:"reviewer",roles:["reviewer"]},
+   expectedState:{},records:[{billId:"2"}],events:[],
+   accountScope:"demo-account-scope-1",evidenceSha256:"e".repeat(64),
+   attestationId:"recovery-attestation-unconfigured-01",
+   fromBillIdExclusive:"1",toBillIdInclusive:"2",committedAt:now
+  }),/INVALID_HISTORY_RECOVERY_COMMIT/);
  }finally{db.close();}
 });
