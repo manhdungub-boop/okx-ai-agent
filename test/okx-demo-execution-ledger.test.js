@@ -230,26 +230,25 @@ async function finishFreezeRecovery(ledger) {
  assert.equal(ledger.getNextReconciliationAt(),null);
 }
 
-test("freeze owner remains reconcilable after another pending intent is rejected",async()=>{
+test("verified terminal freeze ownership is released when another pending intent is rejected",async()=>{
  const {db,ledger,authority}=await freezeWithPendingIntent();
  try {
-  const due=ledger.listReconciliationCandidates({now:now+6000});
-  assert.ok(due.some(item=>item.intentId==="freeze-owner"&&item.reservedNotionalUsdt===0));
+  assert.equal(ledger.getFreeze().frozen,true);
+  assert.equal(ledger.listReconciliationCandidates({now:now+6000}).some(item=>item.intentId==="freeze-owner"),false);
   ledger.rejectIntent({intentId:"pending",fingerprint:ledger.getIntent("pending").fingerprint,
    confirmationPhrase:"REJECT pending",reviewer:"reviewer",authority,now:now+6000});
-  const afterReject=ledger.listReconciliationCandidates({now:now+6000});
-  assert.ok(afterReject.some(item=>item.intentId==="freeze-owner"));
-  await finishFreezeRecovery(ledger);
+  assert.equal(ledger.getFreeze().frozen,false);
+  assert.equal(ledger.listReconciliationCandidates({now:now+6000}).some(item=>item.intentId==="freeze-owner"),false);
  } finally {db.close();}
 });
 
-test("freeze owner remains reconcilable after another pending intent expires",async()=>{
+test("verified terminal freeze ownership is released when another pending intent expires",async()=>{
  const {db,ledger}=await freezeWithPendingIntent({secondExpiresAt:now+5000});
  try {
-  const due=ledger.listReconciliationCandidates({now:now+6000});
+  ledger.listReconciliationCandidates({now:now+6000});
   assert.equal(ledger.getIntent("pending").state,S.EXPIRED);
-  assert.ok(due.some(item=>item.intentId==="freeze-owner"&&item.reservedNotionalUsdt===0));
-  await finishFreezeRecovery(ledger);
+  assert.equal(ledger.getFreeze().frozen,false);
+  assert.equal(ledger.listReconciliationCandidates({now:now+6000}).some(item=>item.intentId==="freeze-owner"),false);
  } finally {db.close();}
 });
 
@@ -709,7 +708,7 @@ test("final POST marker refuses to cross the boundary after an account scope fre
  } finally {db.close();}
 });
 
-test("clears a safe terminal freeze after the blocking pending approval expires",async()=>{
+test("clears a safe terminal freeze when the blocking pending approval expires",async()=>{
  const {db,ledger,authority}=fixture();
  try {
   const terminal=await prepared(ledger,{intentId:"safe-terminal",notionalUsdt:20,clientOrderId:"cl-safe",algoClientOrderId:"algo-safe"});
@@ -727,14 +726,8 @@ test("clears a safe terminal freeze after the blocking pending approval expires"
   assert.equal(ledger.getFreeze().frozen,true);
   const due=ledger.listReconciliationCandidates({now:now+60001});
   assert.equal(ledger.getIntent("expiring-pending").state,S.EXPIRED);
-  assert.ok(due.some(item=>item.intentId==="safe-terminal"));
-  assert.equal(ledger.getFreeze().frozen,true);
-  ledger.recordReconciliation({intentId:"safe-terminal",now:now+60002,observation:{
-   verified:true,state:"FILLED",clOrdId:"cl-safe",observedAt:now+60002,exchangeOrderFillAt:now,
-   exchangeOrderUpdatedAt:now,accountSnapshotAt:now+60002,filledSize:"1",
-   cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,positionNotionalUsdt:0,
-   reconciledFilledNotionalUsdt:20,protectionVerified:false,parentTerminal:true,positionReconciled:true
-  }});
+  assert.equal(due.some(item=>item.intentId==="safe-terminal"),false);
   assert.equal(ledger.getFreeze().frozen,false);
  } finally {db.close();}
 });
+
