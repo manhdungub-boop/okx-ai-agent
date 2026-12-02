@@ -624,3 +624,37 @@ test("atomically caps open-position plus concurrent pending margin at current eq
   await assert.rejects(()=>prepared(ledger,{intentId:"margin-second",instrumentId:"ETH-USDT-SWAP",notionalUsdt:11,leverage:1,clientOrderId:"cl-margin-b",algoClientOrderId:"algo-margin-b",equityUsdt:25}),/AGGREGATE_MARGIN_LIMIT/);
  } finally {db.close();}
 });
+
+test("safe reconciliation of another intent cannot clear an unresolved terminal-position freeze",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const first=await prepared(ledger,{intentId:"terminal-open",notionalUsdt:20,clientOrderId:"cl-open",algoClientOrderId:"algo-open"});
+  const second=await prepared(ledger,{intentId:"terminal-flat",instrumentId:"ETH-USDT-SWAP",notionalUsdt:10,clientOrderId:"cl-flat",algoClientOrderId:"algo-flat"});
+  ledger.approveIntent({intentId:"terminal-open",fingerprint:first.result.fingerprint,confirmationPhrase:"APPROVE terminal-open",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"terminal-open",fingerprint:first.result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"terminal-open",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-open",now});
+  ledger.recordReconciliation({intentId:"terminal-open",now,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-open",observedAt:now,exchangeOrderFillAt:now,exchangeOrderUpdatedAt:now,
+   accountSnapshotAt:now,filledSize:"1",cumulativeFilledNotionalUsdt:20,remainingOrderNotionalUsdt:0,
+   positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,protectionVerified:true,parentTerminal:true,positionReconciled:true
+  }});
+  ledger.approveIntent({intentId:"terminal-flat",fingerprint:second.result.fingerprint,confirmationPhrase:"APPROVE terminal-flat",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"terminal-flat",fingerprint:second.result.fingerprint,
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:20,marginUsdt:10}]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"terminal-flat",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-flat",now});
+  ledger.recordReconciliation({intentId:"terminal-flat",now,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-flat",observedAt:now,exchangeOrderFillAt:now,exchangeOrderUpdatedAt:now,
+   accountSnapshotAt:now,filledSize:"1",cumulativeFilledNotionalUsdt:10,remainingOrderNotionalUsdt:0,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:10,protectionVerified:false,parentTerminal:true,positionReconciled:true
+  }});
+  ledger.freezeScope({intentId:"terminal-open",reason:"POSITION_RECONCILIATION_READ_FAILED",now:now+1000});
+  assert.equal(ledger.getFreeze().frozen,true);
+  ledger.recordReconciliation({intentId:"terminal-flat",now:now+2000,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-flat",observedAt:now+2000,exchangeOrderFillAt:now,exchangeOrderUpdatedAt:now,
+   accountSnapshotAt:now+2000,filledSize:"1",cumulativeFilledNotionalUsdt:10,remainingOrderNotionalUsdt:0,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:10,protectionVerified:false,parentTerminal:true,positionReconciled:true
+  }});
+  assert.equal(ledger.getFreeze().frozen,true);
+  assert.ok(ledger.listReconciliationCandidates({now:now+6000}).some(x=>x.intentId==="terminal-open"));
+ } finally {db.close();}
+});
