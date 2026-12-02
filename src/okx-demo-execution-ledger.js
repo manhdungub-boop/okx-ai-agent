@@ -587,7 +587,7 @@ export class OkxDemoExecutionLedger {
             this.scopeId,now);
           // Once the freeze is cleared, a flat terminal intent no longer needs
           // a retry alarm; otherwise its stale deadline can wake the DO forever.
-          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0",intentId);
+          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
         }
       }
       return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
