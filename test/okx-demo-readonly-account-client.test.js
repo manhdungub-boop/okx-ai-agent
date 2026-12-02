@@ -252,3 +252,16 @@ test("bill subtype catalog is fetched read-only and validates type filters and m
   {subType:"173",subTypeDesc:"Expense"},{subType:"173",subTypeDesc:"Duplicate"}]}]));
  await assert.rejects(()=>invalid.getAccountBillSubtypes(),/OKX_DEMO_BILL_SUBTYPES_INVALID/);
 });
+
+test("bounds and cancels oversized HTTP error bodies before parsing diagnostics",async()=>{
+ let canceled=false;
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new Uint8Array(256*1024+1));},
+  cancel(){canceled=true;}
+ });
+ const response=new Response(stream,{status:500,headers:{"content-type":"application/json"}});
+ const errorClient=makeClient(async()=>response);
+ await assert.rejects(()=>errorClient.getBalance(),error=>
+  error?.message==="OKX_DEMO_HTTP_ERROR"&&error.statusCode===500&&error.apiCode===undefined);
+ assert.equal(canceled,true);
+});
