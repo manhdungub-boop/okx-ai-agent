@@ -46,10 +46,10 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
   getReconciledState:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_RECONCILIATION",accountSnapshotTimestamp:now,equityUsdt:50,openPositions:[]}),
   getLeverageInfo:async()=>({mode:"demo",readOnly:true,source:"OKX_DEMO_PRIVATE_REST",data:[{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]}),
   policy,
-  fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):{
-   status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
-   async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data:[{sCode:"0",clOrdId:"demoOrder0001",ordId:"order-123"}]})).buffer;}
-  };},
+  fetchImpl:async(url,options)=>{calls.requests.push({url,options});return fetchImpl?fetchImpl(url,options):new Response(
+   JSON.stringify({code:"0",data:[{sCode:"0",clOrdId:"demoOrder0001",ordId:"order-123"}]}),
+   {status:200,headers:{"content-type":"application/json"}}
+  );},
   clock:()=>now,timeoutMs:500
  });
  return {client,calls,ledger};
@@ -97,10 +97,10 @@ test("local signer failure is terminally recorded before any exchange POST",asyn
 });
 
 test("exchange error response remains UNKNOWN until independent order lookup",async()=>{
- const {client,calls}=setup({fetchImpl:async()=>({
-  status:200,ok:true,headers:{get:name=>name==="content-type"?"application/json":null},
-  async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"1",msg:"exchange rejected",data:[{sCode:"51000",sMsg:"invalid"}]})).buffer;}
- })});
+ const {client,calls}=setup({fetchImpl:async()=>new Response(
+  JSON.stringify({code:"1",msg:"exchange rejected",data:[{sCode:"51000",sMsg:"invalid"}]}),
+  {status:200,headers:{"content-type":"application/json"}}
+ )});
  const result=await client.submitApprovedIntent({intentId:"intent-exchange-error",fingerprint:"a".repeat(64)});
  assert.equal(result.status,"EXCHANGE_REJECTION_REQUIRES_READ_ONLY_RECONCILIATION");
  assert.equal(calls.requests.length,1);
@@ -131,4 +131,21 @@ test("rejects configured leverage mismatch before consuming the durable submissi
  await assert.rejects(()=>badClient.submitApprovedIntent({intentId:"intent-leverage-mismatch",fingerprint:"a".repeat(64)}),/LEVERAGE_CONFIGURATION_MISMATCH/);
  assert.equal(mismatch.calls.claims.length,0);
  assert.equal(mismatch.calls.requests.length,0);
+});
+
+test("rejects and cancels an oversized streamed exchange response",async()=>{
+ let canceled=false;
+ const stream=new ReadableStream({
+  start(controller){controller.enqueue(new Uint8Array(32769));},
+  cancel(){canceled=true;}
+ });
+ const {client,calls}=setup({fetchImpl:async()=>new Response(stream,{
+  status:200,headers:{"content-type":"application/json"}
+ })});
+ const result=await client.submitApprovedIntent({intentId:"intent-oversized",fingerprint:"a".repeat(64)});
+ assert.equal(result.status,"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION");
+ assert.equal(calls.requests.length,1);
+ assert.equal(calls.outcomes.length,1);
+ assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
+ assert.equal(canceled,true);
 });
