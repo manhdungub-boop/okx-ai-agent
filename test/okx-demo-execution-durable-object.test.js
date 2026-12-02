@@ -7,6 +7,25 @@ import {
   okxDemoExecutionObjectName
 } from "../src/okx-demo-execution-durable-object.js";
 
+async function sessionHash(secret) {
+ const digest=await globalThis.crypto.subtle.digest("SHA-256",new TextEncoder().encode("okx-google-reviewer-session:v1:"+secret));
+ return [...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+function sqliteStorage(db) {
+ return {
+  sql:{exec(query,...bindings){
+   const statement=db.prepare(query);
+   if(/^\s*(SELECT|PRAGMA|WITH)\b/i.test(query))return {toArray:()=>statement.all(...bindings)};
+   statement.run(...bindings);return {toArray:()=>[]};
+  }},
+  transactionSync(callback){
+   db.exec("BEGIN IMMEDIATE");
+   try{const result=callback();db.exec("COMMIT");return result;}
+   catch(error){db.exec("ROLLBACK");throw error;}
+  }
+ };
+}
+
 test("execution scope maps deterministically to one stable non-secret DO name",()=>{
  assert.equal(okxDemoExecutionObjectName("demo-scope-1"),"okx-demo-execution-v1:demo-scope-1");
  assert.equal(okxDemoExecutionObjectName("demo-scope-1"),okxDemoExecutionObjectName("demo-scope-1"));
@@ -101,16 +120,9 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   getReconciliations(x){return [{observationId:x}];}
   getFreeze(){return {frozen:false};}
  }
- const ctx={storage:"sqlite"},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_OAUTH_CLIENT_ID:"okx-preview-client-id.apps.googleusercontent.com",GOOGLE_REVIEWER_SUBJECTS:"verified-subject"};
- const googleFactory=({clientId,allowedSubjects})=>{
-  assert.equal(clientId,"okx-preview-client-id.apps.googleusercontent.com");
-  assert.deepEqual(allowedSubjects,["verified-subject"]);
-  return async request=>{
-   assert.equal(request.headers.get("Authorization"),"Bearer verified-test-token");
-   return {subject:"verified-subject",roles:["reviewer"]};
-  };
- };
- const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger,googleFactory);
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_REVIEWER_SUBJECTS:"verified-subject"};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
  const instance=new Rpc(ctx,env);
  assert.deepEqual(calls[0],["base",ctx,env]);
  assert.equal(calls[1][0],"ledger");
@@ -118,9 +130,11 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.equal(calls[1][2].scopeId,"scope-b");
  assert.equal(calls[1][2].cryptoProvider,globalThis.crypto);
  assert.equal(calls[1][2].approvalAuthority.capability,"trusted-reviewer-boundary");
+ const sessionSecret="v".repeat(43),now=Date.now();
+ await instance.createReviewerSession({sessionHash:await sessionHash(sessionSecret),subject:"verified-subject",createdAt:now,now,absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
- assert.deepEqual(await instance.approveIntent({intentId:"i",idToken:"verified-test-token",reviewer:"spoofed@example.test"}),{approved:true});
- assert.deepEqual(await instance.rejectIntent({intentId:"i",idToken:"verified-test-token",reviewer:"spoofed@example.test"}),{rejected:true});
+ assert.deepEqual(await instance.approveIntent({intentId:"i",sessionSecret,reviewer:"spoofed@example.test"}),{approved:true});
+ assert.deepEqual(await instance.rejectIntent({intentId:"i",sessionSecret,reviewer:"spoofed@example.test"}),{rejected:true});
  assert.equal(calls.find(x=>x[0]==="approveIntent")[1].reviewer,"verified-subject");
  assert.equal(calls.find(x=>x[0]==="rejectIntent")[1].reviewer,"verified-subject");
  assert.equal(calls.find(x=>x[0]==="approveIntent")[1].authority.capability,"trusted-reviewer-boundary");
@@ -134,8 +148,84 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.deepEqual(await instance.getReconciliations("i"),[{observationId:"i"}]);
  assert.deepEqual(await instance.getFreeze(),{frozen:false});
  assert.throws(()=>new Rpc(ctx,{}),/INVALID_EXECUTION_SCOPE/);
+ db.close();
 });
 
+
+test("reviewer allowlist is rechecked when an existing session is resolved and touched",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const allowedEnv={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-allowlist",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const allowed=new Rpc(ctx,allowedEnv);
+ const secret="a".repeat(43),hash=await sessionHash(secret),now=Date.now();
+ await allowed.createReviewerSession({sessionHash:hash,subject:"reviewer-a",createdAt:now,now,
+  absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
+ const removed=new Rpc(ctx,{...allowedEnv,GOOGLE_REVIEWER_SUBJECTS:"reviewer-b"});
+ assert.equal(await removed.resolveReviewerSession({sessionHash:hash,now:now+1}),null);
+ assert.equal(await removed.touchReviewerSession({sessionHash:hash,now:now+1,idleExpiresAt:now+10000}),null);
+ db.close();
+});
+
+test("reviewer session touch uses the DO clock and cannot revive an idle-expired session",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-touch-clock",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
+ const secret="b".repeat(43),hash=await sessionHash(secret),created=Date.now();
+ await instance.createReviewerSession({sessionHash:hash,subject:"reviewer-a",createdAt:created,now:created,
+  absoluteExpiresAt:created+60000,idleExpiresAt:created+20});
+ await new Promise(resolve=>setTimeout(resolve,30));
+ const touched=await instance.touchReviewerSession({sessionHash:hash,now:created,idleExpiresAt:created+30000});
+ assert.equal(touched,null);
+ db.close();
+});
+
+test("concurrent reviewer session touches never shorten the stored idle deadline",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-touch-monotonic",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
+ const secret="c".repeat(43),hash=await sessionHash(secret),now=Date.now();
+ await instance.createReviewerSession({sessionHash:hash,subject:"reviewer-a",createdAt:now,now,
+  absoluteExpiresAt:now+120000,idleExpiresAt:now+1000});
+ const [first,second]=await Promise.all([
+  instance.touchReviewerSession({sessionHash:hash,now,idleExpiresAt:now+10000}),
+  instance.touchReviewerSession({sessionHash:hash,now:now+1,idleExpiresAt:now+20000})
+ ]);
+ const stored=db.prepare("SELECT idle_expires_at FROM okx_demo_reviewer_sessions WHERE session_hash=?").get(hash);
+ assert.ok(stored.idle_expires_at>=Math.max(first.idleExpiresAt,second.idleExpiresAt));
+ assert.ok(stored.idle_expires_at<=now+120000);
+ db.close();
+});
+
+test("bounded storage maintenance prunes expired OAuth transactions and absolute-expired sessions only",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const ctx={storage:sqliteStorage(db)};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc(ctx,{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-prune",GOOGLE_REVIEWER_SUBJECTS:"reviewer-a"});
+ const now=Date.now();
+ await instance.createOAuthTransaction({stateHash:"9".repeat(64),cookieHash:"a".repeat(64),
+  nonce:"nonce-schema-init",codeVerifier:"y".repeat(43),
+  redirectUri:"https://preview.example.test/callback",now,expiresAt:now+300000});
+ const expiredHash="1".repeat(64),liveHash="2".repeat(64);
+ db.prepare("INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)")
+  .run(expiredHash,"3".repeat(64),"nonce-expired","v".repeat(43),"https://preview.example.test/callback",now-1);
+ db.prepare("INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)")
+  .run(liveHash,"4".repeat(64),"nonce-live","w".repeat(43),"https://preview.example.test/callback",now+60000);
+ db.prepare("INSERT INTO okx_demo_reviewer_sessions (session_hash,subject,created_at,absolute_expires_at,idle_expires_at,revoked_at) VALUES (?,?,?,?,?,NULL)")
+  .run("5".repeat(64),"reviewer-a",now-100000,now-1,now-1);
+ db.prepare("INSERT INTO okx_demo_reviewer_sessions (session_hash,subject,created_at,absolute_expires_at,idle_expires_at,revoked_at) VALUES (?,?,?,?,?,NULL)")
+  .run("6".repeat(64),"reviewer-a",now-1000,now+60000,now-1);
+ await instance.createOAuthTransaction({stateHash:"7".repeat(64),cookieHash:"8".repeat(64),
+  nonce:"nonce-new-transaction",codeVerifier:"x".repeat(43),
+  redirectUri:"https://preview.example.test/callback",now,expiresAt:now+300000});
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_transactions WHERE state_hash=?").get(expiredHash).count,0);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_transactions WHERE state_hash=?").get(liveHash).count,1);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_reviewer_sessions WHERE session_hash=?").get("5".repeat(64)).count,0);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_reviewer_sessions WHERE session_hash=?").get("6".repeat(64)).count,1);
+ db.close();
+});
 
 test("Durable Object alarm freezes and retries a due intent using the real SQLite execution ledger",async()=>{
  const db=new DatabaseSync(":memory:");
@@ -178,16 +268,8 @@ test("Durable Object alarm freezes and retries a due intent using the real SQLit
   GOOGLE_OAUTH_CLIENT_ID:"preview-reviewer.apps.googleusercontent.com",
   GOOGLE_REVIEWER_SUBJECTS:"reviewer-subject"
  };
- const googleFactory=({clientId,allowedSubjects})=>{
-  assert.equal(clientId,env.GOOGLE_OAUTH_CLIENT_ID);
-  assert.deepEqual(allowedSubjects,["reviewer-subject"]);
-  return async request=>{
-   assert.equal(request.headers.get("Authorization"),"Bearer verified-token");
-   return {subject:"reviewer-subject",roles:["reviewer"]};
-  };
- };
  class DurableObjectBase {constructor(){}}
- const Rpc=createOkxDemoExecutionLedgerRpcClass(DurableObjectBase,undefined,googleFactory);
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(DurableObjectBase);
  const instance=new Rpc(ctx,env);
  try{
   const created=await instance.createIntent({
@@ -196,9 +278,11 @@ test("Durable Object alarm freezes and retries a due intent using the real SQLit
    now,expiresAt:now+60000
   });
   assert.equal(created.state,"AWAITING_APPROVAL");
+  const sessionSecret="w".repeat(43);
+  await instance.createReviewerSession({sessionHash:await sessionHash(sessionSecret),subject:"reviewer-subject",createdAt:now,now,absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
   await instance.approveIntent({
    intentId:"intent-do-sqlite",fingerprint:created.fingerprint,
-   confirmationPhrase:"APPROVE intent-do-sqlite",idToken:"verified-token",now:now+1
+   confirmationPhrase:"APPROVE intent-do-sqlite",sessionSecret,now:now+1
   });
   await instance.claimSubmission({
    intentId:"intent-do-sqlite",fingerprint:created.fingerprint,
@@ -217,4 +301,21 @@ test("Durable Object alarm freezes and retries a due intent using the real SQLit
  }finally{
   db.close();
  }
+});
+
+
+test("OAuth start admission is atomically capped per client and isolates buckets",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const now=1_800_000_000_000;
+ const bucketA="a".repeat(64),bucketB="b".repeat(64);
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc({storage:sqliteStorage(db)},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-oauth-admission"});
+ for(let index=0;index<5;index+=1){
+  assert.deepEqual(await instance.admitOAuthStart({now,bucket:bucketA}),{allowed:true,retryAt:now+600000});
+ }
+ assert.deepEqual(await instance.admitOAuthStart({now,bucket:bucketA}),{allowed:false,retryAt:now+600000});
+ assert.deepEqual(await instance.admitOAuthStart({now,bucket:bucketB}),{allowed:true,retryAt:now+600000});
+ assert.deepEqual(await instance.admitOAuthStart({now:now+600000,bucket:bucketA}),{allowed:true,retryAt:now+1200000});
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_start_admission").get().count,1);
+ db.close();
 });

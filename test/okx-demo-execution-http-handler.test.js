@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { createOkxDemoExecutionHttpHandler } from "../src/okx-demo-execution-http-handler.js";
 
 const fingerprint="a".repeat(64);
+const CSRF="c".repeat(64);
+const SESSION_SECRET="s".repeat(43);
 const proposal={instrumentId:"BTC-USDT-SWAP",direction:"long",contracts:"1",entryPrice:"50000",
  stopLossPrice:"49000",takeProfitPrice:"52000",liquidationPrice:"45000",leverage:2,marginMode:"isolated",orderType:"limit"};
-function fixture({enabled=true,principal={subject:"owner-subject"},authenticateRequest,submitResult={submitted:true,status:"ACKNOWLEDGED"}}={}){
+function fixture({enabled=true,principal={subject:"owner-subject",roles:["reviewer"],sessionSecret:SESSION_SECRET,csrfToken:CSRF},authenticateRequest,submitResult={submitted:true,status:"ACKNOWLEDGED"}}={}){
  const calls=[];
  const coordinator={
   async propose(input){calls.push(["propose",input]);return {created:true,status:"AWAITING_HUMAN_APPROVAL",fingerprint,orderBody:{instId:"BTC-USDT-SWAP"}};},
@@ -31,6 +33,8 @@ function req(path,{method="GET",body,origin="https://preview.example.test",heade
  if(method!=="GET"&&method!=="HEAD"){
   init.headers["content-type"]="application/json";
   init.headers.Origin=origin;
+  init.headers.cookie ??= "__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+CSRF;
+  init.headers["x-csrf-token"] ??= CSRF;
   init.body=body===undefined?"{}":JSON.stringify(body);
  }
  return new Request("https://preview.example.test"+path,init);
@@ -67,6 +71,24 @@ test("blocks cross-origin POSTs before invoking the coordinator",async()=>{
  const {handler,calls}=fixture();
  const response=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},origin:"https://attacker.example"}));
  assert.equal(response.status,403);
+ assert.equal(calls.length,0);
+});
+
+test("requires session-bound CSRF cookie and header for every state-changing route",async()=>{
+ const {handler,calls}=fixture();
+ const missing=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{
+  cookie:"__Host-okx_reviewer_session="+SESSION_SECRET
+ }}));
+ assert.equal(missing.status,403);
+ const mismatch=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{
+  "x-csrf-token":"d".repeat(64)
+ }}));
+ assert.equal(mismatch.status,403);
+ const matchingButUnbound=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{
+  cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+"d".repeat(64),
+  "x-csrf-token":"d".repeat(64)
+ }}));
+ assert.equal(matchingButUnbound.status,403);
  assert.equal(calls.length,0);
 });
 
@@ -127,12 +149,12 @@ test("manual reconciliation is read-only and no cancel or amend routes exist",as
 test("rejects oversized JSON and non-JSON content types",async()=>{
  const {handler}=fixture();
  const oversized=new Request("https://preview.example.test/api/demo/execution/proposals",{
-  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"application/json"},
+  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"application/json",cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+CSRF,"x-csrf-token":CSRF},
   body:JSON.stringify({proposal,extra:"x".repeat(9000)})
  });
  assert.equal((await handler(oversized)).status,400);
  const wrongType=new Request("https://preview.example.test/api/demo/execution/proposals",{
-  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"text/plain"},body:"{}"
+  method:"POST",headers:{Origin:"https://preview.example.test","content-type":"text/plain",cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+CSRF,"x-csrf-token":CSRF},body:"{}"
  });
  assert.equal((await handler(wrongType)).status,400);
 });

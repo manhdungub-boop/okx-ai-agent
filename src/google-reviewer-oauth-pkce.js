@@ -1,0 +1,180 @@
+const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024;
+
+function fail(code) {
+  throw new Error(code);
+}
+
+function cancelQuietly(target) {
+  try {
+    const pending = target?.cancel?.();
+    if (pending && typeof pending.then === "function") void pending.catch(() => {});
+  } catch {}
+}
+
+function encodeBase64Url(bytes) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let output = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const a = bytes[index];
+    const hasB = index + 1 < bytes.length;
+    const hasC = index + 2 < bytes.length;
+    const b = hasB ? bytes[index + 1] : 0;
+    const c = hasC ? bytes[index + 2] : 0;
+    output += alphabet[a >> 2];
+    output += alphabet[((a & 3) << 4) | (b >> 4)];
+    if (hasB) output += alphabet[((b & 15) << 2) | (c >> 6)];
+    if (hasC) output += alphabet[c & 63];
+  }
+  return output;
+}
+
+function secureRandomBytes(cryptoProvider, length = 32) {
+  if (!cryptoProvider || typeof cryptoProvider.getRandomValues !== "function" ||
+      !cryptoProvider.subtle || typeof cryptoProvider.subtle.digest !== "function") {
+    fail("CRYPTO_UNAVAILABLE");
+  }
+  try {
+    return cryptoProvider.getRandomValues(new Uint8Array(length));
+  } catch {
+    fail("CRYPTO_UNAVAILABLE");
+  }
+}
+
+export async function createS256Challenge(verifier, cryptoProvider = globalThis.crypto) {
+  if (typeof verifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) ||
+      !cryptoProvider?.subtle || typeof cryptoProvider.subtle.digest !== "function") {
+    fail("INVALID_PKCE_VERIFIER");
+  }
+  try {
+    const digest = await cryptoProvider.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(verifier)
+    );
+    return encodeBase64Url(new Uint8Array(digest));
+  } catch {
+    fail("CRYPTO_UNAVAILABLE");
+  }
+}
+
+export async function createPkceTransaction({ cryptoProvider = globalThis.crypto } = {}) {
+  const state = encodeBase64Url(secureRandomBytes(cryptoProvider));
+  const nonce = encodeBase64Url(secureRandomBytes(cryptoProvider));
+  const verifier = encodeBase64Url(secureRandomBytes(cryptoProvider));
+  const challenge = await createS256Challenge(verifier, cryptoProvider);
+  return Object.freeze({ state, nonce, verifier, challenge, challengeMethod: "S256" });
+}
+
+async function readBoundedBody(response, maxBytes, signal) {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  const cancelOnAbort = () => cancelQuietly(reader);
+  if (signal) {
+    if (signal.aborted) cancelOnAbort();
+    else signal.addEventListener("abort", cancelOnAbort, { once: true });
+  }
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch {}
+        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    if (signal) signal.removeEventListener("abort", cancelOnAbort);
+    try { reader.releaseLock(); } catch {}
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+  }
+}
+
+export async function exchangeGoogleAuthorizationCode({
+  code,
+  verifier,
+  redirectUri,
+  clientId,
+  clientSecret,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES
+} = {}) {
+  if (typeof code !== "string" || !code.trim() || code.length > 4096 ||
+      typeof verifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) ||
+      typeof redirectUri !== "string" || redirectUri.length > 2048 ||
+      !redirectUri.startsWith("https://") ||
+      typeof clientId !== "string" || !clientId.trim() || clientId.length > 512 ||
+      typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024 ||
+      typeof fetchImpl !== "function" ||
+      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 15_000 ||
+      !Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 32 || maxResponseBytes > 32 * 1024 ||
+      typeof AbortController !== "function") {
+    fail("INVALID_GOOGLE_TOKEN_EXCHANGE_INPUT");
+  }
+
+  const controller = new AbortController();
+  let timer;
+  try {
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      client_secret: clientSecret
+    }).toString();
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("timeout"));
+      }, timeoutMs);
+    });
+    const exchange = (async () => {
+      const response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+        method: "POST",
+        redirect: "error",
+        cache: "no-store",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+        signal: controller.signal
+      });
+      if (!response || response.status !== 200 || response.redirected === true ||
+          typeof response.headers?.get !== "function" ||
+          !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
+        cancelQuietly(response?.body);
+        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+      }
+      const text = await readBoundedBody(response, maxResponseBytes, controller.signal);
+      let parsed;
+      try { parsed = JSON.parse(text); } catch { fail("GOOGLE_TOKEN_EXCHANGE_FAILED"); }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+          typeof parsed.id_token !== "string" || !parsed.id_token || parsed.id_token.length > 8192) {
+        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+      }
+      return parsed;
+    })();
+    const result = await Promise.race([exchange, timeout]);
+    return result;
+  } catch {
+    fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
