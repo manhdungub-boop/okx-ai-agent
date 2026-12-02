@@ -203,3 +203,41 @@ test("awaits Promise-based Durable Object RPC methods throughout incremental PnL
  assert.equal(calls.length,4);
  assert.ok(result.streams.every(item=>item.status==="COMPLETE"&&item.pagesThisRun===1));
 });
+
+
+test("stale incremental refresh is blocked for operator recovery and clock regression fails closed",()=>{
+ const f=fixture();try{
+  seedPnl(f.ledger,"fills","BTC-USDT-SWAP",fill("BTC-USDT-SWAP","100"));
+  f.ledger.beginIncrementalRefresh("okx_demo_fills:BTC-USDT-SWAP",10);
+  assert.throws(
+   ()=>f.ledger.beginIncrementalRefresh("okx_demo_fills:BTC-USDT-SWAP",900011),
+   /INCREMENTAL_REFRESH_STALE_REQUIRES_OPERATOR_RECOVERY/
+  );
+  assert.throws(
+   ()=>f.ledger.beginIncrementalRefresh("okx_demo_fills:BTC-USDT-SWAP",9),
+   /INCREMENTAL_REFRESH_CLOCK_REGRESSION/
+  );
+  const state=f.ledger.getIncrementalRefreshState("okx_demo_fills:BTC-USDT-SWAP");
+  assert.equal(state.status,"RUNNING");
+  assert.equal(state.lastSuccessfulHighWaterBillId,"100");
+  assert.equal(state.pagesCommitted,0);
+ }finally{f.close();}
+});
+
+test("awaits Promise-based Durable Object RPC methods for incremental account-bills refresh",async()=>{
+ const states=new Map(),calls=[];
+ const ledger={
+  async beginIncrementalRefresh(key,now){states.set(key,{streamKey:key,status:"RUNNING",targetHighWaterBillId:"100",inProgressAfterBillId:null,lastSuccessfulHighWaterBillId:"100",pagesCommitted:0,rowsCommitted:0,updatedAt:now});},
+  async getIncrementalRefreshState(key){return states.get(key)??null;},
+  async commitIncrementalAccountBillsPage(value){
+   calls.push(value.streamKey);
+   const prior=states.get(value.streamKey);
+   states.set(value.streamKey,{...prior,status:value.status,inProgressAfterBillId:value.status==="COMPLETE"?null:value.cursorBillId,pagesCommitted:prior.pagesCommitted+1,rowsCommitted:prior.rowsCommitted+value.records.length,updatedAt:value.committedAt});
+  }
+ };
+ const client={async getAccountBillsHistory(){return tagged([accountBill("101"),accountBill("100")]);}};
+ const result=await syncOkxDemoAccountBillsIncremental({mode:"demo",accountClient:client,ledger,limit:2,maxPagesPerRun:1,clock:()=>50});
+ assert.equal(result.status,"COMPLETE");
+ assert.equal(result.complete,true);
+ assert.deepEqual(calls,["okx_demo_account_bills:USDT"]);
+});
