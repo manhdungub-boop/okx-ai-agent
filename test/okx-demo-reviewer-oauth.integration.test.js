@@ -436,7 +436,7 @@ test("Preview Worker runtime completes Google OAuth and logout with order writes
       ORIGIN + "/auth/google/callback?code=preview-auth-code&state=" + encodeURIComponent(state),
       { headers: { origin: ORIGIN, cookie: "__Host-okx_oauth_tx=" + txCookie } }
     ), env);
-    assert.equal(callback.status, 302);
+    assert.equal(callback.status, 302, JSON.stringify({ calls: externalCalls, body: await callback.clone().text() }));
     const setCookies = callback.headers.getSetCookie?.() || [callback.headers.get("set-cookie") || ""];
     const sessionSecret = setCookies.join(";").match(/__Host-okx_reviewer_session=([^;]+)/)?.[1];
     const csrfToken = setCookies.join(";").match(/__Host-okx_reviewer_csrf=([^;]+)/)?.[1];
