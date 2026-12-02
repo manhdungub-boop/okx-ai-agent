@@ -385,6 +385,7 @@ test("Preview Worker runtime completes Google OAuth and logout with order writes
 
   const previousFetch = globalThis.fetch;
   const externalCalls = [];
+  let signedIdToken;
   globalThis.fetch = async (url, init = {}) => {
     externalCalls.push({ url: String(url), method: init.method || "GET" });
     if (url === "https://oauth2.googleapis.com/token") {
@@ -430,7 +431,7 @@ test("Preview Worker runtime completes Google OAuth and logout with order writes
     const signature = await globalThis.crypto.subtle.sign(
       "RSASSA-PKCS1-v1_5", keyPair.privateKey, new TextEncoder().encode(signingInput)
     );
-    const signedIdToken = signingInput + "." + Buffer.from(signature).toString("base64url");
+    signedIdToken = signingInput + "." + Buffer.from(signature).toString("base64url");
 
     const callback = await worker.fetch(new Request(
       ORIGIN + "/auth/google/callback?code=preview-auth-code&state=" + encodeURIComponent(state),
