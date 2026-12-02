@@ -63,12 +63,15 @@ export function createOkxDemoOrderReconciliationClient({
        !["live","partially_filled","filled","canceled","mmp_canceled"].includes(row.state)||
        row.tdMode!=="isolated"||!["buy","sell"].includes(row.side)||
        !positiveDecimal(row.sz)||!decimal(row.accFillSz)||!Array.isArray(row.attachAlgoOrds)||
-       !text(row.ordId)||!/^\d+$/.test(row.uTime||""))fail("ORDER_LOOKUP_RESPONSE_INVALID");
-    if(Number(row.accFillSz)>0&&!positiveDecimal(row.avgPx))fail("ORDER_FILL_PRICE_INVALID");
+       !text(row.ordId)||!/^\d+$/.test(row.cTime||"")||!/^\d+$/.test(row.uTime||"")||
+       Number(row.uTime)<Number(row.cTime))fail("ORDER_LOOKUP_RESPONSE_INVALID");
+    const hasFill=positiveDecimal(row.accFillSz);
+    if(hasFill&&(!positiveDecimal(row.avgPx)||!/^\d+$/.test(row.fillTime||"")||
+       Number(row.fillTime)<Number(row.cTime)||Number(row.fillTime)>Number(row.uTime)))fail("ORDER_FILL_TIMESTAMP_INVALID");
     return Object.freeze({found:true,verified:true,source:"OKX_DEMO_READ_ONLY",order:Object.freeze({
       instId:row.instId,clOrdId:row.clOrdId,ordId:row.ordId,state:row.state,side:row.side,
       posSide:row.posSide,tdMode:row.tdMode,sz:row.sz,accFillSz:row.accFillSz,avgPx:row.avgPx,
-      attachAlgoOrds:Object.freeze(row.attachAlgoOrds),uTime:row.uTime
+      attachAlgoOrds:Object.freeze(row.attachAlgoOrds),cTime:row.cTime,fillTime:row.fillTime??"",uTime:row.uTime
     })});
   }
 
