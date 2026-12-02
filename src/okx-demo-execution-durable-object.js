@@ -43,10 +43,15 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     async #scheduleAlarm() {
       if (typeof this.ledger.getNextReconciliationAt !== "function" ||
           typeof this.ctx?.storage?.setAlarm !== "function") return;
-      const next = this.ledger.getNextReconciliationAt();
-      if (Number.isSafeInteger(next)) {
-        await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
-      } else if (typeof this.ctx.storage.deleteAlarm === "function") {
+      const now=Date.now();
+      const next=this.ledger.getNextReconciliationAt();
+      if(this.#monitorFailureLatched) {
+        const retryAt=now+30000;
+        const target=Number.isSafeInteger(next)?Math.min(next,retryAt):retryAt;
+        await this.ctx.storage.setAlarm(Math.max(target,now+1000));
+      } else if(Number.isSafeInteger(next)) {
+        await this.ctx.storage.setAlarm(Math.max(next,now+1000));
+      } else if(typeof this.ctx.storage.deleteAlarm==="function") {
         await this.ctx.storage.deleteAlarm();
       }
     }
@@ -57,6 +62,13 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       try { failure=await this.ctx.storage.get(this.#monitorFailureKey); }
       catch(error) {
         this.#monitorFailureLatched={reason:"MONITOR_HEALTH_STORAGE_UNAVAILABLE",failedAt:Date.now()};
+        // A transient storage read failure must not permanently strand a fresh
+        // object without an alarm that can re-check health after storage recovers.
+        try {
+          if(typeof this.ctx?.storage?.setAlarm==="function") {
+            await this.ctx.storage.setAlarm(Date.now()+30000);
+          }
+        } catch {}
         throw new Error("EXECUTION_MONITOR_HEALTH_UNVERIFIED",{cause:error});
       }
       if(failure) {
