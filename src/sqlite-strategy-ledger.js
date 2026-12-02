@@ -135,9 +135,11 @@ export class SqliteStrategyLedger {
           updated_at=excluded.updated_at, pages_committed=excluded.pages_committed,
           rows_committed=excluded.rows_committed
       `).run(streamKey, cursorBillId, complete ? 1 : 0, committedAt, pagesCommitted, rowsCommitted);
-      if (!priorBaseline && baselineHighWaterBillId !== undefined) {
+      const effectiveBaselineHighWaterBillId=baselineHighWaterBillId??priorBaseline?.bill_id??
+        (!prior&&complete&&events.length===0?"0":undefined);
+      if (!priorBaseline && effectiveBaselineHighWaterBillId !== undefined) {
         this.#db.prepare("INSERT INTO strategy_import_baseline_high_water (stream_key,bill_id) VALUES (?,?)")
-          .run(streamKey, baselineHighWaterBillId);
+          .run(streamKey, effectiveBaselineHighWaterBillId);
       }
       this.#db.prepare(`
         INSERT INTO strategy_import_checkpoint_audit
@@ -474,6 +476,23 @@ export class SqliteStrategyLedger {
     });
   }
 
+  backfillImportBaselineHighWater(streamKey,committedAt=Date.now()) {
+    if(!validText(streamKey)||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||!validTime(committedAt))
+      throw new Error("INVALID_IMPORT_BASELINE_BACKFILL");
+    return this.#transaction(()=>{
+      const checkpoint=this.#db.prepare("SELECT complete FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey);
+      if(!checkpoint||checkpoint.complete!==1) throw new Error("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
+      const existing=this.#db.prepare("SELECT bill_id FROM strategy_import_baseline_high_water WHERE stream_key=?").get(streamKey);
+      if(existing) return Object.freeze({streamKey,baselineHighWaterBillId:existing.bill_id,backfilled:false});
+      // Replay from the oldest bill reached by the completed legacy scan.
+      // Idempotent event keys make this conservative baseline safe.
+      const baseline=this.#db.prepare("SELECT cursor_bill_id FROM strategy_import_checkpoints WHERE stream_key=?").get(streamKey)?.cursor_bill_id??"0";
+      if(!/^\d{1,24}$/.test(baseline)) throw new Error("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
+      this.#db.prepare("INSERT INTO strategy_import_baseline_high_water(stream_key,bill_id) VALUES(?,?)").run(streamKey,baseline);
+      return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
+    });
+  }
+
   getImportCheckpointAudit(streamKey) {
     if (!validText(streamKey)) throw new Error("INVALID_IMPORT_STREAM_KEY");
     return this.#db.prepare(`
@@ -807,21 +826,23 @@ export class SqliteStrategyLedger {
       .map(row => this.getIncrementalRefreshState(row.stream_key));
   }
 
-  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt}={}) {
+  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt,historyExhausted=false,pageLimit=100}={}) {
     if (typeof streamKey!=="string" || !/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey) ||
         !Array.isArray(records) || !Array.isArray(events) || !["RUNNING","COMPLETE","HISTORY_GAP"].includes(status) ||
-        !Number.isSafeInteger(committedAt) || committedAt<0) throw new Error("INVALID_INCREMENTAL_PNL_PAGE");
-    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events});
+        !Number.isSafeInteger(committedAt) || committedAt<0 || !Number.isSafeInteger(pageLimit) ||
+        pageLimit<1 || pageLimit>100 || records.length>pageLimit || typeof historyExhausted!=="boolean" ||
+        (historyExhausted && records.length>=pageLimit)) throw new Error("INVALID_INCREMENTAL_PNL_PAGE");
+    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events,historyExhausted,pageLimit});
   }
 
   commitIncrementalAccountBillsPage({streamKey="okx_demo_account_bills:USDT",records,cursorBillId,status,committedAt}={}) {
     if (streamKey!=="okx_demo_account_bills:USDT" || !Array.isArray(records) ||
         !["RUNNING","COMPLETE","HISTORY_GAP"].includes(status) || !Number.isSafeInteger(committedAt) || committedAt<0)
       throw new Error("INVALID_INCREMENTAL_ACCOUNT_BILLS_PAGE");
-    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events:[]});
+    return this.#commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events:[],historyExhausted:false,pageLimit:100});
   }
 
-  #commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events}) {
+  #commitIncrementalPage({streamKey,records,cursorBillId,status,committedAt,events,historyExhausted=false,pageLimit=100}) {
     const state=this.getIncrementalRefreshState(streamKey);
     if (!state || state.status!=="RUNNING" || !state.targetHighWaterBillId) throw new Error("INCREMENTAL_REFRESH_NOT_RUNNING");
     const ids=records.map(row=>row?.billId);
@@ -875,7 +896,9 @@ export class SqliteStrategyLedger {
         throw new Error("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
     }
     if(!ids.length && status==="RUNNING") throw new Error("INCREMENTAL_EMPTY_PAGE_CANNOT_RUN");
-    const reached=ids.includes(state.targetHighWaterBillId);
+    const reached=ids.includes(state.targetHighWaterBillId) ||
+      (state.targetHighWaterBillId==="0" && historyExhausted && records.length<pageLimit);
+    if(historyExhausted && state.targetHighWaterBillId!=="0") throw new Error("INCREMENTAL_HISTORY_EXHAUSTED_WITH_NONEMPTY_BASELINE");
     if(status==="COMPLETE"&&!reached) throw new Error("INCREMENTAL_TARGET_NOT_REACHED");
     if(status==="RUNNING"&&reached) throw new Error("INCREMENTAL_TARGET_REACHED_STATUS_MISMATCH");
     return this.#transaction(()=>{
@@ -913,11 +936,12 @@ export class SqliteStrategyLedger {
       const pages=current.pages_committed+1, rows=current.rows_committed+records.length;
       const cycleMax=current.cycle_max_bill_id ?? ids[0] ?? state.targetHighWaterBillId;
       const lastSuccessful=status==="COMPLETE" ? cycleMax : current.last_successful_high_water_bill_id;
+      const freshnessAt=status==="COMPLETE"?current.cycle_started_at:committedAt;
       this.#db.prepare(`
         UPDATE okx_demo_incremental_refresh_state SET
           last_successful_high_water_bill_id=?,in_progress_after_bill_id=?,cycle_max_bill_id=?,
           status=?,updated_at=?,pages_committed=?,rows_committed=? WHERE stream_key=?
-      `).run(lastSuccessful, status==="COMPLETE"?null:oldest, cycleMax,status,committedAt,pages,rows,streamKey);
+      `).run(lastSuccessful, status==="COMPLETE"?null:oldest, cycleMax,status,freshnessAt,pages,rows,streamKey);
       this.#db.prepare(`
         INSERT INTO okx_demo_incremental_refresh_audit
           (stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed)

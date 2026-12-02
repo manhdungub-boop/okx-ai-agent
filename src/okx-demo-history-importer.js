@@ -51,6 +51,10 @@ export async function syncOkxDemoPnlHistory({
       const streamKey = `${config.streamPrefix}:${instId}`;
       let checkpoint = await ledger.getImportCheckpoint(streamKey);
       if (checkpoint?.complete) {
+        if (!checkpoint.baselineHighWaterBillId) {
+          if (typeof ledger.backfillImportBaselineHighWater !== "function") fail("IMPORT_BASELINE_BACKFILL_REQUIRED");
+          await ledger.backfillImportBaselineHighWater(streamKey,clock());
+        }
         results.push({ streamKey, skipped: true, reason: "ALREADY_COMPLETE" });
         continue;
       }
@@ -129,18 +133,21 @@ export async function syncOkxDemoPnlHistoryIncremental({mode,accountClient,ledge
  const results=[];
  for(const kind of ["fills","funding"]){const fetchName=kind==="fills"?"getFillsHistory":"getFundingBillsHistory",normalize=kind==="fills"?normalizeOkxDemoFill:normalizeOkxDemoFundingBill;
   if(typeof accountClient[fetchName]!=="function")fail("OKX_DEMO_HISTORY_METHOD_REQUIRED");
-  for(const instId of INSTRUMENTS){const streamKey="okx_demo_"+kind+":"+instId;ledger.beginIncrementalRefresh(streamKey,clock());let pagesThisRun=0;
-   while(pagesThisRun<maxPagesPerStream){const state=ledger.getIncrementalRefreshState(streamKey);if(state.status!=="RUNNING")break;
+  for(const instId of INSTRUMENTS){const streamKey="okx_demo_"+kind+":"+instId;await ledger.beginIncrementalRefresh(streamKey,clock());let pagesThisRun=0;
+   while(pagesThisRun<maxPagesPerStream){const state=await ledger.getIncrementalRefreshState(streamKey);if(!state||state.status!=="RUNNING")break;
     const after=state.inProgressAfterBillId??undefined,tagged=await accountClient[fetchName]({instId,after,limit});
     if(!tagged||tagged.source!==SOURCE||tagged.mode!=="demo"||tagged.readOnly!==true||!Array.isArray(tagged.data))fail("OKX_DEMO_HISTORY_ENVELOPE_INVALID");
     const rows=tagged.data;validateIncrementalPage(rows,instId,after,limit);
     const targetIndex=rows.findIndex(row=>row.billId===state.targetHighWaterBillId),scanned=targetIndex>=0?rows.slice(0,targetIndex+1):rows;
-    const status=targetIndex>=0?"COMPLETE":rows.length<limit?"HISTORY_GAP":"RUNNING";
+    // A zero baseline means the initial history scan was empty. In that one
+    // case only, a short page proves the history boundary and completes the scan.
+    const historyExhausted=state.targetHighWaterBillId==="0"&&rows.length<limit;
+    const status=targetIndex>=0||historyExhausted?"COMPLETE":rows.length<limit?"HISTORY_GAP":"RUNNING";
     const events=scanned.filter(row=>kind!=="funding"||["173","174"].includes(row.subType)).map(normalize);
-    ledger.commitIncrementalPnlRefreshPage({streamKey,records:scanned,events,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock()});
+    await ledger.commitIncrementalPnlRefreshPage({streamKey,records:scanned,events,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock(),historyExhausted,pageLimit:limit});
     pagesThisRun++;if(status!=="RUNNING")break;
    }
-   const state=ledger.getIncrementalRefreshState(streamKey);results.push(Object.freeze({streamKey,status:state.status,pagesThisRun,
+   const state=await ledger.getIncrementalRefreshState(streamKey);if(!state)fail("INCREMENTAL_REFRESH_STATE_MISSING");results.push(Object.freeze({streamKey,status:state.status,pagesThisRun,
     cursorBillId:state.inProgressAfterBillId,lastSuccessfulHighWaterBillId:state.lastSuccessfulHighWaterBillId,pagesCommitted:state.pagesCommitted,rowsCommitted:state.rowsCommitted}));
   }
  }
