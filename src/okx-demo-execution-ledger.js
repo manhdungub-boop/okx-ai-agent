@@ -270,7 +270,7 @@ export class OkxDemoExecutionLedger {
       if (!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
       if (expiresAt <= transactionNow) fail("INVALID_EXECUTION_INTENT");
       if (transactionNow - snapshot.observedAt > (policy.maxSnapshotAgeMs ?? 15000) || snapshot.observedAt > transactionNow) fail("RISK_SNAPSHOT_STALE_OR_INVALID");
-      if(snapshot.observedAt < this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
+      if(snapshot.observedAt <= this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
       this.#expireDue(sql, transactionNow);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       if (this.#intent(sql, intentId)) fail("INTENT_ID_EXISTS");
@@ -371,7 +371,7 @@ export class OkxDemoExecutionLedger {
       if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
       if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
-      if(reconciledState.observedAt < this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
+      if(reconciledState.observedAt <= this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
       const approvedPolicy = JSON.parse(row.risk_policy_json);
       if (JSON.stringify(canonicalize(policy)) !== JSON.stringify(approvedPolicy)) {
         fail("RISK_POLICY_CHANGED_AFTER_APPROVAL");
