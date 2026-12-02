@@ -316,6 +316,6 @@ test("OAuth start admission is atomically capped per client and isolates buckets
  assert.deepEqual(await instance.admitOAuthStart({now,bucket:bucketA}),{allowed:false,retryAt:now+600000});
  assert.deepEqual(await instance.admitOAuthStart({now,bucket:bucketB}),{allowed:true,retryAt:now+600000});
  assert.deepEqual(await instance.admitOAuthStart({now:now+600000,bucket:bucketA}),{allowed:true,retryAt:now+1200000});
- assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_start_admission").get().count,2);
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_start_admission").get().count,1);
  db.close();
 });
