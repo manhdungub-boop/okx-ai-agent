@@ -146,9 +146,11 @@ export function createOkxDemoExecutionClient({
       return Object.freeze({submitted:false,status:"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST",intentId});
     }
 
-    // Persist the irreversible boundary before fetch() can send the POST.
-    // A crash before this marker is safely recoverable as a local preflight failure.
-    await ledger.markPostStarted({intentId,now:clock()});
+    // The ledger samples its own clock and rechecks approval expiry, market-data
+    // freshness, and the account freeze in the same transaction as the POST marker.
+    // No caller-supplied timestamp can weaken this final irreversible-boundary check.
+    const postMarker = await ledger.markPostStarted({intentId});
+    if (!postMarker?.marked) fail("POST_START_MARKER_REJECTED");
 
     const controller = new AbortController();
     let timer;
