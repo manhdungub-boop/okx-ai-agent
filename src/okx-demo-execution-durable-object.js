@@ -133,11 +133,13 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
             await this.ledger.deferReconciliation({intentId:candidate.intentId,reason:"MONITOR_FAILED",now,retryAfterMs:30000});
           }
         } catch(error) { fallbackErrors.push(error); }
-        // Keep the in-memory latch set and fail the alarm invocation even when
-        // one persistence path succeeds; the next alarm must re-verify health.
-        throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{
-          cause:fallbackErrors.length?new AggregateError(fallbackErrors,"MONITOR_FAILURE_PERSISTENCE_INCOMPLETE"):monitorError
-        });
+        // If every durable barrier was written, retain the retry and let this
+        // alarm finish normally; otherwise surface the persistence failure.
+        if(fallbackErrors.length) {
+          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{
+            cause:new AggregateError(fallbackErrors,"MONITOR_FAILURE_PERSISTENCE_INCOMPLETE")
+          });
+        }
       }
       await this.#scheduleAlarm();
     }
