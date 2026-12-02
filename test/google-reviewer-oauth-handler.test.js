@@ -147,6 +147,22 @@ test("OAuth handler remains constructible without the OAuth client secret and re
   assert.equal(ledger.transactions.size, 0);
 });
 
+test("OAuth handler construction tolerates missing OAuth deployment config and fails only auth routes", async () => {
+  const ledger = makeLedger();
+  const handler = createGoogleReviewerOAuthHandler({
+    env: { GOOGLE_REVIEWER_SUBJECTS: "reviewer-a" },
+    executionLedger: ledger,
+    authenticateGoogle: async () => null,
+    fetchImpl: async () => new Response("{}"),
+    cryptoProvider: globalThis.crypto,
+    clock: () => 1_800_000_000_000
+  });
+  const response = await handler(new Request("https://preview.example.test/auth/google/start"));
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "OAUTH_UNAVAILABLE");
+  assert.equal(ledger.transactions.size, 0);
+});
+
 test("OAuth start admission caps transaction creation at 20 per ten-minute window", async () => {
   const { handler, ledger } = makeHarness();
   const responses = [];
