@@ -617,7 +617,7 @@ test("restart freeze-owner backfill excludes never-submitted pending and rejecte
 
 
 test("Durable Object history-gap recovery is scoped, reviewer-approved, atomic, idempotent and attested",async()=>{
- const {db,ledger,authority}=fixture();
+ const {db,ledger,authority,storage}=fixture();
  let clock=now;
  ledger.clock=()=>clock;
  try{
