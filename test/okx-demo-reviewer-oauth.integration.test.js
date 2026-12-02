@@ -470,3 +470,30 @@ test("Preview Worker runtime completes Google OAuth and logout with order writes
     db.close();
   }
 });
+
+
+test("Preview Worker preserves existing-session logout when Google OAuth client ID is invalid", async () => {
+  const h = await harness();
+  h.env.GOOGLE_OAUTH_CLIENT_ID = "pending";
+  const csrf = await seedSession(h);
+  const unavailable = await callWorker(h, new Request(ORIGIN + "/auth/google/start", {
+    headers: { "cf-connecting-ip": "203.0.113.12" }
+  }));
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(await unavailable.json(), { error: "OAUTH_UNAVAILABLE" });
+
+  const logout = await callWorker(h, new Request(ORIGIN + "/auth/logout", {
+    method: "POST",
+    headers: {
+      origin: ORIGIN,
+      cookie: "__Host-okx_reviewer_session=" + SESSION_SECRET +
+        "; __Host-okx_reviewer_csrf=" + csrf,
+      "x-csrf-token": csrf
+    }
+  }));
+  assert.equal(logout.status, 204);
+  assert.equal(h.durableObject.ledger.approvals.length, 0);
+  assert.equal(h.exchangeOrderPosts, 0);
+  assert.equal(h.networkCalls, 0);
+  h.db.close();
+});
