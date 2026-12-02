@@ -24,20 +24,23 @@ async function sessionSecretForAssertion(cryptoProvider,assertion){
  ));
  return base64Url(digest);
 }
+const normalizeEmail=value=>typeof value==="string"?value.trim().toLowerCase():"";
 /**
  * Converts a Cloudflare Access-authenticated request into a short-lived,
  * DO-verified reviewer session. Cloudflare Access must protect the Worker
- * and restrict its policy to the intended account owner. The assertion is
- * accepted only alongside ctx.access identity supplied by the Workers runtime.
+ * and restrict its policy to the intended account owner. The email returned
+ * by ctx.access.getIdentity() is independently matched to the Preview owner.
+ * The assertion is accepted only alongside that platform-supplied identity.
  */
 export function createCloudflareAccessReviewerAuthenticator({
- executionLedger,identity,cryptoProvider=globalThis.crypto,clock=()=>Date.now(),
+ executionLedger,identity,expectedEmail,cryptoProvider=globalThis.crypto,clock=()=>Date.now(),
  subject=SUBJECT
 }={}){
+ const ownerEmail=normalizeEmail(expectedEmail);
  if(!executionLedger||typeof executionLedger.createReviewerSession!=="function"||
   typeof executionLedger.resolveReviewerSession!=="function"||
   typeof executionLedger.touchReviewerSession!=="function"||
-  typeof identity?.email!=="string"||!identity.email.trim()||
+  !ownerEmail||ownerEmail.length>254||normalizeEmail(identity?.email)!==ownerEmail||
   !cryptoProvider?.subtle||typeof cryptoProvider.subtle.digest!=="function"||
   typeof clock!=="function"||typeof subject!=="string"||!subject.trim()||subject.length>256){
   fail("CLOUDFLARE_ACCESS_REVIEWER_CONFIGURATION_INVALID");
