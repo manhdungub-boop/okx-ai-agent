@@ -68,10 +68,10 @@ function clearCookie(name, sameSite, httpOnly = true) {
     (sameSite ? "; SameSite=" + sameSite : "");
 }
 
-function json(status, error) {
+function json(status, error, extraHeaders = {}) {
   return new Response(JSON.stringify({ error }), {
     status,
-    headers: { ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" }
+    headers: { ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8", ...extraHeaders }
   });
 }
 
@@ -117,7 +117,7 @@ export function createGoogleReviewerOAuthHandler({
   if (!origin || typeof clientId !== "string" || !clientId.trim() || clientId.length > 512 ||
       !executionLedger ||
       !["createOAuthTransaction", "consumeOAuthTransaction", "createReviewerSession",
-        "resolveReviewerSession", "revokeReviewerSession"].every(key => typeof executionLedger[key] === "function") ||
+        "resolveReviewerSession", "revokeReviewerSession", "admitOAuthStart"].every(key => typeof executionLedger[key] === "function") ||
       typeof authenticateGoogle !== "function" || typeof fetchImpl !== "function" ||
       !cryptoProvider?.subtle || typeof clock !== "function") {
     fail("GOOGLE_REVIEWER_OAUTH_CONFIGURATION_INVALID");
@@ -133,6 +133,12 @@ export function createGoogleReviewerOAuthHandler({
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
+      const admission = await executionLedger.admitOAuthStart({ now });
+      if (!admission?.allowed) {
+        const retryAfter = Number.isSafeInteger(admission?.retryAt)
+          ? Math.max(1, Math.ceil((admission.retryAt - now) / 1000)) : 600;
+        return json(429, "OAUTH_RATE_LIMITED", { "retry-after": String(retryAfter) });
+      }
       const pkce = await createPkceTransaction({ cryptoProvider });
       const transactionCookie = randomSecret(cryptoProvider);
       const stateHash = await hashHex(cryptoProvider, "okx-google-oauth-state", pkce.state);
