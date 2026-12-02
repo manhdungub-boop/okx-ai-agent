@@ -9,17 +9,18 @@ const CLIENT_SECRET = "preview-client-secret";
 function makeLedger() {
   const transactions = new Map();
   const sessions = new Map();
-  let admissionWindowStart = 0, admissionCount = 0;
+  const admissions = new Map();
   return {
     transactions, sessions,
-    async admitOAuthStart({ now }) {
-      if (admissionWindowStart === 0 || now >= admissionWindowStart + 600000) {
-        admissionWindowStart = now;
-        admissionCount = 0;
+    async admitOAuthStart({ now, bucket }) {
+      const record = admissions.get(bucket);
+      if (!record || now >= record.windowStartedAt + 600000) {
+        admissions.set(bucket, { windowStartedAt: now, count: 1 });
+        return { allowed: true, retryAt: now + 600000 };
       }
-      if (admissionCount >= 20) return { allowed: false, retryAt: admissionWindowStart + 600000 };
-      admissionCount += 1;
-      return { allowed: true, retryAt: admissionWindowStart + 600000 };
+      if (record.count >= 5) return { allowed: false, retryAt: record.windowStartedAt + 600000 };
+      record.count += 1;
+      return { allowed: true, retryAt: record.windowStartedAt + 600000 };
     },
     async createOAuthTransaction(input) {
       if (transactions.has(input.stateHash)) throw new Error("OAUTH_TRANSACTION_ALREADY_EXISTS");
@@ -99,7 +100,7 @@ function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonce
 }
 
 async function startLogin(handler) {
-  const response = await handler(new Request(ORIGIN + "/auth/google/start"));
+  const response = await handler(new Request(ORIGIN + "/auth/google/start", { headers: { "cf-connecting-ip": "192.0.2.10" } }));
   const location = new URL(response.headers.get("location"));
   return {
     response, location,
@@ -141,7 +142,7 @@ test("OAuth handler remains constructible without the OAuth client secret and re
     cryptoProvider: globalThis.crypto,
     clock: () => 1_800_000_000_000
   });
-  const response = await handler(new Request(ORIGIN + "/auth/google/start"));
+  const response = await handler(new Request(ORIGIN + "/auth/google/start", { headers: { "cf-connecting-ip": "192.0.2.10" } }));
   assert.equal(response.status, 503);
   assert.equal((await response.json()).error, "OAUTH_UNAVAILABLE");
   assert.equal(ledger.transactions.size, 0);
@@ -163,17 +164,23 @@ test("OAuth handler construction tolerates missing OAuth deployment config and f
   assert.equal(ledger.transactions.size, 0);
 });
 
-test("OAuth start admission caps transaction creation at 20 per ten-minute window", async () => {
+test("OAuth start admission isolates each Cloudflare client and caps it at five per ten minutes", async () => {
   const { handler, ledger } = makeHarness();
   const responses = [];
-  for (let index = 0; index < 21; index += 1) {
-    responses.push(await handler(new Request(ORIGIN + "/auth/google/start")));
+  for (let index = 0; index < 6; index += 1) {
+    responses.push(await handler(new Request(ORIGIN + "/auth/google/start", {
+      headers: { "cf-connecting-ip": "192.0.2.10" }
+    })));
   }
-  assert.equal(responses.slice(0, 20).every(response => response.status === 302), true);
-  assert.equal(responses[20].status, 429);
-  assert.equal(responses[20].headers.get("retry-after"), "600");
-  assert.equal((await responses[20].json()).error, "OAUTH_RATE_LIMITED");
-  assert.equal(ledger.transactions.size, 20);
+  assert.equal(responses.slice(0, 5).every(response => response.status === 302), true);
+  assert.equal(responses[5].status, 429);
+  assert.equal(responses[5].headers.get("retry-after"), "600");
+  assert.equal((await responses[5].json()).error, "OAUTH_RATE_LIMITED");
+  const otherClient = await handler(new Request(ORIGIN + "/auth/google/start", {
+    headers: { "cf-connecting-ip": "198.51.100.20" }
+  }));
+  assert.equal(otherClient.status, 302);
+  assert.equal(ledger.transactions.size, 6);
 });
 
 test("OAuth callback consumes the transaction, validates its nonce and creates an opaque session", async () => {
