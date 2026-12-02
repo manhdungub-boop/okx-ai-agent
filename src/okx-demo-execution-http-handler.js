@@ -20,8 +20,28 @@ async function readJson(request){
   if(!/^application\/json(?:\s*;|$)/i.test(type)) fail("JSON_CONTENT_TYPE_REQUIRED");
   const length=request.headers.get("content-length");
   if(length!==null&&(!/^\d+$/.test(length)||Number(length)>MAX_BODY_BYTES)) fail("REQUEST_BODY_TOO_LARGE");
-  const bytes=new Uint8Array(await request.arrayBuffer());
-  if(bytes.byteLength>MAX_BODY_BYTES) fail("REQUEST_BODY_TOO_LARGE");
+  const reader=request.body?.getReader?.();
+  if(!reader) fail("REQUEST_JSON_INVALID");
+  const chunks=[];let total=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      if(!(value instanceof Uint8Array)) fail("REQUEST_JSON_INVALID");
+      if(value.byteLength>MAX_BODY_BYTES-total){
+        try{await reader.cancel();}catch{}
+        fail("REQUEST_BODY_TOO_LARGE");
+      }
+      total+=value.byteLength;chunks.push(value);
+    }
+  }catch(error){
+    try{await reader.cancel();}catch{}
+    throw error;
+  }finally{
+    try{reader.releaseLock();}catch{}
+  }
+  const bytes=new Uint8Array(total);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
   let value;
   try{value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}
   catch{fail("REQUEST_JSON_INVALID");}
