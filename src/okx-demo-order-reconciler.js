@@ -154,8 +154,8 @@ export function createOkxDemoOrderReconciler({
       const positionNotionalUsdt=matchingPositions.length ? numericMoney(matchingPositions[0].notionalUsdt) : 0;
       if(positionRisk && positionRisk.side!==proposal.direction) fail("POSITION_SIDE_DOES_NOT_MATCH_ORDER");
       const positionContracts=positionRisk ? String(positionRisk.contracts) : "0";
-      const snapshotIncludesRelevantUpdate=riskState.accountSnapshotTimestamp>=orderFillAt;
-      let positionReconciled=snapshotIncludesRelevantUpdate && (hasFills
+      const snapshotIncludesOrderUpdate=riskState.accountSnapshotTimestamp>=orderUpdatedAt;
+      let positionReconciled=snapshotIncludesOrderUpdate && (hasFills
         ? !!positionRisk && compareDecimal(positionContracts,filledSize)===0
         : !positionRisk && positionNotionalUsdt===0);
       if(hasFills && !positionRisk && positionNotionalUsdt===0 && terminal) {
@@ -168,7 +168,7 @@ export function createOkxDemoOrderReconciler({
             Number(row.cTime)>=orderCreatedAt&&Number(row.uTime)>=orderFillAt;
         });
         if(closedMatches.length>1) fail("AMBIGUOUS_CLOSED_POSITION_HISTORY");
-        positionReconciled=snapshotIncludesRelevantUpdate && closedMatches.length===1;
+        positionReconciled=snapshotIncludesOrderUpdate && closedMatches.length===1;
       }
       const reconciledFilledNotionalUsdt=positionReconciled ? cumulativeFilledNotionalUsdt : 0;
       const algo=algoResult?.data[0]||null;
