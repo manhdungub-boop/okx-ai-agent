@@ -155,3 +155,25 @@ test("verified Google subject passes human approval gate and forwards ID token f
  assert.equal(calls[0].reviewer,"google-reviewer-subject");
  assert.equal(calls[0].idToken,jwt);
 });
+
+
+test("binds a verified Google OIDC token to the server-side OAuth transaction nonce",async()=>{
+ const {pair,auth}=await fixture();
+ const expectedNonce="server-generated-transaction-nonce";
+ const jwt=await token(pair,{nonce:expectedNonce});
+ assert.deepEqual(
+  await auth(request(jwt),{expectedNonce}),
+  {subject:"google-reviewer-subject",roles:["reviewer"]}
+ );
+ assert.equal(await auth(request(jwt),{expectedNonce:"different-transaction-nonce"}),null);
+ assert.equal(await auth(request(await token(pair)),{expectedNonce}),null);
+});
+
+test("rejects invalid expected OAuth nonce context instead of silently skipping nonce validation",async()=>{
+ const {pair,auth}=await fixture();
+ const jwt=await token(pair,{nonce:"valid-nonce"});
+ assert.equal(await auth(request(jwt),{expectedNonce:""}),null);
+ assert.equal(await auth(request(jwt),{expectedNonce:42}),null);
+ assert.equal(await auth(request(jwt),{expectedNonce:"x".repeat(257)}),null);
+});
+

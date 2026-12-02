@@ -2,9 +2,8 @@ function fail(code) { throw new Error(code); }
 const text=value=>typeof value==="string"&&value.trim().length>0;
 
 /**
- * Bridges a Google OIDC-authenticated reviewer request to the Durable Object
- * approval RPC. The Durable Object independently verifies the same ID token
- * and derives the durable reviewer subject; caller-supplied identities are ignored.
+ * Bridges an opaque reviewer session to the isolated Durable Object.
+ * The DO independently resolves the session secret and derives the subject.
  */
 export function createOkxDemoDurableApprovalGate({ledger,authenticateRequest}={}) {
   if(!ledger||typeof ledger.approveIntent!=="function"||typeof ledger.rejectIntent!=="function"||
@@ -16,11 +15,9 @@ export function createOkxDemoDurableApprovalGate({ledger,authenticateRequest}={}
     try { principal=await authenticateRequest(request); }
     catch { return null; }
     if(!principal||!text(principal.subject)||!Array.isArray(principal.roles)||
-        !principal.roles.includes("reviewer")) return null;
-    const authorization=request.headers.get("Authorization");
-    const match=typeof authorization==="string"?authorization.match(/^Bearer ([A-Za-z0-9_.-]+)$/):null;
-    if(!match||!match[1]) return null;
-    return {subject:principal.subject,idToken:match[1]};
+        !principal.roles.includes("reviewer")||
+        typeof principal.sessionSecret!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(principal.sessionSecret)) return null;
+    return {subject:principal.subject,sessionSecret:principal.sessionSecret};
   }
 
   async function approve({request,intentId,fingerprint,confirmationPhrase}={}) {
@@ -28,7 +25,7 @@ export function createOkxDemoDurableApprovalGate({ledger,authenticateRequest}={}
     if(!principal) return Object.freeze({approved:false,reason:"AUTHENTICATION_REQUIRED"});
     try {
       return await ledger.approveIntent({
-        intentId,fingerprint,confirmationPhrase,idToken:principal.idToken
+        intentId,fingerprint,confirmationPhrase,sessionSecret:principal.sessionSecret
       });
     } catch {
       return Object.freeze({approved:false,reason:"DURABLE_APPROVAL_FAILED"});
@@ -40,7 +37,7 @@ export function createOkxDemoDurableApprovalGate({ledger,authenticateRequest}={}
     if(!principal) return Object.freeze({rejected:false,reason:"AUTHENTICATION_REQUIRED"});
     try {
       return await ledger.rejectIntent({
-        intentId,fingerprint,confirmationPhrase,idToken:principal.idToken
+        intentId,fingerprint,confirmationPhrase,sessionSecret:principal.sessionSecret
       });
     } catch {
       return Object.freeze({rejected:false,reason:"DURABLE_REJECTION_FAILED"});

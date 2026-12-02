@@ -1,0 +1,90 @@
+name: Preview Security Scan
+on:
+  pull_request:
+    branches:
+      - "preview/**"
+  push:
+    branches:
+      - "preview/**"
+permissions:
+  contents: read
+concurrency:
+  group: preview-security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  secrets-and-dependencies:
+    name: Gitleaks and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Install pinned Gitleaks and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          archive="${RUNNER_TEMP}/gitleaks_${version}_linux_x64.tar.gz"
+          expected_sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" \
+            --output "${archive}"
+          echo "${expected_sha256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" gitleaks
+          chmod 0755 "${RUNNER_TEMP}/gitleaks"
+
+      - name: Scan repository history for secrets (redacted)
+        id: gitleaks
+        continue-on-error: true
+        shell: bash
+        run: |
+          "${RUNNER_TEMP}/gitleaks" git . --redact \
+            --report-format json \
+            --report-path "${RUNNER_TEMP}/gitleaks-report.json" \
+            --exit-code 1
+
+      - name: Print sanitized finding metadata only
+        if: always()
+        shell: bash
+        run: |
+          report="${RUNNER_TEMP}/gitleaks-report.json"
+          if [[ -s "${report}" ]]; then
+            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) commit=\(.Commit) fingerprint=\(.Fingerprint) description=\(.Description)"' "${report}"
+          else
+            echo "No Gitleaks JSON report was produced."
+          fi
+
+      - name: Audit dependencies or verify none are declared
+        id: dependency_audit
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f package-lock.json || -f npm-shrinkwrap.json ]]; then
+            npm audit --audit-level=high
+          else
+            node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+          const sections = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+          const declared = sections.flatMap((section) => Object.keys(manifest[section] ?? {}).map((name) => section + ":" + name));
+          if (declared.length) {
+            console.error("Dependencies are declared without a lockfile; add a lockfile before release.");
+            process.exit(1);
+          }
+          console.log("No third-party npm dependencies are declared; npm audit is not applicable.");
+          NODE
+          fi
+
+      - name: Enforce security gates
+        if: always()
+        env:
+          GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          DEPENDENCY_AUDIT_OUTCOME: ${{ steps.dependency_audit.outcome }}
+        shell: bash
+        run: |
+          test "${GITLEAKS_OUTCOME}" = "success"
+          test "${DEPENDENCY_AUDIT_OUTCOME}" = "success"

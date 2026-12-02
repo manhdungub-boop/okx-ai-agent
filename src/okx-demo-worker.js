@@ -79,12 +79,21 @@ export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
 }
 
 export default {
-  async fetch(request, env) {
-    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true") {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const oauthRoute =
+      (url.pathname === "/auth/google/start" && request.method === "GET") ||
+      (url.pathname === "/auth/google/callback" && request.method === "GET") ||
+      (url.pathname === "/auth/logout" && request.method === "POST");
+    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true" && !oauthRoute) {
       return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
     }
     try {
-      const handle = await createOkxDemoExecutionRuntime({ env });
+      let accessIdentity = null;
+      if (ctx?.access && typeof ctx.access.getIdentity === "function") {
+        try { accessIdentity = await ctx.access.getIdentity(); } catch { accessIdentity = null; }
+      }
+      const handle = await createOkxDemoExecutionRuntime({ env, accessIdentity });
       return await handle(request);
     } catch {
       // Never expose configuration details, OAuth tokens, signed requests, or exchange payloads.

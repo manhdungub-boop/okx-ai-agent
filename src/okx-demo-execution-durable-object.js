@@ -1,5 +1,4 @@
 import { OkxDemoExecutionLedger as CoreLedger } from "./okx-demo-execution-ledger.js";
-import { createGoogleReviewerAuthenticator } from "./google-reviewer-authenticator.js";
 import { runOkxDemoExecutionMonitorCron } from "./okx-demo-execution-monitor-cron.js";
 import { getOkxDemoExecutionLedgerStub, okxDemoExecutionObjectName } from "./okx-demo-execution-ledger-binding.js";
 export { getOkxDemoExecutionLedgerStub, okxDemoExecutionObjectName } from "./okx-demo-execution-ledger-binding.js";
@@ -12,30 +11,25 @@ const validScope = value => typeof value === "string" && value.trim().length > 0
  * methods through a general-purpose proxy. The Worker coordinator must still
  * authenticate every request; this object independently verifies the Google OIDC ID token.
  */
-export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, GoogleAuthenticatorFactory = createGoogleReviewerAuthenticator) {
-  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof GoogleAuthenticatorFactory !== "function") {
+export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerClass = CoreLedger, operationClock = () => Date.now()) {
+  if (typeof DurableObjectBase !== "function" || typeof LedgerClass !== "function" || typeof operationClock !== "function") {
     fail("INVALID_EXECUTION_DURABLE_OBJECT_CONFIGURATION");
   }
   return class OkxDemoExecutionLedgerRpc extends DurableObjectBase {
     #approvalAuthority;
-    #authenticateGoogle;
+    #allowedReviewerSubjects;
 
     constructor(ctx, env) {
       super(ctx, env);
-      const scopeId = env?.OKX_DEMO_EXECUTION_SCOPE_ID;
+      const scopeId = env?.OKX_DEMO_EXECUTION_SCOPE_ID || env?.OKX_DEMO_OAUTH_SCOPE_ID;
       if (!validScope(scopeId)) fail("INVALID_EXECUTION_SCOPE");
       this.ctx = ctx;
       this.env = env;
       this.#approvalAuthority = Object.freeze({ capability: "trusted-reviewer-boundary" });
       const allowedSubjects = typeof env?.GOOGLE_REVIEWER_SUBJECTS === "string"
-        ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim())
+        ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim()).filter(Boolean)
         : [];
-      this.#authenticateGoogle = typeof env?.GOOGLE_OAUTH_CLIENT_ID === "string" && allowedSubjects.length
-        ? GoogleAuthenticatorFactory({
-            clientId:env.GOOGLE_OAUTH_CLIENT_ID,
-            allowedSubjects,fetchImpl:globalThis.fetch,cryptoProvider:globalThis.crypto
-          })
-        : null;
+      this.#allowedReviewerSubjects = new Set(allowedSubjects);
       this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority });
     }
     async #scheduleAlarm() {
@@ -66,31 +60,275 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       await this.#scheduleAlarm();
     }
     async createIntent(input) { return this.ledger.createIntent(input); }
-    async #verifiedReviewer(idToken) {
-      if (!this.#authenticateGoogle || typeof idToken !== "string" || !idToken.trim()) {
+    async #verifiedReviewer(sessionSecret) {
+      if (typeof sessionSecret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(sessionSecret)) {
         fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
-      const request = new Request("https://internal.invalid/okx-demo-approval", {
-        headers: { Authorization: "Bearer " + idToken }
-      });
-      const principal = await this.#authenticateGoogle(request);
-      if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
-          !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
+      try {
+        const digest = await globalThis.crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode("okx-google-reviewer-session:v1:" + sessionSecret)
+        );
+        const sessionHash = [...new Uint8Array(digest)]
+          .map(byte => byte.toString(16).padStart(2, "0")).join("");
+        const session = await this.resolveReviewerSession({ sessionHash, now: Date.now() });
+        if (!session || !this.#allowedReviewerSubjects.has(session.subject)) {
+          fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
+        }
+        return session.subject;
+      } catch {
         fail("GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
       }
-      return principal.subject;
     }
-    // The Durable Object independently verifies the pinned Google OIDC ID token.
-    // Caller-supplied reviewer fields are ignored; the private capability is injected only after verification.
+    // The Durable Object independently resolves the opaque session and derives the allowlisted subject.
     async approveIntent(input) {
-      const reviewer = await this.#verifiedReviewer(input?.idToken);
-      const { idToken, ...safeInput } = input;
+      const reviewer = await this.#verifiedReviewer(input?.sessionSecret);
+      const { sessionSecret, ...safeInput } = input;
       return this.ledger.approveIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
     }
     async rejectIntent(input) {
-      const reviewer = await this.#verifiedReviewer(input?.idToken);
-      const { idToken, ...safeInput } = input;
+      const reviewer = await this.#verifiedReviewer(input?.sessionSecret);
+      const { sessionSecret, ...safeInput } = input;
       return this.ledger.rejectIntent({ ...safeInput, reviewer, authority:this.#approvalAuthority });
+    }
+    #storageTransaction(callback, cleanupNow = Date.now()) {
+      const storage = this.ctx?.storage;
+      if (!storage?.sql || typeof storage.sql.exec !== "function" ||
+          typeof storage.transactionSync !== "function") {
+        fail("OAUTH_SESSION_STORAGE_REQUIRED");
+      }
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_oauth_transactions (
+        state_hash TEXT PRIMARY KEY,
+        cookie_hash TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        code_verifier TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      )`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_oauth_start_admission (
+        bucket TEXT PRIMARY KEY,
+        window_started_at INTEGER NOT NULL,
+        request_count INTEGER NOT NULL
+      )`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_reviewer_sessions (
+        session_hash TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        absolute_expires_at INTEGER NOT NULL,
+        idle_expires_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      )`);
+      storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_okx_demo_oauth_transactions_expires_at ON okx_demo_oauth_transactions(expires_at)");
+      storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_okx_demo_reviewer_sessions_absolute_expires_at ON okx_demo_reviewer_sessions(absolute_expires_at)");
+      return storage.transactionSync(() => {
+        const now = cleanupNow;
+        // Bound cleanup work on every storage transaction; never prune a live transaction
+        // or a session before its absolute expiry (idle expiry alone is not sufficient).
+        storage.sql.exec(
+          "DELETE FROM okx_demo_oauth_transactions WHERE rowid IN (SELECT rowid FROM okx_demo_oauth_transactions WHERE expires_at <= ? ORDER BY expires_at LIMIT 100)",
+          now
+        );
+        storage.sql.exec(
+          "DELETE FROM okx_demo_reviewer_sessions WHERE rowid IN (SELECT rowid FROM okx_demo_reviewer_sessions WHERE absolute_expires_at <= ? ORDER BY absolute_expires_at LIMIT 100)",
+          now
+        );
+        return callback(storage.sql);
+      });
+    }
+    async admitOAuthStart(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { now, bucket } = value;
+      if (!Number.isSafeInteger(now) || now <= 0 ||
+          typeof bucket !== "string" || !/^[a-f0-9]{64}$/.test(bucket)) {
+        fail("INVALID_OAUTH_ADMISSION_INPUT");
+      }
+      const windowMs = 10 * 60 * 1000;
+      const limit = 5;
+      const maxActiveBuckets = 1000;
+      return this.#storageTransaction(sql => {
+        // Keep the per-source admission index bounded even if many distinct
+        // addresses appear. Only expired buckets are pruned, in fixed batches.
+        sql.exec(
+          "DELETE FROM okx_demo_oauth_start_admission WHERE bucket IN (SELECT bucket FROM okx_demo_oauth_start_admission WHERE window_started_at <= ? ORDER BY window_started_at LIMIT 25)",
+          now - windowMs
+        );
+        const record = sql.exec(
+          "SELECT window_started_at,request_count FROM okx_demo_oauth_start_admission WHERE bucket = ?",
+          bucket
+        ).toArray()[0];
+        if (record && now < record.window_started_at + windowMs) {
+          if (record.request_count >= limit) {
+            return { allowed: false, retryAt: record.window_started_at + windowMs };
+          }
+          sql.exec(
+            "UPDATE okx_demo_oauth_start_admission SET request_count = request_count + 1 WHERE bucket = ?",
+            bucket
+          );
+          return { allowed: true, retryAt: record.window_started_at + windowMs };
+        }
+        const active = sql.exec(
+          "SELECT COUNT(*) AS count, MIN(window_started_at) AS oldest FROM okx_demo_oauth_start_admission WHERE window_started_at > ?",
+          now - windowMs
+        ).toArray()[0] || {};
+        if ((active.count || 0) >= maxActiveBuckets) {
+          const retryAt = Number.isSafeInteger(active.oldest)
+            ? active.oldest + windowMs : now + windowMs;
+          return { allowed: false, retryAt };
+        }
+        sql.exec(
+          "INSERT INTO okx_demo_oauth_start_admission (bucket,window_started_at,request_count) VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET window_started_at=excluded.window_started_at,request_count=1",
+          bucket, now
+        );
+        return { allowed: true, retryAt: now + windowMs };
+      }, now);
+    }
+    async createOAuthTransaction(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { stateHash, cookieHash, nonce, codeVerifier, redirectUri, expiresAt, now } = value;
+      if (typeof stateHash !== "string" || !/^[a-f0-9]{64}$/.test(stateHash) ||
+          typeof cookieHash !== "string" || !/^[a-f0-9]{64}$/.test(cookieHash) ||
+          typeof nonce !== "string" || !/^[A-Za-z0-9._~-]{16,256}$/.test(nonce) ||
+          typeof codeVerifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier) ||
+          typeof redirectUri !== "string" || redirectUri.length > 2048 ||
+          !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) ||
+          expiresAt <= now || expiresAt - now > 10 * 60 * 1000) {
+        fail("INVALID_OAUTH_TRANSACTION");
+      }
+      return this.#storageTransaction(sql => {
+        const existing = sql.exec(
+          "SELECT expires_at FROM okx_demo_oauth_transactions WHERE state_hash = ?",
+          stateHash
+        ).toArray()[0];
+        if (existing && existing.expires_at > now) fail("OAUTH_TRANSACTION_ALREADY_EXISTS");
+        sql.exec("DELETE FROM okx_demo_oauth_transactions WHERE state_hash = ?", stateHash);
+        sql.exec(
+          "INSERT INTO okx_demo_oauth_transactions (state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at) VALUES (?,?,?,?,?,?)",
+          stateHash,cookieHash,nonce,codeVerifier,redirectUri,expiresAt
+        );
+        return { created: true };
+      }, now);
+    }
+    async consumeOAuthTransaction(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { stateHash, cookieHash, now } = value;
+      if (typeof stateHash !== "string" || !/^[a-f0-9]{64}$/.test(stateHash) ||
+          typeof cookieHash !== "string" || !/^[a-f0-9]{64}$/.test(cookieHash) ||
+          !Number.isSafeInteger(now)) fail("INVALID_OAUTH_TRANSACTION_LOOKUP");
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT state_hash,cookie_hash,nonce,code_verifier,redirect_uri,expires_at FROM okx_demo_oauth_transactions WHERE state_hash = ?",
+          stateHash
+        ).toArray()[0];
+        if (!record || record.cookie_hash !== cookieHash) return null;
+        if (!Number.isSafeInteger(record.expires_at) || now >= record.expires_at) {
+          sql.exec("DELETE FROM okx_demo_oauth_transactions WHERE state_hash = ?", stateHash);
+          return null;
+        }
+        sql.exec("DELETE FROM okx_demo_oauth_transactions WHERE state_hash = ?", stateHash);
+        return {
+          nonce: record.nonce,
+          codeVerifier: record.code_verifier,
+          redirectUri: record.redirect_uri,
+          expiresAt: record.expires_at
+        };
+      }, now);
+    }
+    async createReviewerSession(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { sessionHash, subject, createdAt, absoluteExpiresAt, idleExpiresAt, now } = value;
+      if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
+          typeof subject !== "string" || !subject.trim() || subject.length > 256 ||
+          !this.#allowedReviewerSubjects.has(subject) ||
+          !Number.isSafeInteger(createdAt) || !Number.isSafeInteger(now) || createdAt !== now ||
+          !Number.isSafeInteger(absoluteExpiresAt) || absoluteExpiresAt <= now ||
+          absoluteExpiresAt - now > 12 * 60 * 60 * 1000 ||
+          !Number.isSafeInteger(idleExpiresAt) || idleExpiresAt <= now || idleExpiresAt > absoluteExpiresAt) {
+        fail("INVALID_REVIEWER_SESSION");
+      }
+      return this.#storageTransaction(sql => {
+        const existing = sql.exec(
+          "SELECT session_hash FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (existing) fail("REVIEWER_SESSION_ALREADY_EXISTS");
+        sql.exec(
+          "INSERT INTO okx_demo_reviewer_sessions (session_hash,subject,created_at,absolute_expires_at,idle_expires_at,revoked_at) VALUES (?,?,?,?,?,NULL)",
+          sessionHash,subject,createdAt,absoluteExpiresAt,idleExpiresAt
+        );
+        return { created: true };
+      }, now);
+    }
+    async resolveReviewerSession(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { sessionHash, now } = value;
+      if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
+          !Number.isSafeInteger(now)) fail("INVALID_REVIEWER_SESSION_LOOKUP");
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (!record || record.revoked_at !== null || !this.#allowedReviewerSubjects.has(record.subject) ||
+            now >= record.idle_expires_at || now >= record.absolute_expires_at) return null;
+        return {
+          subject: record.subject,
+          createdAt: record.created_at,
+          absoluteExpiresAt: record.absolute_expires_at,
+          idleExpiresAt: record.idle_expires_at
+        };
+      }, now);
+    }
+    async touchReviewerSession(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { sessionHash } = value;
+      if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash)) {
+        fail("INVALID_REVIEWER_SESSION_TOUCH");
+      }
+      // Sample time inside the DO at the point of evaluation. A Worker timestamp
+      // captured before hashing/RPC latency must never revive an idle-expired session.
+      const operationNow = operationClock();
+      if (!Number.isSafeInteger(operationNow) || operationNow <= 0) fail("INVALID_REVIEWER_SESSION_CLOCK");
+      const proposedIdleExpiresAt = operationNow + 30 * 60 * 1000;
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT subject,created_at,absolute_expires_at,idle_expires_at,revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (!record || record.revoked_at !== null || !this.#allowedReviewerSubjects.has(record.subject) ||
+            operationNow >= record.idle_expires_at || operationNow >= record.absolute_expires_at) return null;
+        const nextIdleExpiresAt = Math.max(
+          record.idle_expires_at,
+          Math.min(proposedIdleExpiresAt, record.absolute_expires_at)
+        );
+        if (nextIdleExpiresAt <= operationNow) return null;
+        sql.exec(
+          "UPDATE okx_demo_reviewer_sessions SET idle_expires_at = ? WHERE session_hash = ?",
+          nextIdleExpiresAt,sessionHash
+        );
+        return {
+          subject: record.subject,
+          createdAt: record.created_at,
+          absoluteExpiresAt: record.absolute_expires_at,
+          idleExpiresAt: nextIdleExpiresAt
+        };
+      }, operationNow);
+    }
+    async revokeReviewerSession(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { sessionHash, now } = value;
+      if (typeof sessionHash !== "string" || !/^[a-f0-9]{64}$/.test(sessionHash) ||
+          !Number.isSafeInteger(now)) fail("INVALID_REVIEWER_SESSION_REVOCATION");
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT revoked_at FROM okx_demo_reviewer_sessions WHERE session_hash = ?",
+          sessionHash
+        ).toArray()[0];
+        if (!record) return { revoked: false };
+        if (record.revoked_at === null) {
+          sql.exec("UPDATE okx_demo_reviewer_sessions SET revoked_at = ? WHERE session_hash = ?",now,sessionHash);
+        }
+        return { revoked: true };
+      }, now);
     }
     async claimSubmission(input) { const result=await this.ledger.claimSubmission(input); await this.#scheduleAlarm(); return result; }
     async recordSubmissionOutcome(input) { const result=await this.ledger.recordSubmissionOutcome(input); await this.#scheduleAlarm(); return result; }
