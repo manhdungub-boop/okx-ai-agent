@@ -44,7 +44,8 @@ function makeExecutionLedgerStub() {
   async freezeScope(){return true;},
   async deferReconciliation(){return true;},
   async createIntent(){return {created:false};},
-  async getInitialEquityBaseline(){return null;}
+  async getInitialEquityBaseline(){return null;},
+  async getRiskMetrics(){return {readOnly:true,source:"OKX_DEMO_DURABLE_STRATEGY_LEDGER",currentEquityUsdt:1000,equitySnapshotAt:1,dailyRealizedLossUsdt:0,weeklyRealizedLossUsdt:0,strategyDrawdownUsdt:0};}
  };
 }
 
