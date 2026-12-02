@@ -2,12 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createOkxDemoExecutionRuntime } from "../src/okx-demo-execution-runtime.js";
 
-test("Preview runtime serves OAuth-only routes while execution stays disabled",async()=>{
+test("Preview runtime serves OAuth-only routes without an execution scope while execution stays disabled",async()=>{
  const ledger=makeExecutionLedgerStub();
  const env={
   OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"false",
   OKX_DEMO_ORDER_WRITES_ENABLED:"false",
-  OKX_DEMO_EXECUTION_SCOPE_ID:"oauth-only-test",
   OKX_DEMO_PREVIEW_ORIGIN:"https://preview.example.test",
   GOOGLE_REVIEWER_SUBJECTS:"preview-reviewer",
   OKX_DEMO_EXECUTION_LEDGER:{idFromName(name){return name;},get(){return ledger;}}
@@ -21,9 +20,13 @@ test("Preview runtime serves OAuth-only routes while execution stays disabled",a
  assert.deepEqual(await oauth.json(),{error:"OAUTH_UNAVAILABLE"});
 });
 
-test("Preview runtime can initialize its reviewer OAuth boundary while order writes remain disabled",async()=>{
+test("Preview execution still requires an execution scope when execution is enabled",async()=>{
  await assert.rejects(()=>createOkxDemoExecutionRuntime({
-  env:{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"true",OKX_DEMO_ORDER_WRITES_ENABLED:"false"}
+  env:{
+   OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"true",
+   OKX_DEMO_ORDER_WRITES_ENABLED:"false",
+   GOOGLE_REVIEWER_SUBJECTS:"preview-reviewer"
+  }
  }),/PREVIEW_EXECUTION_CONFIGURATION_REQUIRED/);
 });
 
