@@ -9,7 +9,7 @@ const parent={instType:"SWAP",instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ord
 const algo={instType:"SWAP",instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",algoId:"algo-123",state:"live",
  tdMode:"isolated",side:"sell",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
  slTriggerPx:"49000.0",slTriggerPxType:"mark",slOrdPx:"-1",uTime:"1800000000000"};
-function response(data){return {status:200,ok:true,headers:{get:n=>n==="content-type"?"application/json":null},async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code:"0",data})).buffer;}};}
+function response(data,code="0"){return {status:200,ok:true,headers:{get:n=>n==="content-type"?"application/json":null},async arrayBuffer(){return new TextEncoder().encode(JSON.stringify({code,data})).buffer;}};}
 function clientFor(responses){
  const paths=[];
  const client=createOkxDemoOrderReconciliationClient({
@@ -84,4 +84,24 @@ test("rejects wrong instrument, malformed response and non-Demo signing header",
  });
  await assert.rejects(()=>noDemo.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId}),/DEMO_RECONCILIATION_HEADER_REQUIRED/);
  await assert.rejects(()=>client.getOrder({instId:"DOGE-USDT-SWAP",clOrdId:proposal.clientOrderId}),/ORDER_LOOKUP_PARAMETERS_INVALID/);
+});
+
+test("normalizes OKX 51603 to a verified missing parent order only for parent lookup",async()=>{
+ const paths=[];
+ const client=createOkxDemoOrderReconciliationClient({
+  mode:"demo",readOnly:true,
+  signer:{mode:"demo",readOnly:true,async signGet(path){paths.push(path);return {"x-simulated-trading":"1"};}},
+  fetchImpl:async()=>response([],"51603")
+ });
+ const result=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
+ assert.deepEqual(result,{found:false,verified:true,source:"OKX_DEMO_READ_ONLY"});
+ await assert.rejects(()=>client.getAttachedAlgoOrder({algoClOrdId:proposal.algoClientOrderId}),/OKX_DEMO_RECONCILIATION_API_ERROR/);
+ assert.equal(paths.length,2);
+});
+
+test("preserves normal found-parent parsing after 51603 normalization",async()=>{
+ const {client}=clientFor([[parent]]);
+ const result=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
+ assert.equal(result.found,true);
+ assert.equal(result.order.ordId,"order-123");
 });
