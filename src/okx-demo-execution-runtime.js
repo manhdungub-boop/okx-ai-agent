@@ -42,9 +42,8 @@ export async function createOkxDemoExecutionRuntime({
  // OAuth/PKCE is independently testable while every execution API route stays closed.
  // Order writes additionally require the separate explicit order-write flag.
  const orderWritesEnabled=executionEnabled&&env.OKX_DEMO_ORDER_WRITES_ENABLED==="true";
- for(const key of ["GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
-  if(!text(env[key]))fail("PREVIEW_EXECUTION_CONFIGURATION_REQUIRED");
- }
+ // Reviewer identity is required by both OAuth-only and execution modes.
+ if(!text(env.GOOGLE_REVIEWER_SUBJECTS))fail("PREVIEW_EXECUTION_CONFIGURATION_REQUIRED");
  if(typeof fetchImpl!=="function"||!cryptoProvider?.subtle||typeof clock!=="function")fail("PREVIEW_RUNTIME_PLATFORM_REQUIRED");
  const allowedSubjects=env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim());
  if(!allowedSubjects.length||allowedSubjects.some(value=>!value)||new Set(allowedSubjects).size!==allowedSubjects.length)fail("GOOGLE_REVIEWER_CONFIGURATION_INVALID");
@@ -80,6 +79,8 @@ export async function createOkxDemoExecutionRuntime({
    return oauthResponse||new Response("Not Found",{status:404,headers:{"cache-control":"no-store"}});
   };
  }
+ // Execution scope is only needed after the independent OAuth-only path returns.
+ if(!text(env.OKX_DEMO_EXECUTION_SCOPE_ID))fail("PREVIEW_EXECUTION_CONFIGURATION_REQUIRED");
  const hasDemoCredentials=["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE"].every(key=>text(env[key]));
  if(!hasDemoCredentials){
   return async request=>{
