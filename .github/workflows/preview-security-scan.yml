@@ -1,0 +1,44 @@
+name: Preview Security Scan
+on:
+  pull_request:
+    branches:
+      - "preview/**"
+  push:
+    branches:
+      - "preview/**"
+permissions:
+  contents: read
+concurrency:
+  group: preview-security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  secrets-and-dependencies:
+    name: Gitleaks and npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Install pinned Gitleaks and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          archive="${RUNNER_TEMP}/gitleaks_${version}_linux_x64.tar.gz"
+          expected_sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" \
+            --output "${archive}"
+          echo "${expected_sha256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" gitleaks
+          chmod 0755 "${RUNNER_TEMP}/gitleaks"
+
+      - name: Scan repository history for secrets (redacted)
+        shell: bash
+        run: "${RUNNER_TEMP}/gitleaks git . --redact --exit-code 1"
+
+      - name: Audit locked npm dependencies
+        run: npm audit --audit-level=high
