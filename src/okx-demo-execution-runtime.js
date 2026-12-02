@@ -41,16 +41,16 @@ export async function createOkxDemoExecutionRuntime({
  // Keep OAuth login/logout available when order writes are disabled; the HTTP execution
  // surface remains inert unless its separate, explicit order-write flag is enabled.
  const orderWritesEnabled=env.OKX_DEMO_ORDER_WRITES_ENABLED==="true";
- for(const key of ["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE","GOOGLE_OAUTH_CLIENT_ID","GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
+ for(const key of ["GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
   if(!text(env[key]))fail("PREVIEW_EXECUTION_CONFIGURATION_REQUIRED");
  }
  if(typeof fetchImpl!=="function"||!cryptoProvider?.subtle||typeof clock!=="function")fail("PREVIEW_RUNTIME_PLATFORM_REQUIRED");
  const allowedSubjects=env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim());
  if(!allowedSubjects.length||allowedSubjects.some(value=>!value)||new Set(allowedSubjects).size!==allowedSubjects.length)fail("GOOGLE_REVIEWER_CONFIGURATION_INVALID");
  const ledger=getOkxDemoExecutionLedgerStub(env);
- const authenticateGoogle=createGoogleReviewerAuthenticator({
-  clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,fetchImpl,cryptoProvider,clock
- });
+ const authenticateGoogle=text(env.GOOGLE_OAUTH_CLIENT_ID)
+  ?createGoogleReviewerAuthenticator({clientId:env.GOOGLE_OAUTH_CLIENT_ID,allowedSubjects,fetchImpl,cryptoProvider,clock})
+  :async()=>null;
  const authenticateRequest=createGoogleReviewerSessionAuthenticator({
   executionLedger:ledger,cryptoProvider,clock
  });
@@ -92,6 +92,13 @@ export async function createOkxDemoExecutionRuntime({
   env,executionLedger:ledger,authenticateGoogle,
   fetchImpl,cryptoProvider,clock
  });
+ const hasDemoCredentials=["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE"].every(key=>text(env[key]));
+ if(!hasDemoCredentials){
+  return async request=>{
+   const oauthResponse=await oauthHandler(request);
+   return oauthResponse||new Response(null,{status:404,headers:{"cache-control":"no-store"}});
+  };
+ }
  const approvalGate=createOkxDemoDurableApprovalGate({ledger,authenticateRequest:authenticate});
  const signerAuthority=Object.freeze({capability:"preview-demo-order-signing"});
  const orderSigner={
