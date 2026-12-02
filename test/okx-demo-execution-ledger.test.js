@@ -378,6 +378,7 @@ test("continues monitoring a terminal filled order until its position is flat",a
    protectionVerified:true,parentTerminal:true,positionReconciled:true
   }});
   assert.equal(open.reservedNotionalUsdt,0);
+  assert.equal(ledger.getNextReconciliationAt(),now+5000);
   assert.ok(ledger.listReconciliationCandidates({now:now+5000}).some(item=>item.intentId==="intent-1"));
   ledger.recordReconciliation({intentId:"intent-1",now:now+6000,observation:{
    verified:true,state:"FILLED",clOrdId:"cl-1",observedAt:now+6000,exchangeOrderUpdatedAt:now+6000,accountSnapshotAt:now+6000,filledSize:"1",
