@@ -103,6 +103,31 @@ function originAllowed(request, origin) {
   return url.origin === origin && (suppliedOrigin === null || suppliedOrigin === origin);
 }
 
+function validClientId(value) {
+  return typeof value === "string" && value.trim() === value &&
+    value.length >= 10 && value.length <= 512;
+}
+
+async function admissionBucket(request, cryptoProvider, clientSecret) {
+  // Cloudflare overwrites CF-Connecting-IP at its edge. Never trust arbitrary
+  // forwarded-for headers and never persist the source address itself.
+  const address = request.headers.get("cf-connecting-ip");
+  if (typeof address !== "string" || !address || address.length > 128 ||
+      /[\\r\\n]/.test(address)) return null;
+  try {
+    const key = await cryptoProvider.subtle.importKey(
+      "raw", new TextEncoder().encode(clientSecret),
+      { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+    );
+    const digest = new Uint8Array(await cryptoProvider.subtle.sign(
+      "HMAC", key, new TextEncoder().encode("okx-google-oauth-admission:v1:" + address)
+    ));
+    return [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
+}
+
 export function createGoogleReviewerOAuthHandler({
   env,
   executionLedger,
@@ -125,7 +150,7 @@ export function createGoogleReviewerOAuthHandler({
   const callbackUri = origin ? origin + "/auth/google/callback" : null;
 
   async function start(request) {
-    if (!origin || typeof clientId !== "string" || !clientId.trim() || clientId.length > 512 ||
+    if (!origin || !validClientId(clientId) ||
         typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
     const url = new URL(request.url);
@@ -133,7 +158,9 @@ export function createGoogleReviewerOAuthHandler({
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
-      const admission = await executionLedger.admitOAuthStart({ now });
+      const bucket = await admissionBucket(request, cryptoProvider, clientSecret);
+      if (!bucket) return json(503, "OAUTH_UNAVAILABLE");
+      const admission = await executionLedger.admitOAuthStart({ now, bucket });
       if (!admission?.allowed) {
         const retryAfter = Number.isSafeInteger(admission?.retryAt)
           ? Math.max(1, Math.ceil((admission.retryAt - now) / 1000)) : 600;
