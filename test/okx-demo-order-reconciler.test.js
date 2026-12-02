@@ -36,7 +36,7 @@ function setup({order,algo=[],history=[],state=riskState(),orderRows=[order],clo
 const liveOrder={instId:proposal.instrumentId,clOrdId:proposal.clientOrderId,ordId:"ord-1",
  side:"buy",tdMode:"isolated",ordType:"limit",sz:"1",px:"50000",accFillSz:"0",avgPx:"0",state:"live",
  cTime:String(now-2000),uTime:String(now-1000)};
-const filledOrder={...liveOrder,accFillSz:"1",avgPx:"50000",state:"filled"};
+const filledOrder={...liveOrder,accFillSz:"1",avgPx:"50000",fillTime:String(now-1500),state:"filled"};
 const liveAlgo={instId:proposal.instrumentId,algoClOrdId:proposal.algoClientOrderId,state:"live",
  side:"sell",tdMode:"isolated",posSide:"net",sz:"1",tpTriggerPx:"52000",slTriggerPx:"49000",
  tpTriggerPxType:"mark",slTriggerPxType:"mark",tpOrdPx:"-1",slOrdPx:"-1"};
@@ -75,7 +75,7 @@ test("acknowledged unfilled parent remains reserved without false TP/SL failure"
 });
 
 test("partial fill without active protection is recorded for fail-closed freeze",async()=>{
- const order={...liveOrder,accFillSz:"0.4",avgPx:"50000",state:"partially_filled"};
+ const order={...liveOrder,accFillSz:"0.4",avgPx:"50000",fillTime:String(now-1500),state:"partially_filled"};
  const {reconciler,calls}=setup({
   order,algo:[],
   state:riskState({
@@ -124,10 +124,10 @@ test("position snapshot predating exchange order update cannot reconcile a fill"
 });
 
 test("terminal flat position is reconciled from matching read-only position history",async()=>{
- const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",
-  cTime:String(now-2000),uTime:String(now-1000)};
+ const order={...filledOrder,state:"canceled",accFillSz:"1",avgPx:"50000",fillTime:String(now-1500),
+  cTime:String(now-2000),uTime:String(now-500)};
   const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"long",direction:"long",mgnMode:"isolated",
-   closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-500)}];
+   closeTotalPos:"1",cTime:String(now-1500),uTime:String(now-1000)}];
  const {reconciler,calls}=setup({order,history,state:riskState()});
  const result=await reconciler.reconcileIntent("intent-1");
  assert.equal(result.status,"RECONCILED");
@@ -178,4 +178,26 @@ test("exchange or risk-state mismatch freezes the entire account scope",async()=
 
 test("rejects invalid mode and incomplete dependencies",()=>{
  assert.throws(()=>createOkxDemoOrderReconciler({mode:"live"}),/DEMO_MODE_REQUIRED/);
+});
+
+test("accepts a close after the last fill even when cancellation updates the order later",async()=>{
+ const order={...filledOrder,state:"canceled",cTime:String(now-3000),fillTime:String(now-1500),uTime:String(now-500)};
+ const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"long",direction:"long",mgnMode:"isolated",
+  closeTotalPos:"1",cTime:String(now-2000),uTime:String(now-1000)}];
+ const {reconciler,calls}=setup({order,history,state:riskState()});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ assert.equal(calls.recorded[0].observation.positionReconciled,true);
+ assert.equal(calls.recorded[0].observation.exchangeOrderFillAt,now-1500);
+});
+
+test("rejects closed-position history that predates the last fill",async()=>{
+ const order={...filledOrder,state:"canceled",cTime:String(now-3000),fillTime:String(now-1000),uTime:String(now-500)};
+ const history=[{instType:"SWAP",instId:proposal.instrumentId,posSide:"long",direction:"long",mgnMode:"isolated",
+  closeTotalPos:"1",cTime:String(now-2500),uTime:String(now-1500)}];
+ const {reconciler,calls}=setup({order,history,state:riskState()});
+ const result=await reconciler.reconcileIntent("intent-1");
+ assert.equal(result.status,"RECONCILED");
+ assert.equal(calls.recorded[0].observation.positionReconciled,false);
+ assert.equal(calls.recorded[0].observation.reconciledFilledNotionalUsdt,0);
 });
