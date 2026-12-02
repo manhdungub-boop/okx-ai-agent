@@ -467,7 +467,7 @@ export class OkxDemoExecutionLedger {
         !integer(observation.observedAt) || !integer(observation.exchangeOrderUpdatedAt) || !integer(observation.accountSnapshotAt) || !integer(now) || observation.observedAt > now || observation.exchangeOrderUpdatedAt > now || observation.accountSnapshotAt > now ||
         !integer(observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt) ||
         (observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt) > observation.exchangeOrderUpdatedAt ||
-        (observation.positionReconciled === true && observation.accountSnapshotAt < (observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt)) ||
+        (observation.positionReconciled === true && observation.accountSnapshotAt < observation.exchangeOrderUpdatedAt) ||
         typeof observation.protectionVerified !== "boolean" ||
         typeof observation.positionReconciled !== "boolean" ||
         typeof observation.parentTerminal !== "boolean" ||
