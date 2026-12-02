@@ -33,11 +33,21 @@ test("propagates reconciliation failures so the Durable Object can persist a sco
  await assert.rejects(()=>runOkxDemoExecutionMonitor({
   mode:"demo",clock:()=>now,ledger:{async listReconciliationCandidates(){return[{intentId:"a"}];}},
   reconciler:{async reconcileIntent(){throw new Error("network error");}}
- }),/network error/);
+ }),/RECONCILIATION_BATCH_FAILED/);
 });
 test("fails closed for Live mode and invalid batch limits",async()=>{
  await assert.rejects(()=>runOkxDemoExecutionMonitor({mode:"live"}),/DEMO_MODE_REQUIRED/);
  assert.rejects(()=>runOkxDemoExecutionMonitor({
   mode:"demo",batchSize:99,ledger:{listReconciliationCandidates(){}},reconciler:{reconcileIntent(){}}
  }),/INVALID_DEMO_EXECUTION_MONITOR/);
+});
+
+test("attempts later candidates after one reconciliation throws, then propagates aggregate failure",async()=>{
+ const attempted=[];
+ await assert.rejects(()=>runOkxDemoExecutionMonitor({
+  mode:"demo",clock:()=>now,
+  ledger:{async listReconciliationCandidates(){return[{intentId:"a"},{intentId:"b"},{intentId:"c"}];}},
+  reconciler:{async reconcileIntent(id){attempted.push(id);if(id==="a")throw new Error("candidate-a");return {status:"RECONCILED",intentId:id};}}
+ }),error=>error instanceof AggregateError&&error.message==="RECONCILIATION_BATCH_FAILED");
+ assert.deepEqual(attempted,["a","b","c"]);
 });
