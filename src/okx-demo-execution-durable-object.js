@@ -45,7 +45,17 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
           typeof this.ctx?.storage?.setAlarm !== "function") return;
       const now=Date.now();
       const next=this.ledger.getNextReconciliationAt();
-      if(this.#monitorFailureLatched) {
+      let persistedFailure=null;
+      if(!this.#monitorFailureLatched&&typeof this.ctx?.storage?.get==="function") {
+        try { persistedFailure=await this.ctx.storage.get(this.#monitorFailureKey); }
+        catch {
+          // Storage health is unknown: retain a recovery wake-up rather than
+          // deleting the only alarm after a Durable Object restart.
+          await this.ctx.storage.setAlarm(now+30000);
+          return;
+        }
+      }
+      if(this.#monitorFailureLatched||persistedFailure) {
         const retryAt=now+30000;
         const target=Number.isSafeInteger(next)?Math.min(next,retryAt):retryAt;
         await this.ctx.storage.setAlarm(Math.max(target,now+1000));
