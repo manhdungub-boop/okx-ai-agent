@@ -398,14 +398,29 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  markPostStarted({intentId,now=this.clock()}={}) {
+  markPostStarted({intentId}={}) {
+    const now=this.clock();
     if(!text(intentId)||!integer(now)) fail("INVALID_POST_START_MARKER");
     return this.#tx(sql=>{
       const row=this.#intent(sql,intentId);
       if(!row||row.state!==STATES.SUBMITTING||row.post_started_at!==null&&row.post_started_at!==undefined) fail("POST_START_MARKER_NOT_ALLOWED");
-      sql.exec("UPDATE okx_demo_execution_intents SET post_started_at=? WHERE intent_id=? AND state=? AND post_started_at IS NULL",now,intentId,STATES.SUBMITTING);
+      if(this.#frozen(sql)?.frozen===1) fail("ACCOUNT_SCOPE_FROZEN");
+      let proposal,riskPolicy;
+      try {
+        proposal=JSON.parse(row.proposal_json);
+        riskPolicy=JSON.parse(row.risk_policy_json);
+      } catch { fail("STORED_SUBMISSION_CONTEXT_INVALID"); }
+      if(!integer(row.expires_at)||row.expires_at<=now) fail("APPROVAL_EXPIRED_AT_POST_BOUNDARY");
+      if(!integer(proposal?.marketDataTimestamp)||!Number.isSafeInteger(riskPolicy?.maxMarketDataAgeMs)||
+          riskPolicy.maxMarketDataAgeMs<1||proposal.marketDataTimestamp>now||
+          now-proposal.marketDataTimestamp>riskPolicy.maxMarketDataAgeMs) {
+        fail("MARKET_DATA_STALE_AT_POST_BOUNDARY");
+      }
+      const changed=sql.exec("UPDATE okx_demo_execution_intents SET post_started_at=? WHERE intent_id=? AND scope_id=? AND state=? AND post_started_at IS NULL",
+        now,intentId,this.scopeId,STATES.SUBMITTING);
+      if(changed?.rowsWritten!==undefined&&changed.rowsWritten!==1) fail("POST_START_MARKER_NOT_ALLOWED");
       this.#event(sql,{intentId,type:"POST_STARTED",now,actor:"execution-client",fingerprint:row.fingerprint});
-      return Object.freeze({intentId,postStartedAt:now});
+      return Object.freeze({marked:true,intentId,postStartedAt:now});
     });
   }
 
@@ -598,8 +613,8 @@ export class OkxDemoExecutionLedger {
 
   getNextReconciliationAt() {
     const row=rows(this.ctx.storage.sql.exec(
-      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1))",
-      this.scopeId,"UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
+      "SELECT MIN(next_reconcile_at) AS next_at FROM okx_demo_execution_intents WHERE scope_id=? AND next_reconcile_at IS NOT NULL AND state IN (?,?,?,?,?,?,?,?) AND (state NOT IN (?,?) OR reserved_notional_usdt>0 OR position_monitoring=1 OR EXISTS (SELECT 1 FROM okx_demo_execution_freeze f WHERE f.scope_id=okx_demo_execution_intents.scope_id AND f.frozen=1))",
+      this.scopeId,"SUBMITTING","UNKNOWN","ACKNOWLEDGED","PARTIALLY_FILLED","PARTIALLY_FILLED_UNPROTECTED",
       "PROTECTION_FAILED","FILLED","CANCELED","FILLED","CANCELED"
     ))[0];
     return row?.next_at ?? null;
