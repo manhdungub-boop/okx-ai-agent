@@ -76,6 +76,22 @@ test("approval uses the ledger transaction clock after reviewer authentication",
  } finally {db.close();}
 });
 
+test("submission claim samples the trusted ledger clock after external account and leverage reads",async()=>{
+  let ledgerNow=now;
+  const {db,ledger,authority}=fixture({clock:()=>ledgerNow});
+  try {
+    const {result}=await prepared(ledger,{intentId:"slow-submission-claim"});
+    ledger.approveIntent({intentId:"slow-submission-claim",fingerprint:result.fingerprint,
+      confirmationPhrase:"APPROVE slow-submission-claim",reviewer:"reviewer",authority,now});
+    ledgerNow=now+policy.maxSnapshotAgeMs+1;
+    assert.throws(()=>ledger.claimSubmission({
+      intentId:"slow-submission-claim",fingerprint:result.fingerprint,
+      reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now
+    }),/RISK_SNAPSHOT_STALE/);
+    assert.equal(ledger.getIntent("slow-submission-claim").state,S.APPROVED);
+  } finally {db.close();}
+});
+
 test("reserves aggregate exposure and instrument slots before approval",async()=>{
  const {db,ledger,authority}=fixture();
  try {
