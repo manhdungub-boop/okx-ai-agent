@@ -347,3 +347,125 @@ test("real Worker router rejects unauthenticated submit before coordinator or ex
   assert.equal(h.networkCalls, 0);
   h.db.close();
 });
+
+
+test("Preview Worker runtime completes Google OAuth and logout with order writes disabled and no OKX credentials", async () => {
+  const db = new DatabaseSync(":memory:");
+  const Rpc = createOkxDemoExecutionLedgerRpcClass(class { constructor() {} }, IntegrationLedger);
+  const env = {
+    OKX_DEMO_MODE: "demo",
+    OKX_DEMO_EXECUTION_ENABLED: "true",
+    OKX_DEMO_ORDER_WRITES_ENABLED: "false",
+    OKX_DEMO_EXECUTION_SCOPE_ID: "preview-oauth-runtime-test",
+    OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
+    GOOGLE_OAUTH_CLIENT_ID: "preview-client-id.apps.googleusercontent.com",
+    GOOGLE_OAUTH_CLIENT_SECRET: "preview-client-secret-not-real",
+    GOOGLE_REVIEWER_SUBJECTS: "preview-runtime-reviewer"
+  };
+  const durableObject = new Rpc({ storage: sqliteStorage(db) }, env);
+  env.OKX_DEMO_EXECUTION_LEDGER = {
+    idFromName(name) {
+      assert.equal(name, "okx-demo-execution-v1:preview-oauth-runtime-test");
+      return "preview-oauth-runtime-test-do";
+    },
+    get(id) {
+      assert.equal(id, "preview-oauth-runtime-test-do");
+      return durableObject;
+    }
+  };
+
+  const keyPair = await globalThis.crypto.subtle.generateKey({
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256"
+  }, true, ["sign", "verify"]);
+  const publicJwk = await globalThis.crypto.subtle.exportKey("jwk", keyPair.publicKey);
+  Object.assign(publicJwk, { kid: "preview-runtime-test-key", use: "sig", alg: "RS256", key_ops: ["verify"] });
+
+  const previousFetch = globalThis.fetch;
+  const externalCalls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    externalCalls.push({ url: String(url), method: init.method || "GET" });
+    if (url === "https://oauth2.googleapis.com/token") {
+      return new Response(JSON.stringify({ id_token: signedIdToken }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    if (url === "https://www.googleapis.com/oauth2/v3/certs") {
+      return new Response(JSON.stringify({ keys: [publicJwk] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    throw new Error("unexpected external request");
+  };
+
+  try {
+    const started = await worker.fetch(new Request(ORIGIN + "/auth/google/start"), env);
+    assert.equal(started.status, 302);
+    const authorizationUrl = new URL(started.headers.get("location"));
+    assert.equal(authorizationUrl.origin, "https://accounts.google.com");
+    assert.equal(authorizationUrl.searchParams.get("code_challenge_method"), "S256");
+    const state = authorizationUrl.searchParams.get("state");
+    const nonce = authorizationUrl.searchParams.get("nonce");
+    const txCookie = (started.headers.get("set-cookie") || "").match(/__Host-okx_oauth_tx=([^;]+)/)?.[1];
+    assert.ok(state);
+    assert.ok(nonce);
+    assert.ok(txCookie);
+
+    const b64url = value => Buffer.from(value).toString("base64url");
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const encodedHeader = b64url(JSON.stringify({
+      alg: "RS256", kid: "preview-runtime-test-key", typ: "JWT"
+    }));
+    const encodedClaims = b64url(JSON.stringify({
+      iss: "https://accounts.google.com",
+      aud: env.GOOGLE_OAUTH_CLIENT_ID,
+      sub: "preview-runtime-reviewer",
+      iat: nowSeconds,
+      exp: nowSeconds + 300,
+      nonce
+    }));
+    const signingInput = encodedHeader + "." + encodedClaims;
+    const signature = await globalThis.crypto.subtle.sign(
+      "RSASSA-PKCS1-v1_5", keyPair.privateKey, new TextEncoder().encode(signingInput)
+    );
+    const signedIdToken = signingInput + "." + Buffer.from(signature).toString("base64url");
+
+    const callback = await worker.fetch(new Request(
+      ORIGIN + "/auth/google/callback?code=preview-auth-code&state=" + encodeURIComponent(state),
+      { headers: { origin: ORIGIN, cookie: "__Host-okx_oauth_tx=" + txCookie } }
+    ), env);
+    assert.equal(callback.status, 302);
+    const setCookies = callback.headers.getSetCookie?.() || [callback.headers.get("set-cookie") || ""];
+    const sessionSecret = setCookies.join(";").match(/__Host-okx_reviewer_session=([^;]+)/)?.[1];
+    const csrfToken = setCookies.join(";").match(/__Host-okx_reviewer_csrf=([^;]+)/)?.[1];
+    assert.ok(sessionSecret);
+    assert.ok(csrfToken);
+    const sessionHash = await hashHex("okx-google-reviewer-session", sessionSecret);
+    const principal = await durableObject.resolveReviewerSession({
+      sessionHash, now: Date.now()
+    });
+    assert.equal(principal.subject, "preview-runtime-reviewer");
+
+    const logout = await worker.fetch(new Request(ORIGIN + "/auth/logout", {
+      method: "POST",
+      headers: {
+        origin: ORIGIN,
+        cookie: "__Host-okx_reviewer_session=" + sessionSecret +
+          "; __Host-okx_reviewer_csrf=" + csrfToken,
+        "x-csrf-token": csrfToken
+      }
+    }), env);
+    assert.equal(logout.status, 204);
+    assert.equal(await durableObject.resolveReviewerSession({
+      sessionHash, now: Date.now()
+    }), null);
+    assert.equal(externalCalls.filter(call => call.url.includes("openapi.okx.com")).length, 0);
+    assert.equal(externalCalls.filter(call => call.url === "https://oauth2.googleapis.com/token").length, 1);
+    assert.equal(externalCalls.filter(call => call.url === "https://www.googleapis.com/oauth2/v3/certs").length, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    db.close();
+  }
+});
