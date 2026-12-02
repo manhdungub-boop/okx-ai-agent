@@ -28,7 +28,7 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
  const ledger={
   async getIntent(id){return {intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};},
   async claimSubmission(input){calls.claims.push(input);return {claimed:true,state:"SUBMITTING",clOrdId:"demoOrder0001"};},
-  async markPostStarted(input){calls.postStarts.push(input);return {intentId:input.intentId,postStartedAt:input.now};},
+  async markPostStarted(input){calls.postStarts.push(input);return {marked:true,intentId:input.intentId,postStartedAt:now};},
   async recordPreflightFailure(input){calls.preflightFailures.push(input);return {intentId:input.intentId,state:"LOCAL_FAILED"};},
   async recordSubmissionOutcome(input){calls.outcomes.push(input);return {intentId:input.intentId,state:input.outcome};}
  };
