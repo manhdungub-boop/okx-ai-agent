@@ -368,7 +368,7 @@ test("rejects risk snapshots older than a fill whose reservation was released",a
    cumulativeFilledNotionalUsdt:5,remainingOrderNotionalUsdt:15,positionNotionalUsdt:5.5,
    reconciledFilledNotionalUsdt:5,protectionVerified:true,parentTerminal:false,positionReconciled:true
   }});
-  ledger.clock=()=>now+1000;
+  ledger.clock=()=>now+1001;
   await assert.rejects(()=>prepared(ledger,{intentId:"stale-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
    clientOrderId:"cl-stale",algoClientOrderId:"algo-stale"}),/RISK_SNAPSHOT_PREDATES_RECONCILED_FILL/);
   await assert.rejects(()=>prepared(ledger,{intentId:"equal-watermark-proposal",instrumentId:"BTC-USDT-SWAP",notionalUsdt:5,
@@ -661,6 +661,7 @@ test("safe reconciliation of another intent cannot clear an unresolved terminal-
    positionNotionalUsdt:20,reconciledFilledNotionalUsdt:20,protectionVerified:true,parentTerminal:true,positionReconciled:true
   }});
   ledger.approveIntent({intentId:"terminal-flat",fingerprint:second.result.fingerprint,confirmationPhrase:"APPROVE terminal-flat",reviewer:"reviewer",authority,now});
+   ledger.clock=()=>now+1;
   ledger.claimSubmission({intentId:"terminal-flat",fingerprint:second.result.fingerprint,
    reconciledState:{observedAt:now+1,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:20,marginUsdt:10}]},policy,now:now+1});
   ledger.recordSubmissionOutcome({intentId:"terminal-flat",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-flat",now:now+1});
