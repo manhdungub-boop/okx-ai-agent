@@ -18,7 +18,7 @@ const policy={maxAggregateExposureUsdt:50,maxConcurrentPositions:2,maxSnapshotAg
 const signerAuthority=Object.freeze({trustedExecutionClient:true});
 const instrumentMetadata={instrumentId:"BTC-USDT-SWAP",instType:"SWAP",ctType:"linear",ctVal:"0.0001",
  ctValCcy:"BTC",settleCcy:"USDT",lotSz:"1",minSz:"1",tickSz:"0.1"};
-function setup({fetchImpl,signerOverride,marketDataTimestamp=now}={}){
+function setup({fetchImpl,signerOverride,marketDataTimestamp=now,ledgerOverrides={}}={}){
  const calls={claims:[],outcomes:[],postStarts:[],preflightFailures:[],requests:[]};
  const proposal={mode:"demo",product:"SWAP",accountScopeId:"scope-a",instrumentId:"BTC-USDT-SWAP",
   direction:"long",positionMode:"net_mode",leverage:2,marginMode:"isolated",orderType:"limit",
@@ -148,4 +148,34 @@ test("rejects and cancels an oversized streamed exchange response",async()=>{
  assert.equal(calls.outcomes.length,1);
  assert.equal(calls.outcomes[0].outcome,"UNKNOWN");
  assert.equal(canceled,true);
+});
+
+test("definite pre-POST marker denial is recorded as local failure without exchange access",async()=>{
+ const {client,calls}=setup({ledgerOverrides:{
+  async markPostStarted(){throw new Error("APPROVAL_EXPIRED_AT_POST_BOUNDARY");}
+ }});
+ const result=await client.submitApprovedIntent({intentId:"intent-marker-denied",fingerprint:"a".repeat(64)});
+ assert.equal(result.status,"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST");
+ assert.equal(calls.postStarts.length,0);
+ assert.equal(calls.requests.length,0);
+ assert.equal(calls.preflightFailures.length,1);
+});
+
+test("late POST acknowledgement after durable UNKNOWN recovery returns reconciliation status",async()=>{
+ let reads=0;
+ const {client,calls}=setup({ledgerOverrides:{
+  async getIntent(id){
+   reads++;
+   return {intent_id:id,state:reads===1?"APPROVED":"UNKNOWN",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};
+  },
+  async recordSubmissionOutcome(input){
+   calls.outcomes.push(input);
+   throw new Error("INTENT_NOT_SUBMITTING");
+  }
+ }});
+ const result=await client.submitApprovedIntent({intentId:"intent-late-ack",fingerprint:"a".repeat(64)});
+ assert.equal(result.status,"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION");
+ assert.equal(calls.requests.length,1);
+ assert.equal(calls.outcomes.length,2);
+ assert.equal(reads,2);
 });
