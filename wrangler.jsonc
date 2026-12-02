@@ -3,7 +3,7 @@
   "name": "okx-ai-agent-preview",
   "main": "src/okx-demo-worker-cloudflare.js",
   "compatibility_date": "2026-11-30",
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "durable_objects": {
     "bindings": [
@@ -31,6 +31,15 @@
       ]
     }
   ],
+  "vars": {
+    "OKX_DEMO_MODE": "demo",
+    "OKX_DEMO_EXECUTION_ENABLED": "true",
+    "OKX_DEMO_ORDER_WRITES_ENABLED": "false",
+    "OKX_DEMO_EXECUTION_SCOPE_ID": "okx-demo-preview-v1",
+    "GOOGLE_REVIEWER_SUBJECTS": "cloudflare-access-owner",
+    "OKX_DEMO_ACCESS_REVIEWER_SUBJECT": "cloudflare-access-owner",
+    "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.manhdungub.workers.dev"
+  },
   "triggers": {
     "crons": []
   }

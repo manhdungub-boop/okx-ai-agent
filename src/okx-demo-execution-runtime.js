@@ -12,6 +12,7 @@ import { createOkxDemoOrderReconciler } from "./okx-demo-order-reconciler.js";
 import { createOkxDemoExecutionHttpHandler } from "./okx-demo-execution-http-handler.js";
 import { createGoogleReviewerOAuthHandler } from "./google-reviewer-oauth-handler.js";
 import { createGoogleReviewerSessionAuthenticator } from "./google-reviewer-session-authenticator.js";
+import { createCloudflareAccessReviewerAuthenticator } from "./cloudflare-access-reviewer-authenticator.js";
 import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-ledger-binding.js";
 import { DEFAULT_FUTURES_POLICY } from "./futures-risk-engine.js";
 import { syncOkxDemoPnlHistory, syncOkxDemoPnlHistoryIncremental } from "./okx-demo-history-importer.js";
@@ -34,7 +35,7 @@ function vnRiskWindow(now,initialEquityUsdt){
  * calls this factory only after the explicit Preview execution feature flag.
  */
 export async function createOkxDemoExecutionRuntime({
- env,fetchImpl=globalThis.fetch,cryptoProvider=globalThis.crypto,clock=()=>Date.now()
+ env,accessIdentity=null,fetchImpl=globalThis.fetch,cryptoProvider=globalThis.crypto,clock=()=>Date.now()
 }={}){
  if(!env||env.OKX_DEMO_MODE!=="demo")fail("DEMO_MODE_REQUIRED");
  if(env.OKX_DEMO_EXECUTION_ENABLED!=="true")fail("DEMO_EXECUTION_FEATURE_FLAG_REQUIRED");
@@ -60,9 +61,12 @@ export async function createOkxDemoExecutionRuntime({
    authenticateGoogle=async()=>null;
   }
  }
- const authenticateRequest=createGoogleReviewerSessionAuthenticator({
-  executionLedger:ledger,cryptoProvider,clock
- });
+ const authenticateRequest=accessIdentity
+  ?createCloudflareAccessReviewerAuthenticator({
+    executionLedger:ledger,identity:accessIdentity,cryptoProvider,clock,
+    subject:env.OKX_DEMO_ACCESS_REVIEWER_SUBJECT||"cloudflare-access-owner"
+   })
+  :createGoogleReviewerSessionAuthenticator({executionLedger:ledger,cryptoProvider,clock});
  const authenticate=authenticateRequest;
  const oauthHandler=createGoogleReviewerOAuthHandler({
   env,executionLedger:ledger,authenticateGoogle,
@@ -145,7 +149,8 @@ export async function createOkxDemoExecutionRuntime({
   executionClient,reconciler,policy,cryptoProvider,clock,approvalTtlMs:60000,maxSnapshotAgeMs:5000
  });
  const executionHandler=createOkxDemoExecutionHttpHandler({
-  enabled:orderWritesEnabled,coordinator,ledger,authenticateRequest:authenticate
+  enabled:env.OKX_DEMO_EXECUTION_ENABLED==="true",
+  orderWritesEnabled,coordinator,ledger,authenticateRequest:authenticate
  });
  return async request=>{
   const oauthResponse=await oauthHandler(request);

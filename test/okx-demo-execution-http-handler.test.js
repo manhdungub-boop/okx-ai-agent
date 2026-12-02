@@ -7,7 +7,7 @@ const CSRF="c".repeat(64);
 const SESSION_SECRET="s".repeat(43);
 const proposal={instrumentId:"BTC-USDT-SWAP",direction:"long",contracts:"1",entryPrice:"50000",
  stopLossPrice:"49000",takeProfitPrice:"52000",liquidationPrice:"45000",leverage:2,marginMode:"isolated",orderType:"limit"};
-function fixture({enabled=true,principal={subject:"owner-subject",roles:["reviewer"],sessionSecret:SESSION_SECRET,csrfToken:CSRF},authenticateRequest,submitResult={submitted:true,status:"ACKNOWLEDGED"}}={}){
+function fixture({enabled=true,orderWritesEnabled=true,principal={subject:"owner-subject",roles:["reviewer"],sessionSecret:SESSION_SECRET,csrfToken:CSRF},authenticateRequest,submitResult={submitted:true,status:"ACKNOWLEDGED"}}={}){
  const calls=[];
  const coordinator={
   async propose(input){calls.push(["propose",input]);return {created:true,status:"AWAITING_HUMAN_APPROVAL",fingerprint,orderBody:{instId:"BTC-USDT-SWAP"}};},
@@ -23,7 +23,7 @@ function fixture({enabled=true,principal={subject:"owner-subject",roles:["review
   async getEvents(id){calls.push(["getEvents",id]);return [{event_type:"AWAITING_APPROVAL"}];}
  };
  const handler=createOkxDemoExecutionHttpHandler({
-  enabled,coordinator,ledger,
+  enabled,orderWritesEnabled,coordinator,ledger,
   authenticateRequest:authenticateRequest|| (async()=>principal)
  });
  return {handler,calls};
@@ -157,4 +157,25 @@ test("rejects oversized JSON and non-JSON content types",async()=>{
   method:"POST",headers:{Origin:"https://preview.example.test","content-type":"text/plain",cookie:"__Host-okx_reviewer_session="+SESSION_SECRET+"; __Host-okx_reviewer_csrf="+CSRF,"x-csrf-token":CSRF},body:"{}"
  });
  assert.equal((await handler(wrongType)).status,400);
+});
+
+test("Cloudflare Access sessions use a returned CSRF token and do not require a browser-readable cookie",async()=>{
+ const principal={subject:"cloudflare-access-owner",roles:["reviewer"],sessionSecret:SESSION_SECRET,csrfToken:CSRF,authMethod:"cloudflare_access"};
+ const {handler,calls}=fixture({principal,orderWritesEnabled:false});
+ const health=await handler(req("/api/demo/execution/health"));
+ assert.equal(health.status,200);
+ assert.equal((await payload(health)).csrfToken,CSRF);
+ const proposalResponse=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{"x-csrf-token":CSRF}}));
+ assert.equal(proposalResponse.status,201);
+ assert.equal(calls.filter(x=>x[0]==="propose").length,1);
+ const wrong=await handler(req("/api/demo/execution/proposals",{method:"POST",body:{proposal},headers:{"x-csrf-token":"d".repeat(64)}}));
+ assert.equal(wrong.status,403);
+});
+
+test("order submission remains blocked while the Demo order-write flag is false",async()=>{
+ const {handler,calls}=fixture({orderWritesEnabled:false});
+ const response=await handler(req("/api/demo/execution/intents/intent-1/submit",{method:"POST",body:{fingerprint}}));
+ assert.equal(response.status,423);
+ assert.deepEqual(await payload(response),{error:"ORDER_WRITES_DISABLED"});
+ assert.equal(calls.filter(x=>x[0]==="submit").length,0);
 });

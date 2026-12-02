@@ -62,9 +62,9 @@ function safeIntent(intent){
  * It intentionally exposes no Live, cancel, amend, transfer, or withdrawal route.
  */
 export function createOkxDemoExecutionHttpHandler({
-  enabled=false,coordinator,ledger,authenticateRequest
+  enabled=false,orderWritesEnabled=false,coordinator,ledger,authenticateRequest
 }={}){
-  if(typeof enabled!=="boolean"||!coordinator||
+  if(typeof enabled!=="boolean"||typeof orderWritesEnabled!=="boolean"||!coordinator||
     !["propose","approve","reject","submitApproved","reconcile"].every(k=>typeof coordinator[k]==="function")||
     !ledger||typeof ledger.getIntent!=="function"||typeof ledger.getEvents!=="function"||
     typeof authenticateRequest!=="function") fail("INVALID_DEMO_EXECUTION_HTTP_HANDLER");
@@ -76,7 +76,11 @@ export function createOkxDemoExecutionHttpHandler({
     if(url.pathname==="/api/demo/execution/health"&&request.method==="GET"){
       let principal;
       try{principal=await authenticateRequest(request);}catch{return json(401,{error:"AUTHENTICATION_REQUIRED"});}
-      return principal?json(200,{mode:"demo",enabled:true,writeScope:"single-approved-swap-limit"}):json(401,{error:"AUTHENTICATION_REQUIRED"});
+      return principal?json(200,{
+        mode:"demo",enabled:true,orderWritesEnabled,
+        writeScope:"single-approved-swap-limit",
+        ...(principal.authMethod==="cloudflare_access"?{csrfToken:principal.csrfToken}: {})
+      }):json(401,{error:"AUTHENTICATION_REQUIRED"});
     }
     if(!url.pathname.startsWith("/api/demo/execution/")) return json(404,{error:"NOT_FOUND"});
     if(!["GET","POST"].includes(request.method)) return json(405,{error:"METHOD_NOT_ALLOWED"});
@@ -90,11 +94,17 @@ export function createOkxDemoExecutionHttpHandler({
       return json(401,{error:"AUTHENTICATION_REQUIRED"});
     }
     if(request.method==="POST"){
-      const csrfCookie=cookieValue(request,"__Host-okx_reviewer_csrf");
       const csrfHeader=request.headers.get("x-csrf-token")||"";
-      if(!/^[a-f0-9]{64}$/.test(csrfCookie||"")||
-          !sameSecret(csrfCookie,csrfHeader)||!sameSecret(csrfCookie,principal.csrfToken)) {
-        return json(403,{error:"CSRF_VALIDATION_REQUIRED"});
+      if(principal.authMethod==="cloudflare_access"){
+        if(!/^[a-f0-9]{64}$/.test(csrfHeader)||!sameSecret(csrfHeader,principal.csrfToken)){
+          return json(403,{error:"CSRF_VALIDATION_REQUIRED"});
+        }
+      }else{
+        const csrfCookie=cookieValue(request,"__Host-okx_reviewer_csrf");
+        if(!/^[a-f0-9]{64}$/.test(csrfCookie||"")||
+            !sameSecret(csrfCookie,csrfHeader)||!sameSecret(csrfCookie,principal.csrfToken)) {
+          return json(403,{error:"CSRF_VALIDATION_REQUIRED"});
+        }
       }
     }
 
@@ -134,6 +144,7 @@ export function createOkxDemoExecutionHttpHandler({
         return json(ok?200:409,result);
       }
       if(action==="submit"){
+        if(!orderWritesEnabled) return json(423,{error:"ORDER_WRITES_DISABLED"});
         if(!exactKeys(body,new Set(["fingerprint"]))||!FINGERPRINT.test(body.fingerprint||"")) {
           return json(400,{error:"SUBMISSION_FINGERPRINT_INVALID"});
         }
