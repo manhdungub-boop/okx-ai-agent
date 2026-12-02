@@ -120,6 +120,16 @@ export class OkxDemoExecutionLedger {
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_delete BEFORE DELETE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END"
     ];
     for (const statement of schema) sql.exec(statement);
+
+    // Durable Object-native, scope-isolated operator recovery records.
+    sql.exec("CREATE TABLE IF NOT EXISTS demo_history_recovery_approval_tickets (scope_id TEXT NOT NULL,ticket_id TEXT NOT NULL,payload_fingerprint TEXT NOT NULL CHECK(length(payload_fingerprint)=64),issued_approval_idempotency_key TEXT NOT NULL,expected_state_json TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,approved_at INTEGER,approved_by TEXT,approval_idempotency_key TEXT,consumed_at INTEGER,PRIMARY KEY(scope_id,ticket_id),UNIQUE(scope_id,issued_approval_idempotency_key),UNIQUE(scope_id,approval_idempotency_key),CHECK(expires_at>created_at),CHECK((approved_at IS NULL AND approved_by IS NULL AND approval_idempotency_key IS NULL) OR (approved_at IS NOT NULL AND approved_by IS NOT NULL AND approval_idempotency_key IS NOT NULL)),CHECK(consumed_at IS NULL OR approved_at IS NOT NULL))");
+    sql.exec("CREATE TABLE IF NOT EXISTS demo_history_recovery_approval_audit (scope_id TEXT NOT NULL,event_id TEXT NOT NULL,ticket_id TEXT NOT NULL,event_type TEXT NOT NULL CHECK(event_type IN ('created','approved','consumed','replay')),occurred_at INTEGER NOT NULL,actor TEXT,payload_fingerprint TEXT NOT NULL,idempotency_key TEXT,details_json TEXT NOT NULL DEFAULT '{}',PRIMARY KEY(scope_id,event_id),UNIQUE(scope_id,idempotency_key))");
+    sql.exec("CREATE TABLE IF NOT EXISTS demo_history_recovery_attestations (scope_id TEXT NOT NULL,attestation_id TEXT NOT NULL,ticket_id TEXT NOT NULL,stream_key TEXT NOT NULL,account_scope TEXT NOT NULL,payload_fingerprint TEXT NOT NULL CHECK(length(payload_fingerprint)=64),evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256)=64),from_bill_id_exclusive TEXT NOT NULL,to_bill_id_inclusive TEXT NOT NULL,row_count INTEGER NOT NULL CHECK(row_count>0),reviewer_subject TEXT NOT NULL,committed_at INTEGER NOT NULL,idempotency_key TEXT NOT NULL,recovered_rows INTEGER CHECK(recovered_rows IS NULL OR recovered_rows>=0),PRIMARY KEY(scope_id,attestation_id),UNIQUE(scope_id,ticket_id),UNIQUE(scope_id,idempotency_key))");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS demo_history_recovery_approval_audit_no_update BEFORE UPDATE ON demo_history_recovery_approval_audit BEGIN SELECT RAISE(ABORT,'recovery approval audit is append-only'); END");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS demo_history_recovery_approval_audit_no_delete BEFORE DELETE ON demo_history_recovery_approval_audit BEGIN SELECT RAISE(ABORT,'recovery approval audit is append-only'); END");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS demo_history_recovery_attestations_no_update BEFORE UPDATE ON demo_history_recovery_attestations BEGIN SELECT RAISE(ABORT,'recovery attestations are immutable'); END");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS demo_history_recovery_attestations_no_delete BEFORE DELETE ON demo_history_recovery_attestations BEGIN SELECT RAISE(ABORT,'recovery attestations are immutable'); END");
+
     const importColumns=rows(sql.exec("PRAGMA table_info(okx_demo_strategy_import_streams)"));
     if(!importColumns.some(column=>column.name==="baseline_high_water_bill_id")) sql.exec("ALTER TABLE okx_demo_strategy_import_streams ADD COLUMN baseline_high_water_bill_id TEXT");
     sql.exec("CREATE TABLE IF NOT EXISTS okx_demo_incremental_refresh_state (scope_id TEXT NOT NULL,stream_key TEXT NOT NULL,last_successful_high_water_bill_id TEXT NOT NULL,target_high_water_bill_id TEXT,in_progress_after_bill_id TEXT,cycle_max_bill_id TEXT,status TEXT NOT NULL CHECK(status IN ('RUNNING','COMPLETE','HISTORY_GAP')),cycle_started_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,pages_committed INTEGER NOT NULL DEFAULT 0,rows_committed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope_id,stream_key))");
@@ -831,6 +841,245 @@ export class OkxDemoExecutionLedger {
       if(status==="COMPLETE") sql.exec("UPDATE okx_demo_strategy_import_streams SET updated_at=? WHERE scope_id=? AND stream_key=?",committedAt,this.scopeId,streamKey);
       return Object.freeze({streamKey,status,pagesCommitted:pages,rowsCommitted,appended,duplicates,cursorBillId:oldest});
     });
+  }
+
+
+  #assertRecoveryAuthority(authority) {
+    if (!this.#approvalAuthority || authority !== this.#approvalAuthority) fail("RECOVERY_SERVICE_AUTHORITY_REQUIRED");
+  }
+
+  #recoveryStateFromRow(row) {
+    if (!row) return null;
+    return {
+      streamKey:row.stream_key,
+      lastSuccessfulHighWaterBillId:row.last_successful_high_water_bill_id,
+      targetHighWaterBillId:row.target_high_water_bill_id,
+      inProgressAfterBillId:row.in_progress_after_bill_id,
+      cycleMaxBillId:row.cycle_max_bill_id,
+      status:row.status,
+      cycleStartedAt:row.cycle_started_at,
+      updatedAt:row.updated_at,
+      pagesCommitted:row.pages_committed,
+      rowsCommitted:row.rows_committed
+    };
+  }
+
+  #sameRecoveryState(row, state) {
+    const current=this.#recoveryStateFromRow(row);
+    return !!current && Object.keys(current).every(key => current[key] === (state[key] ?? null));
+  }
+
+  #recoveryStateInput(value) {
+    const keys=["streamKey","lastSuccessfulHighWaterBillId","targetHighWaterBillId",
+      "inProgressAfterBillId","cycleMaxBillId","status","cycleStartedAt","updatedAt","pagesCommitted","rowsCommitted"];
+    const state={};
+    for (const key of keys) state[key]=value?.[key] ?? null;
+    if (!text(state.streamKey) || !/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(state.streamKey) ||
+        state.status!=="HISTORY_GAP" ||
+        !/^\d{1,24}$/.test(state.lastSuccessfulHighWaterBillId ?? "") ||
+        !/^\d{1,24}$/.test(state.targetHighWaterBillId ?? "") ||
+        !/^\d{1,24}$/.test(state.inProgressAfterBillId ?? "") ||
+        !/^\d{1,24}$/.test(state.cycleMaxBillId ?? "") ||
+        ![state.cycleStartedAt,state.updatedAt,state.pagesCommitted,state.rowsCommitted].every(v=>Number.isSafeInteger(v)&&v>=0)) {
+      fail("INVALID_HISTORY_RECOVERY_STATE");
+    }
+    return state;
+  }
+
+  createHistoryRecoveryApprovalTicket({authority,ticketId,payloadFingerprint,expectedState,approvalIdempotencyKey,createdAt,expiresAt}={}) {
+    this.#assertRecoveryAuthority(authority);
+    if (!text(ticketId)||ticketId.length<16||ticketId.length>128||
+        typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
+        !text(approvalIdempotencyKey)||approvalIdempotencyKey.length<16||approvalIdempotencyKey.length>128||
+        !integer(createdAt)||!integer(expiresAt)||expiresAt<=createdAt||expiresAt-createdAt>10*60*1000) {
+      fail("INVALID_HISTORY_RECOVERY_TICKET");
+    }
+    const state=this.#recoveryStateInput(expectedState);
+    const expectedStateJson=JSON.stringify(state);
+    return this.#tx(sql=>{
+      const transactionNow=this.clock();
+      if(!integer(transactionNow)||transactionNow<createdAt||transactionNow>=expiresAt) fail("RECOVERY_TICKET_EXPIRED");
+      const prior=rows(sql.exec("SELECT * FROM demo_history_recovery_approval_tickets WHERE scope_id=? AND ticket_id=?",this.scopeId,ticketId))[0];
+      if(prior){
+        if(prior.payload_fingerprint!==payloadFingerprint||prior.expected_state_json!==expectedStateJson||
+           prior.issued_approval_idempotency_key!==approvalIdempotencyKey||prior.created_at!==createdAt||prior.expires_at!==expiresAt)
+          fail("RECOVERY_TICKET_ID_COLLISION");
+        return Object.freeze({ticketId,duplicate:true});
+      }
+      const current=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,state.streamKey))[0];
+      if(!this.#sameRecoveryState(current,state)) fail("RECOVERY_GAP_STATE_CHANGED");
+      sql.exec("INSERT INTO demo_history_recovery_approval_tickets(scope_id,ticket_id,payload_fingerprint,expected_state_json,issued_approval_idempotency_key,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",
+        this.scopeId,ticketId,payloadFingerprint,expectedStateJson,approvalIdempotencyKey,createdAt,expiresAt);
+      sql.exec("INSERT INTO demo_history_recovery_approval_audit(scope_id,event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES(?,?,?,'created',?,NULL,?,?, '{}')",
+        this.scopeId,"created:"+ticketId,ticketId,createdAt,payloadFingerprint,"issued:"+approvalIdempotencyKey);
+      return Object.freeze({ticketId,duplicate:false});
+    });
+  }
+
+  approveHistoryRecoveryTicket({authority,ticketId,payloadFingerprint,principal,confirmationPhrase,approvalIdempotencyKey,approvedAt}={}) {
+    this.#assertRecoveryAuthority(authority);
+    const subject=principal?.subject;
+    if(!text(ticketId)||typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
+       !text(subject)||!Array.isArray(principal?.roles)||!principal.roles.includes("reviewer")||
+       confirmationPhrase!=="RECOVER DEMO HISTORY GAP"||!text(approvalIdempotencyKey)||
+       approvalIdempotencyKey.length>128||!integer(approvedAt)) fail("RECOVERY_REVIEWER_APPROVAL_REQUIRED");
+    return this.#tx(sql=>{
+      const transactionNow=this.clock();
+      if(!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
+      const ticket=rows(sql.exec("SELECT * FROM demo_history_recovery_approval_tickets WHERE scope_id=? AND ticket_id=?",this.scopeId,ticketId))[0];
+      if(!ticket||ticket.payload_fingerprint!==payloadFingerprint) fail("RECOVERY_TICKET_NOT_FOUND");
+      if(ticket.issued_approval_idempotency_key!==approvalIdempotencyKey) fail("RECOVERY_APPROVAL_KEY_MISMATCH");
+      if(approvedAt<ticket.created_at||approvedAt>=ticket.expires_at||approvedAt>transactionNow||
+         transactionNow<ticket.created_at||transactionNow>=ticket.expires_at) fail("RECOVERY_TICKET_EXPIRED");
+      if(ticket.consumed_at!==null) fail("RECOVERY_TICKET_ALREADY_CONSUMED");
+      if(ticket.approved_at!==null){
+        if(ticket.approved_by===subject&&ticket.approval_idempotency_key===approvalIdempotencyKey)
+          return Object.freeze({ticketId,approved:true,duplicate:true});
+        fail("RECOVERY_TICKET_ALREADY_APPROVED");
+      }
+      const state=JSON.parse(ticket.expected_state_json);
+      const current=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,state.streamKey))[0];
+      if(!this.#sameRecoveryState(current,state)) fail("RECOVERY_GAP_STATE_CHANGED");
+      sql.exec("UPDATE demo_history_recovery_approval_tickets SET approved_at=?,approved_by=?,approval_idempotency_key=? WHERE scope_id=? AND ticket_id=? AND approved_at IS NULL AND consumed_at IS NULL",
+        approvedAt,subject,approvalIdempotencyKey,this.scopeId,ticketId);
+      sql.exec("INSERT INTO demo_history_recovery_approval_audit(scope_id,event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES(?,?,?,'approved',?,?,?,?, '{}')",
+        this.scopeId,"approved:"+ticketId,ticketId,approvedAt,subject,payloadFingerprint,"approved:"+approvalIdempotencyKey);
+      return Object.freeze({ticketId,approved:true,duplicate:false});
+    });
+  }
+
+  commitApprovedHistoryRecovery({authority,ticketId,payloadFingerprint,approvalIdempotencyKey,principal,
+    expectedState,records,events=[],accountScope,evidenceSha256,attestationId,fromBillIdExclusive,
+    toBillIdInclusive,committedAt}={}) {
+    this.#assertRecoveryAuthority(authority);
+    const subject=principal?.subject;
+    if(!text(ticketId)||typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
+       !text(approvalIdempotencyKey)||!text(subject)||!Array.isArray(principal?.roles)||!principal.roles.includes("reviewer")||
+       !Array.isArray(records)||records.length<1||records.length>1000||!Array.isArray(events)||events.length>1000||
+       accountScope!==this.scopeId||typeof evidenceSha256!=="string"||!/^[a-f0-9]{64}$/.test(evidenceSha256)||
+       !text(attestationId)||attestationId.length>128||!/^\d{1,24}$/.test(fromBillIdExclusive??"")||
+       !/^\d{1,24}$/.test(toBillIdInclusive??"")||!integer(committedAt)) fail("INVALID_HISTORY_RECOVERY_COMMIT");
+    return this.#tx(sql=>{
+      const transactionNow=this.clock();
+      if(!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
+      const prior=rows(sql.exec("SELECT * FROM demo_history_recovery_attestations WHERE scope_id=? AND idempotency_key=?",this.scopeId,approvalIdempotencyKey))[0];
+      if(prior){
+        if(prior.ticket_id!==ticketId||prior.payload_fingerprint!==payloadFingerprint||
+           prior.reviewer_subject!==subject||prior.account_scope!==accountScope||
+           prior.evidence_sha256!==evidenceSha256||prior.from_bill_id_exclusive!==fromBillIdExclusive||
+           prior.to_bill_id_inclusive!==toBillIdInclusive) fail("RECOVERY_IDEMPOTENCY_COLLISION");
+        if(prior.recovered_rows===null) fail("RECOVERY_REPLAY_LEGACY_COUNTS_UNAVAILABLE");
+        return Object.freeze({attestationId:prior.attestation_id,duplicate:true,status:"COMPLETE",
+          streamKey:prior.stream_key,recoveredRows:prior.recovered_rows,evidenceRows:prior.row_count,
+          reviewerSubject:prior.reviewer_subject,committedAt:prior.committed_at});
+      }
+      const ticket=rows(sql.exec("SELECT * FROM demo_history_recovery_approval_tickets WHERE scope_id=? AND ticket_id=?",this.scopeId,ticketId))[0];
+      if(!ticket||ticket.payload_fingerprint!==payloadFingerprint||ticket.approved_by!==subject||
+         ticket.approval_idempotency_key!==approvalIdempotencyKey||ticket.approved_at===null||
+         ticket.consumed_at!==null||committedAt<ticket.approved_at||committedAt>=ticket.expires_at||
+         committedAt>transactionNow||transactionNow<ticket.approved_at||transactionNow>=ticket.expires_at)
+        fail("RECOVERY_APPROVAL_NOT_VALID");
+      const state=this.#recoveryStateInput(expectedState);
+      if(JSON.stringify(state)!==ticket.expected_state_json) fail("RECOVERY_APPROVAL_STATE_MISMATCH");
+      const current=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,state.streamKey))[0];
+      if(!this.#sameRecoveryState(current,state)) fail("RECOVERY_GAP_STATE_CHANGED");
+      if(fromBillIdExclusive!==state.lastSuccessfulHighWaterBillId||
+         toBillIdInclusive!==state.cycleMaxBillId||
+         BigInt(toBillIdInclusive)<=BigInt(fromBillIdExclusive)||records[0]?.billId!==toBillIdInclusive)
+        fail("RECOVERY_COVERAGE_STATE_MISMATCH");
+      let previous=BigInt(toBillIdInclusive);
+      const ids=new Set();
+      for(const row of records){
+        if(!row||typeof row.billId!=="string"||!/^\d{1,24}$/.test(row.billId)||
+           BigInt(row.billId)>previous||BigInt(row.billId)<=BigInt(fromBillIdExclusive)||ids.has(row.billId))
+          fail("RECOVERY_RECORD_ORDER_OR_RANGE_INVALID");
+        ids.add(row.billId);previous=BigInt(row.billId);
+      }
+      const match=state.streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
+      if(!match) fail("RECOVERY_PNL_STREAM_INVALID");
+      const kind=match[1],instrument=match[2]+"-USDT-SWAP",expected=new Set();
+      if(kind==="fills"){
+        for(const row of records){
+          if(row.instType!=="SWAP"||row.instId!==instrument) fail("RECOVERY_PNL_RECORD_STREAM_MISMATCH");
+          expected.add(row.billId);
+        }
+      }else{
+        for(const row of records){
+          if(row.instType!=="SWAP"||row.instId!==instrument||row.type!=="8"||
+             row.ccy!=="USDT"||row.mgnMode!=="isolated") fail("RECOVERY_FUNDING_RECORD_INVALID");
+          if(["173","174"].includes(row.subType)) expected.add(row.billId);
+        }
+      }
+      const actual=new Set();
+      for(const event of events){
+        const prefix=instrument+":";
+        const billId=typeof event?.sourceRef==="string"&&event.sourceRef.startsWith(prefix)?event.sourceRef.slice(prefix.length):"";
+        const source="okx_demo_"+kind;
+        if(!expected.has(billId)||actual.has(billId)||event.source!==source||
+           event.eventId!==source+":"+instrument+":"+billId||event.details?.instrumentId!==instrument||
+           !integer(event.occurredAt)||event.occurredAt>committedAt||
+           typeof event.pnlUsdt!=="number"||!Number.isFinite(event.pnlUsdt))
+          fail("RECOVERY_PNL_EVENT_SET_INVALID");
+        actual.add(billId);
+      }
+      if(actual.size!==expected.size) fail("RECOVERY_PNL_EVENT_SET_INCOMPLETE");
+      let recoveredRows=0;
+      if(kind==="funding"){
+        const committedCursor=BigInt(state.inProgressAfterBillId);
+        recoveredRows=records.filter(row=>BigInt(row.billId)<committedCursor).length;
+      }
+      for(const event of events){
+        const details=JSON.stringify(event.details);
+        if(new TextEncoder().encode(details).byteLength>8192) fail("RECOVERY_EVENT_TOO_LARGE");
+        const existing=rows(sql.exec("SELECT event_id,occurred_at,pnl_usdt,details_json FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl' AND source=? AND source_ref=?",
+          this.scopeId,event.source,event.sourceRef))[0];
+        if(existing){
+          if(existing.event_id!==event.eventId||existing.occurred_at!==event.occurredAt||
+             existing.pnl_usdt!==event.pnlUsdt||existing.details_json!==details) fail("RECOVERY_PNL_EVENT_COLLISION");
+          continue;
+        }
+        sql.exec("INSERT INTO okx_demo_strategy_risk_events(event_id,scope_id,event_type,occurred_at,pnl_usdt,equity_usdt,source,source_ref,details_json) VALUES(?,?,'realized_pnl',?,?,NULL,?,?,?)",
+          event.eventId,this.scopeId,event.occurredAt,event.pnlUsdt,event.source,event.sourceRef,details);
+        if(kind==="fills") recoveredRows++;
+      }
+      const pages=current.pages_committed+1,rowsCommitted=current.rows_committed+recoveredRows;
+      sql.exec("UPDATE okx_demo_incremental_refresh_state SET last_successful_high_water_bill_id=?,target_high_water_bill_id=?,in_progress_after_bill_id=NULL,status='COMPLETE',updated_at=?,pages_committed=pages_committed+1,rows_committed=? WHERE scope_id=? AND stream_key=? AND status='HISTORY_GAP'",
+        toBillIdInclusive,toBillIdInclusive,committedAt,rowsCommitted,this.scopeId,state.streamKey);
+      sql.exec("INSERT INTO okx_demo_incremental_refresh_audit(scope_id,stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed) VALUES(?,?,?,?,'COMPLETE',?,?,?,?)",
+        this.scopeId,state.streamKey,toBillIdInclusive,toBillIdInclusive,committedAt,recoveredRows,pages,rowsCommitted);
+      sql.exec("UPDATE demo_history_recovery_approval_tickets SET consumed_at=? WHERE scope_id=? AND ticket_id=? AND consumed_at IS NULL",
+        committedAt,this.scopeId,ticketId);
+      sql.exec("INSERT INTO demo_history_recovery_approval_audit(scope_id,event_id,ticket_id,event_type,occurred_at,actor,payload_fingerprint,idempotency_key,details_json) VALUES(?,?,?,'consumed',?,?,?,?, '{}')",
+        this.scopeId,"consumed:"+ticketId,ticketId,committedAt,subject,payloadFingerprint,"consumed:"+approvalIdempotencyKey);
+      sql.exec("INSERT INTO demo_history_recovery_attestations(scope_id,attestation_id,ticket_id,stream_key,account_scope,payload_fingerprint,evidence_sha256,from_bill_id_exclusive,to_bill_id_inclusive,row_count,reviewer_subject,committed_at,idempotency_key,recovered_rows) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        this.scopeId,attestationId,ticketId,state.streamKey,accountScope,payloadFingerprint,evidenceSha256,
+        fromBillIdExclusive,toBillIdInclusive,records.length,subject,committedAt,approvalIdempotencyKey,recoveredRows);
+      return Object.freeze({attestationId,duplicate:false,status:"COMPLETE",streamKey:state.streamKey,
+        recoveredRows,evidenceRows:records.length,reviewerSubject:subject,committedAt});
+    });
+  }
+
+  getHistoryRecoveryApprovalTicket(ticketId) {
+    if(!text(ticketId)) fail("INVALID_RECOVERY_TICKET_ID");
+    const row=rows(this.ctx.storage.sql.exec("SELECT * FROM demo_history_recovery_approval_tickets WHERE scope_id=? AND ticket_id=?",this.scopeId,ticketId))[0];
+    if(!row) return null;
+    let expectedState;
+    try{expectedState=JSON.parse(row.expected_state_json);}catch{fail("RECOVERY_TICKET_STATE_CORRUPT");}
+    return Object.freeze({ticketId:row.ticket_id,payloadFingerprint:row.payload_fingerprint,expectedState,
+      issuedApprovalIdempotencyKey:row.issued_approval_idempotency_key,createdAt:row.created_at,
+      expiresAt:row.expires_at,approvedAt:row.approved_at,approvedBy:row.approved_by,
+      approvalIdempotencyKey:row.approval_idempotency_key,consumedAt:row.consumed_at});
+  }
+
+  getHistoryRecoveryAttestationByIdempotencyKey(idempotencyKey) {
+    if(!text(idempotencyKey)||idempotencyKey.length>128) fail("INVALID_RECOVERY_IDEMPOTENCY_KEY");
+    const row=rows(this.ctx.storage.sql.exec("SELECT * FROM demo_history_recovery_attestations WHERE scope_id=? AND idempotency_key=?",
+      this.scopeId,idempotencyKey))[0];
+    return row?Object.freeze({attestationId:row.attestation_id,ticketId:row.ticket_id,streamKey:row.stream_key,
+      accountScope:row.account_scope,payloadFingerprint:row.payload_fingerprint,evidenceSha256:row.evidence_sha256,
+      fromBillIdExclusive:row.from_bill_id_exclusive,toBillIdInclusive:row.to_bill_id_inclusive,
+      rowCount:row.row_count,recoveredRows:row.recovered_rows,reviewerSubject:row.reviewer_subject,
+      committedAt:row.committed_at,idempotencyKey:row.idempotency_key}):null;
   }
 
   getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000,dayStart,weekStart,initialEquityUsdt}={}) {
