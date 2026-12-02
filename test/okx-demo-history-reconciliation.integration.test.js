@@ -35,13 +35,11 @@ test("Demo fills and funding reconcile against persisted position history withou
   const accountClient = {
     async getFillsHistory({ instId, limit, after }) {
       calls.push({ endpoint: "fills", instId, limit, after });
-      if (after !== undefined) return envelope([]);
-      return envelope([instId === "BTC-USDT-SWAP" ? fill : { ...fill, instId, billId: "7001", tradeId: "trade-7001" }]);
+      return envelope(instId === "BTC-USDT-SWAP" && after === undefined ? [fill] : []);
     },
     async getFundingBillsHistory({ instId, limit, after }) {
       calls.push({ endpoint: "funding", instId, limit, after });
-      if (after !== undefined) return envelope([]);
-      return envelope([instId === "BTC-USDT-SWAP" ? funding : { ...funding, instId, billId: "6001" }]);
+      return envelope(instId === "BTC-USDT-SWAP" && after === undefined ? [funding] : []);
     },
     async getPositionsHistory({ instId, limit, after }) {
       calls.push({ endpoint: "positions", instId, limit, after });
@@ -70,13 +68,14 @@ test("Demo fills and funding reconcile against persisted position history withou
     });
     assert.equal(report.status, "HISTORY_INCOMPLETE");
     assert.equal(report.positionsHistoryComplete, false);
-    assert.equal(report.pnlImportComplete, true);
+    // ETH has no verified initial bill-ID baseline, so the aggregate import is not complete.
+    assert.equal(report.pnlImportComplete, false);
     assert.equal(report.riskEngineEligible, false);
     assert.equal(report.instruments[0].exchangeRealizedPnlUsdt, 1.35);
     assert.equal(report.instruments[0].importedFillUsdt, 1.4);
     assert.equal(report.instruments[0].importedFundingUsdt, -0.05);
     assert.ok(Math.abs(report.instruments[0].differenceUsdt) < 1e-12);
-    assert.equal(ledger.getEvents({ eventType: "realized_pnl" }).length, 4);
+    assert.equal(ledger.getEvents({ eventType: "realized_pnl" }).length, 2);
     assert.equal(ledger.getPaperPortfolio, undefined);
     assert.equal(calls.every(call => call.limit === 10), true);
     assert.equal(calls.some(call => call.after !== undefined), false);
