@@ -19,14 +19,22 @@ export async function runOkxDemoExecutionMonitor({
  if(!Number.isSafeInteger(now)||now<=0)fail("INVALID_MONITOR_CLOCK");
  const candidates=await ledger.listReconciliationCandidates({now,limit:batchSize,submissionTimeoutMs});
  if(!Array.isArray(candidates)||candidates.length>batchSize)fail("INVALID_DURABLE_RECONCILIATION_BATCH");
- const results=[];
+ const results=[],failures=[];
  for(const candidate of candidates){
   if(!candidate||typeof candidate.intentId!=="string"||!candidate.intentId.trim()) {
    results.push({status:"ATTENTION_REQUIRED",reason:"INVALID_RECONCILIATION_CANDIDATE"});
    continue;
   }
-  results.push(await reconciler.reconcileIntent(candidate.intentId));
+  try {
+   results.push(await reconciler.reconcileIntent(candidate.intentId));
+  } catch(error) {
+   failures.push({intentId:candidate.intentId,error});
+   results.push({status:"ATTENTION_REQUIRED",reason:"RECONCILIATION_FAILED",intentId:candidate.intentId});
+  }
  }
+ // Attempt every independent candidate before surfacing failures to the DO,
+ // which then persists its fail-closed latch and recovery alarm.
+ if(failures.length) throw new AggregateError(failures.map(item=>item.error),"RECONCILIATION_BATCH_FAILED");
  const attention=results.some(result=>result?.status==="ATTENTION_REQUIRED");
  return Object.freeze({
   status:attention?"ATTENTION_REQUIRED":results.length?"RECONCILED":"NOT_DUE",
