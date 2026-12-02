@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteStrategyLedger } from "../src/sqlite-strategy-ledger.js";
-import { syncOkxDemoPnlHistory } from "../src/okx-demo-history-importer.js";
+import { syncOkxDemoPnlHistory, syncOkxDemoPnlHistoryIncremental } from "../src/okx-demo-history-importer.js";
 
 const SOURCE="OKX_DEMO_PRIVATE_REST";
 const envelope=data=>({source:SOURCE,mode:"demo",readOnly:true,data});
@@ -27,6 +27,7 @@ function fakeLedger(){
       if(prior?.complete)throw new Error("IMPORT_STREAM_ALREADY_COMPLETE");
       if(prior?.cursorBillId&&value.cursorBillId!==null&&BigInt(value.cursorBillId)>=BigInt(prior.cursorBillId))throw new Error("IMPORT_CURSOR_NOT_ADVANCING");
       const next={streamKey:value.streamKey,cursorBillId:value.cursorBillId,complete:value.complete,
+        baselineHighWaterBillId:value.baselineHighWaterBillId??prior?.baselineHighWaterBillId??(!prior&&value.complete&&value.events.length===0?"0":null),
         pagesCommitted:(prior?.pagesCommitted??0)+1,rowsCommitted:(prior?.rowsCommitted??0)+value.events.length};
       checkpoints.set(value.streamKey,next);commits.push({...value});
       return {appended:value.events.length,duplicates:0,...next};
@@ -132,4 +133,51 @@ test("runs the importer against real SQLite and restores completed stream checkp
     ledger.close();
     rmSync(directory,{recursive:true,force:true});
   }
+});
+
+
+test("incremental importer awaits every Durable Object RPC before inspecting or advancing state",async()=>{
+  const states=new Map(),calls=[],commits=[];
+  const ledger={
+    async beginIncrementalRefresh(key,startedAt){
+      calls.push("begin:"+key);
+      states.set(key,{streamKey:key,status:"RUNNING",targetHighWaterBillId:"0",
+        inProgressAfterBillId:null,lastSuccessfulHighWaterBillId:"99",pagesCommitted:0,rowsCommitted:0});
+    },
+    async getIncrementalRefreshState(key){
+      calls.push("state:"+key);
+      return states.get(key);
+    },
+    async commitIncrementalPnlRefreshPage(value){
+      calls.push("commit:"+value.streamKey);
+      commits.push(value);
+      const state=states.get(value.streamKey);
+      state.status=value.status;
+      state.updatedAt=value.committedAt;
+      state.inProgressAfterBillId=null;
+      state.pagesCommitted+=1;
+      state.rowsCommitted+=value.records.length;
+      return {status:value.status};
+    }
+  };
+  const accountClient={
+    async getFillsHistory({instId}){
+      return envelope([{instType:"SWAP",instId,billId:"100",tradeId:"trade-"+instId,
+        feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"-0.1",fee:"-0.01",fillTime:"1799999999000"}]);
+    },
+    async getFundingBillsHistory({instId}){
+      return envelope([{instType:"SWAP",instId,billId:"100",type:"8",ccy:"USDT",mgnMode:"isolated",
+        subType:"173",balChg:"-0.01",pnl:"-0.01",ts:"1799999998000"}]);
+    }
+  };
+  const result=await syncOkxDemoPnlHistoryIncremental({
+    mode:"demo",accountClient,ledger,clock:()=>1800000000000,limit:10,maxPagesPerStream:1
+  });
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.equal(result.streams.every(item=>item.status==="COMPLETE"),true);
+  assert.equal(calls.filter(call=>call.startsWith("begin:")).length,4);
+  assert.equal(calls.filter(call=>call.startsWith("commit:")).length,4);
+  assert.equal(calls.filter(call=>call.startsWith("state:")).length,8);
+  assert.equal(commits.every(value=>value.historyExhausted===true&&value.pageLimit===10),true);
 });

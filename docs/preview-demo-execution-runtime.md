@@ -39,3 +39,24 @@ Bindings:
 6. Obtain independent code review and resolve all actionable findings.
 
 Until all six checks pass, keep both execution flags disabled. Do not merge, deploy, or send a Demo order.
+
+## Incremental PnL safety invariants
+
+- The initial import baseline is passed through the normalizer to the Durable Object ledger.
+- Completed legacy imports without a baseline are backfilled conservatively from the oldest bill cursor already scanned; replay is idempotent.
+- A completed empty initial stream uses the explicit `0` bill-ID sentinel. Incremental refresh scans to the end of history before marking that first non-empty cycle complete.
+- Incremental refresh RPC calls are awaited. A completed cycle's freshness timestamp is anchored to its start/head observation, not its final page commit, so over-age scans fail closed.
+
+
+## Operator recovery for PnL HISTORY_GAP
+
+A `HISTORY_GAP` is a hard stop, not a retry hint. The refresh importer must not silently reset the cursor or infer that history is complete.
+
+1. Keep Demo order writes disabled and reject new proposals while any required stream is in `HISTORY_GAP`.
+2. Preserve the Durable Object refresh state and append-only audit rows. Do not delete, rewrite, or advance the last successful high-water mark.
+3. Export the affected OKX Demo bill/fill history independently for the exact instrument and stream, covering the recorded target high-water ID through the last committed cursor. Page until the exchange confirms the history boundary; verify descending bill IDs, no missing page/cursor, instrument/currency/type consistency, and event-set completeness.
+4. Reconcile the export against the immutable PnL ledger by source reference. Replay only missing events through the idempotent append path; any source-reference collision is a stop condition.
+5. Only after the evidence is complete may an operator-authorized recovery procedure establish a new refresh baseline. Until that recovery operation is implemented and independently reviewed, do not clear `HISTORY_GAP` in the live Preview Durable Object.
+6. Run a fresh four-stream incremental cycle and confirm Risk Engine metrics are fresh before considering Demo execution again.
+
+This is a manual hold-and-reconcile playbook; it does not claim that automated HISTORY_GAP reset is implemented.
