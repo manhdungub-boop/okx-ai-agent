@@ -5,7 +5,7 @@ import { createOkxDemoOrderReconciliationClient } from "../src/okx-demo-order-re
 const proposal={instrumentId:"BTC-USDT-SWAP",clientOrderId:"demoOrder0001",algoClientOrderId:"demoProtect0001",tpTriggerPx:"52000.0",slTriggerPx:"49000.0"};
 const parent={instType:"SWAP",instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-123",state:"filled",
  tdMode:"isolated",side:"buy",posSide:"net",sz:"1",accFillSz:"1",avgPx:"50000",
- attachAlgoOrds:[{attachAlgoClOrdId:"demoProtect0001",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",slTriggerPx:"49000.0",slTriggerPxType:"mark"}],uTime:"1800000000000"};
+ attachAlgoOrds:[{attachAlgoClOrdId:"demoProtect0001",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",slTriggerPx:"49000.0",slTriggerPxType:"mark"}],cTime:"1799999999000",fillTime:"1799999999500",uTime:"1800000000000"};
 const algo={instType:"SWAP",instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",algoId:"algo-123",state:"live",
  tdMode:"isolated",side:"sell",posSide:"net",sz:"1",tpTriggerPx:"52000.0",tpTriggerPxType:"mark",tpOrdPx:"-1",
  slTriggerPx:"49000.0",slTriggerPxType:"mark",slOrdPx:"-1",uTime:"1800000000000"};
@@ -104,4 +104,10 @@ test("preserves normal found-parent parsing after 51603 normalization",async()=>
  const result=await client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId});
  assert.equal(result.found,true);
  assert.equal(result.order.ordId,"order-123");
+});
+
+test("rejects filled parent orders without a valid last-fill timestamp",async()=>{
+ const invalid={...parent,fillTime:""};
+ const {client}=clientFor([[invalid]]);
+ await assert.rejects(()=>client.getOrder({instId:proposal.instrumentId,clOrdId:proposal.clientOrderId}),/ORDER_FILL_TIMESTAMP_INVALID/);
 });
