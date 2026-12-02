@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   deploy-inert-preview:
-    if: github.ref == 'refs/heads/preview/integrate-oauth-with-pnl-freshness-v1' && ((github.event_name == 'workflow_dispatch' && inputs.confirm_deployment == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-preview]')))
+    if: github.ref == 'refs/heads/preview/integrate-oauth-with-pnl-freshness-v1' && ((github.event_name == 'workflow_dispatch' && inputs.confirm_deployment == true) || (github.event_name == 'push' && github.event.head_commit.message == '[deploy-preview] deploy inert OKX Preview runtime'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
