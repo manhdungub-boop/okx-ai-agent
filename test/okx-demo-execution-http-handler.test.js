@@ -142,9 +142,8 @@ test("cancels oversized streamed JSON request bodies without content-length",asy
   start(controller){controller.enqueue(new TextEncoder().encode(JSON.stringify({proposal:{}})+" ".repeat(9000)));},
   cancel(){canceled=true;}
  });
- const handler=createOkxDemoExecutionHttpHandler({
-  enabled:true,coordinator:coordinator(),ledger:ledger(),
-  authenticateRequest:async()=>({subject:"reviewer",roles:["reviewer"]})
+ const {handler}=fixture({
+  enabled:true,authenticateRequest:async()=>({subject:"reviewer",roles:["reviewer"]})
  });
  const request=new Request("https://preview.example.test/api/demo/execution/proposals",{
   method:"POST",headers:{Origin:"https://preview.example.test","content-type":"application/json"},body:stream,duplex:"half"
