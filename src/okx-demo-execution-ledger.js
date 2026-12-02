@@ -18,6 +18,8 @@ const RESERVED = Object.freeze([
   "PROTECTION_FAILED", "FILLED", "CANCELED"
 ]);
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
+// A refresh older than this must be investigated, never silently resumed as fresh.
+const MAX_INCREMENTAL_REFRESH_AGE_MS = 15 * 60 * 1000;
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const nonNegativeDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value);
@@ -724,7 +726,12 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const prior=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(prior?.status==="HISTORY_GAP") fail("INCREMENTAL_HISTORY_GAP_REQUIRES_OPERATOR_RECOVERY");
-      if(prior?.status==="RUNNING") return this.getIncrementalRefreshState(streamKey);
+      if(prior?.status==="RUNNING") {
+        const ageMs=committedAt-prior.cycle_started_at;
+        if(ageMs<0) fail("INCREMENTAL_REFRESH_CLOCK_REGRESSION");
+        if(ageMs>MAX_INCREMENTAL_REFRESH_AGE_MS) fail("INCREMENTAL_REFRESH_STALE_REQUIRES_OPERATOR_RECOVERY");
+        return this.getIncrementalRefreshState(streamKey);
+      }
       const checkpoint=this.getImportCheckpoint(streamKey);
       if(!checkpoint?.complete) fail("INCREMENTAL_BASELINE_INCOMPLETE");
       const baseline=prior?.last_successful_high_water_bill_id??checkpoint.baselineHighWaterBillId;

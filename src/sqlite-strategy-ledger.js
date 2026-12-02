@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const migrationPath = fileURLToPath(new URL("../migrations/002_strategy_ledger.sql", import.meta.url));
 const migrationSql = readFileSync(migrationPath, "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/003_import_checkpoints.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/004_account_bills_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/005_positions_history_ledger.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/006_positions_history_versions.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/007_positions_history_refresh_state_machine.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/008_demo_cash_balance_snapshots.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/010_positions_history_refresh_legacy_state.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/011_incremental_history_refresh.sql", import.meta.url)), "utf8") + "\n" + readFileSync(fileURLToPath(new URL("../migrations/012_baseline_high_water_bill_id.sql", import.meta.url)), "utf8");
+const MAX_INCREMENTAL_REFRESH_AGE_MS = 15 * 60 * 1000;
 const validText = value => typeof value === "string" && value.trim().length > 0;
 const validTime = value => Number.isSafeInteger(value) && value >= 0;
 const validFinite = value => typeof value === "number" && Number.isFinite(value);
@@ -767,7 +768,14 @@ export class SqliteStrategyLedger {
     return this.#transaction(() => {
       const prior = this.#db.prepare("SELECT * FROM okx_demo_incremental_refresh_state WHERE stream_key=?").get(streamKey);
       if (prior?.status === "HISTORY_GAP") throw new Error("INCREMENTAL_HISTORY_GAP_REQUIRES_OPERATOR_RECOVERY");
-      if (prior?.status === "RUNNING") return this.getIncrementalRefreshState(streamKey);
+      if (prior?.status === "RUNNING") {
+        const ageMs = committedAt - prior.cycle_started_at;
+        if (ageMs < 0) throw new Error("INCREMENTAL_REFRESH_CLOCK_REGRESSION");
+        if (ageMs > MAX_INCREMENTAL_REFRESH_AGE_MS) {
+          throw new Error("INCREMENTAL_REFRESH_STALE_REQUIRES_OPERATOR_RECOVERY");
+        }
+        return this.getIncrementalRefreshState(streamKey);
+      }
       let baseline;
       if (prior) baseline = prior.last_successful_high_water_bill_id;
       else {

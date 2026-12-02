@@ -133,3 +133,17 @@ test("runs the importer against real SQLite and restores completed stream checkp
     rmSync(directory,{recursive:true,force:true});
   }
 });
+
+
+test("fails closed on a truly empty initial history stream without inventing a bill ID baseline",async()=>{
+  const ledger=fakeLedger();
+  const emptyClient={
+    getFillsHistory:async()=>envelope([]),
+    getFundingBillsHistory:async()=>envelope([])
+  };
+  await assert.rejects(
+    ()=>syncOkxDemoPnlHistory({mode:"demo",accountClient:emptyClient,ledger,limit:100,maxPagesPerStream:1}),
+    /EMPTY_HISTORY_BASELINE_REQUIRED/
+  );
+  assert.equal(ledger.commits.length,0);
+});
