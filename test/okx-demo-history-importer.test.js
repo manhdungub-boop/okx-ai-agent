@@ -181,3 +181,16 @@ test("incremental importer awaits every Durable Object RPC before inspecting or 
   assert.equal(calls.filter(call=>call.startsWith("state:")).length,8);
   assert.equal(commits.every(value=>value.historyExhausted===true&&value.pageLimit===10),true);
 });
+
+test("fails closed on a truly empty initial history stream without inventing a bill ID baseline",async()=>{
+  const ledger=fakeLedger();
+  const emptyClient={
+    getFillsHistory:async()=>envelope([]),
+    getFundingBillsHistory:async()=>envelope([])
+  };
+  await assert.rejects(
+    ()=>syncOkxDemoPnlHistory({mode:"demo",accountClient:emptyClient,ledger,limit:100,maxPagesPerStream:1}),
+    /EMPTY_HISTORY_BASELINE_REQUIRED/
+  );
+  assert.equal(ledger.commits.length,0);
+});

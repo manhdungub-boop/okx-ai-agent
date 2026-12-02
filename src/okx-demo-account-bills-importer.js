@@ -90,8 +90,8 @@ export async function syncOkxDemoAccountBillsIncremental({mode,accountClient,led
  if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
  if(!accountClient||typeof accountClient.getAccountBillsHistory!=="function"||!ledger||typeof ledger.beginIncrementalRefresh!=="function"||typeof ledger.getIncrementalRefreshState!=="function"||typeof ledger.commitIncrementalAccountBillsPage!=="function")fail("ACCOUNT_BILLS_INCREMENTAL_DEPENDENCIES_REQUIRED");
  if(typeof clock!=="function"||!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(maxPagesPerRun)||maxPagesPerRun<1||maxPagesPerRun>100)fail("INVALID_ACCOUNT_BILLS_INCREMENTAL_CONFIGURATION");
- ledger.beginIncrementalRefresh(STREAM,clock());let pagesThisRun=0;
- while(pagesThisRun<maxPagesPerRun){const state=ledger.getIncrementalRefreshState(STREAM);if(state.status!=="RUNNING")break;
+ await ledger.beginIncrementalRefresh(STREAM,clock());let pagesThisRun=0;
+ while(pagesThisRun<maxPagesPerRun){const state=await ledger.getIncrementalRefreshState(STREAM);if(state.status!=="RUNNING")break;
   const after=state.inProgressAfterBillId??undefined,response=await accountClient.getAccountBillsHistory({after,limit});
   if(!response||response.source!==SOURCE||response.mode!=="demo"||response.readOnly!==true||!Array.isArray(response.data)||response.data.length>limit)fail("ACCOUNT_BILLS_ENVELOPE_INVALID");
   const rows=response.data;let prior;const seen=new Set();
@@ -99,9 +99,9 @@ export async function syncOkxDemoAccountBillsIncremental({mode,accountClient,led
    const id=BigInt(row.billId);if(seen.has(row.billId)||(prior!==undefined&&id>=prior))fail("ACCOUNT_BILLS_NOT_NEWEST_FIRST");if(after!==undefined&&id>=BigInt(after))fail("ACCOUNT_BILLS_CURSOR_DID_NOT_ADVANCE");seen.add(row.billId);prior=id;}
   const targetIndex=rows.findIndex(row=>row.billId===state.targetHighWaterBillId),scanned=targetIndex>=0?rows.slice(0,targetIndex+1):rows;
   const status=targetIndex>=0?"COMPLETE":rows.length<limit?"HISTORY_GAP":"RUNNING";
-  ledger.commitIncrementalAccountBillsPage({streamKey:STREAM,records:scanned,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock()});
+  await ledger.commitIncrementalAccountBillsPage({streamKey:STREAM,records:scanned,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock()});
   pagesThisRun++;if(status!=="RUNNING")break;
  }
- const state=ledger.getIncrementalRefreshState(STREAM);
+ const state=await ledger.getIncrementalRefreshState(STREAM);
  return Object.freeze({mode:"demo",readOnly:true,orderExecution:false,streamKey:STREAM,pagesThisRun,status:state.status,complete:state.status==="COMPLETE",cursorBillId:state.inProgressAfterBillId,lastSuccessfulHighWaterBillId:state.lastSuccessfulHighWaterBillId,pagesCommitted:state.pagesCommitted,rowsCommitted:state.rowsCommitted});
 }

@@ -25,7 +25,7 @@ function streamConfig(kind) {
  */
 export async function syncOkxDemoPnlHistory({
   mode, accountClient, ledger, clock = () => Date.now(),
-  limit = 100, maxPagesPerStream = 2
+  limit = 100, maxPagesPerStream = 2, instruments = INSTRUMENTS
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!accountClient || !ledger ||
@@ -40,6 +40,9 @@ export async function syncOkxDemoPnlHistory({
   if (!Number.isSafeInteger(maxPagesPerStream) || maxPagesPerStream < 1 || maxPagesPerStream > 20) {
     fail("INVALID_IMPORT_PAGE_BUDGET");
   }
+  if (!Array.isArray(instruments) || instruments.length < 1 ||
+      instruments.some(instId => !INSTRUMENTS.includes(instId)) ||
+      new Set(instruments).size !== instruments.length) fail("INVALID_IMPORT_INSTRUMENTS");
 
   const results = [];
   for (const kind of ["fills", "funding"]) {
@@ -47,7 +50,7 @@ export async function syncOkxDemoPnlHistory({
     const fetchPage = accountClient[config.fetchName];
     if (typeof fetchPage !== "function") fail("OKX_DEMO_HISTORY_METHOD_REQUIRED");
 
-    for (const instId of INSTRUMENTS) {
+    for (const instId of instruments) {
       const streamKey = `${config.streamPrefix}:${instId}`;
       let checkpoint = await ledger.getImportCheckpoint(streamKey);
       if (checkpoint?.complete) {
@@ -83,6 +86,8 @@ export async function syncOkxDemoPnlHistory({
         const rows = pageResult.records;
         const cursorBillId = pageResult.oldestBillId;
         const complete = pageResult.complete;
+        const baselineHighWaterBillId = checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId;
+        if (rows.length === 0 && !baselineHighWaterBillId) fail("EMPTY_HISTORY_BASELINE_REQUIRED");
         const importRows = kind === "funding"
           ? rows.filter(row => row.subType === "173" || row.subType === "174")
           : rows;
@@ -92,7 +97,7 @@ export async function syncOkxDemoPnlHistory({
         const committed = await commitOkxDemoPnlImportPage({
           streamKey, page: pageEnvelope, ledger,
           cursorBillId, complete, committedAt: clock(),
-          baselineHighWaterBillId: checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId
+          baselineHighWaterBillId
         });
         pagesThisRun += 1;
         appendedThisRun += committed.appended;

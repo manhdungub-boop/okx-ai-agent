@@ -162,6 +162,9 @@ export function validateHistoryRecoveryEvidence({
 
   if (!(evidenceBytes instanceof Uint8Array)) fail("RECOVERY_EVIDENCE_BYTES_REQUIRED");
   const bytes = Buffer.from(evidenceBytes);
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    fail("RECOVERY_EVIDENCE_BOM_NOT_ALLOWED");
+  }
   if (sha256(bytes) !== manifest.evidence_sha256) fail("RECOVERY_EVIDENCE_DIGEST_MISMATCH");
   let records;
   try {
@@ -234,5 +237,85 @@ export function validateHistoryRecoveryEvidence({
     billIdsSha256: manifest.bill_ids_sha256,
     sourceId: manifest.source.source_id,
     attestationId: manifest.completeness_attestation.attestation_id
+  });
+}
+
+const LEDGER_STREAM_KEY = new Map([
+  ["fills:BTC-USDT-SWAP","okx_demo_fills:BTC-USDT-SWAP"],
+  ["fills:ETH-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP"],
+  ["funding:BTC-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP"],
+  ["funding:ETH-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"],
+  ["account-bills:USDT","okx_demo_account_bills:USDT"]
+]);
+
+/**
+ * Validates signed evidence and binds it to one exact persisted Demo history gap.
+ * This prepares an approval payload only; it never authorizes or performs recovery.
+ */
+export function prepareHistoryRecoveryApproval({
+  manifest, evidenceBytes, trustedKeys = [], trustedSources = [],
+  expectedAccountScope, refreshState
+} = {}) {
+  const validation = validateHistoryRecoveryEvidence({
+    manifest, evidenceBytes, trustedKeys, trustedSources
+  });
+  if (typeof expectedAccountScope !== "string" || !expectedAccountScope.trim() ||
+      manifest.account_scope !== expectedAccountScope) {
+    fail("RECOVERY_ACCOUNT_SCOPE_MISMATCH");
+  }
+  const expectedStreamKey = LEDGER_STREAM_KEY.get(manifest.stream_key);
+  if (!expectedStreamKey || !isObject(refreshState) || refreshState.streamKey !== expectedStreamKey) {
+    fail("RECOVERY_STREAM_STATE_MISMATCH");
+  }
+  if (refreshState.status !== "HISTORY_GAP") fail("RECOVERY_GAP_STATE_REQUIRED");
+  if (!isDecimalString(refreshState.lastSuccessfulHighWaterBillId) ||
+      manifest.coverage.from_bill_id_exclusive !== refreshState.lastSuccessfulHighWaterBillId) {
+    fail("RECOVERY_LOWER_BOUND_MISMATCH");
+  }
+  if (!isDecimalString(refreshState.targetHighWaterBillId) ||
+      refreshState.targetHighWaterBillId !== refreshState.lastSuccessfulHighWaterBillId) {
+    fail("RECOVERY_TARGET_HIGH_WATER_MISMATCH");
+  }
+  if (![refreshState.cycleStartedAt, refreshState.updatedAt,
+        refreshState.pagesCommitted, refreshState.rowsCommitted].every(value =>
+        Number.isSafeInteger(value) && value >= 0)) {
+    fail("RECOVERY_GAP_STATE_REVISION_INVALID");
+  }
+  if (!isDecimalString(refreshState.cycleMaxBillId) ||
+      manifest.coverage.to_bill_id_inclusive !== refreshState.cycleMaxBillId) {
+    fail("RECOVERY_GAP_CYCLE_MAX_MISMATCH");
+  }
+  if (!isDecimalString(refreshState.inProgressAfterBillId) ||
+      BigInt(refreshState.inProgressAfterBillId) <= BigInt(refreshState.lastSuccessfulHighWaterBillId) ||
+      BigInt(refreshState.inProgressAfterBillId) > BigInt(refreshState.cycleMaxBillId)) {
+    fail("RECOVERY_GAP_CURSOR_MISMATCH");
+  }
+
+  const approvalPayload = Object.freeze({
+    purpose: "okx-demo-history-gap-recovery",
+    environment: "demo",
+    accountScope: manifest.account_scope,
+    streamKey: expectedStreamKey,
+    lastSuccessfulHighWaterBillId: refreshState.lastSuccessfulHighWaterBillId,
+    targetHighWaterBillId: refreshState.targetHighWaterBillId,
+    inProgressAfterBillId: refreshState.inProgressAfterBillId,
+    cycleMaxBillId: refreshState.cycleMaxBillId,
+    cycleStartedAt: refreshState.cycleStartedAt,
+    stateUpdatedAt: refreshState.updatedAt,
+    pagesCommitted: refreshState.pagesCommitted,
+    rowsCommitted: refreshState.rowsCommitted,
+    fromBillIdExclusive: manifest.coverage.from_bill_id_exclusive,
+    toBillIdInclusive: manifest.coverage.to_bill_id_inclusive,
+    evidenceSha256: validation.evidenceSha256,
+    billIdsSha256: validation.billIdsSha256,
+    rowCount: validation.rowCount,
+    sourceId: validation.sourceId,
+    attestationId: validation.attestationId
+  });
+  return Object.freeze({
+    validation,
+    approvalRequired: true,
+    authorizedForRecovery: false,
+    approvalPayload
   });
 }
