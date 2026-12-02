@@ -60,6 +60,7 @@ test("integrated runtime remains authenticated while Demo order writes are disab
   OKX_DEMO_PREVIEW_ORIGIN:"https://preview.example.test",
   GOOGLE_REVIEWER_SUBJECTS:"cloudflare-access-owner",
   OKX_DEMO_ACCESS_REVIEWER_SUBJECT:"cloudflare-access-owner",
+  OKX_DEMO_ACCESS_REVIEWER_EMAIL:"manhdungub@gmail.com",
   OKX_DEMO_API_KEY:"demo-key",
   OKX_DEMO_SECRET_KEY:"demo-secret",
   OKX_DEMO_PASSPHRASE:"demo-passphrase",
@@ -69,7 +70,7 @@ test("integrated runtime remains authenticated while Demo order writes are disab
   }
  };
  const handle=await createOkxDemoExecutionRuntime({
-  env,accessIdentity:{email:"owner@example.test"},
+  env,accessIdentity:{email:"manhdungub@gmail.com"},
   fetchImpl:async()=>{networkCalls++;throw new Error("NETWORK_SHOULD_NOT_RUN");},
   cryptoProvider:globalThis.crypto
  });
