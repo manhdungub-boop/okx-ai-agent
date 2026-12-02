@@ -51,8 +51,11 @@ function mapOrderState(state) {
   fail("UNKNOWN_EXCHANGE_ORDER_STATE");
 }
 function protectionMatches(algo,proposal,positionContracts) {
+  const closingSide=proposal.direction==="long"?"sell":"buy";
   if(!algo || algo.state!=="live" ||
       algo.instId!==proposal.instrumentId || algo.algoClOrdId!==proposal.algoClientOrderId ||
+      algo.side!==closingSide || algo.tdMode!=="isolated" ||
+      algo.posSide!==(proposal.posSide??"net") ||
       compareDecimal(algo.tpTriggerPx,proposal.tpTriggerPx)!==0 || compareDecimal(algo.slTriggerPx,proposal.slTriggerPx)!==0 ||
       algo.tpTriggerPxType!=="mark" || algo.slTriggerPxType!=="mark" ||
       algo.tpOrdPx!=="-1" || algo.slOrdPx!=="-1" ||
