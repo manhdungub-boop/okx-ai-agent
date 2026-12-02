@@ -50,7 +50,7 @@ test("Demo fills and funding reconcile against persisted position history withou
   try {
     const pnlImport = await syncOkxDemoPnlHistory({
       mode: "demo", accountClient, ledger, limit: 10,
-      maxPagesPerStream: 2, clock: () => 1800000000000
+      maxPagesPerStream: 2, instruments: ["BTC-USDT-SWAP"], clock: () => 1800000000000
     });
     assert.equal(pnlImport.complete, true);
 
@@ -68,7 +68,8 @@ test("Demo fills and funding reconcile against persisted position history withou
     });
     assert.equal(report.status, "HISTORY_INCOMPLETE");
     assert.equal(report.positionsHistoryComplete, false);
-    assert.equal(report.pnlImportComplete, true);
+    // ETH has no verified initial bill-ID baseline, so the aggregate import is not complete.
+    assert.equal(report.pnlImportComplete, false);
     assert.equal(report.riskEngineEligible, false);
     assert.equal(report.instruments[0].exchangeRealizedPnlUsdt, 1.35);
     assert.equal(report.instruments[0].importedFillUsdt, 1.4);
