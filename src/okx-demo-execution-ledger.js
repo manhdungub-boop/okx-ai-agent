@@ -605,13 +605,28 @@ export class OkxDemoExecutionLedger {
           positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
-        // Resolve this intent's recovery obligation. Other failed intents keep
-        // the account frozen; pending approvals are re-evaluated on expiry or rejection.
-        sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
-        this.#maybeClearScopeFreeze(sql,now);
-        // A terminal flat intent may drop its alarm; an open position retains
-        // the durable monitor deadline even when its TP/SL is verified.
-        sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
+        const ownsRecovery=rows(sql.exec(
+          "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=? LIMIT 1",
+          this.scopeId,intentId
+        )).length>0;
+        const remaining=rows(sql.exec(
+          "SELECT intent_id FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0) LIMIT 1",
+          this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
+          STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
+        ));
+        if(ownsRecovery&&remaining.length>0) {
+          // Keep this verified terminal intent as a wake-up sentinel. Once the
+          // blocking approval is rejected/expired, it gets one more pass to clear
+          // the account freeze instead of leaving the scope frozen indefinitely.
+          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=? AND reserved_notional_usdt=0",
+            now+5000,intentId);
+        } else {
+          sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
+          this.#maybeClearScopeFreeze(sql,now);
+          // A terminal flat intent may drop its alarm; an open position retains
+          // the durable monitor deadline even when its TP/SL is verified.
+          sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
+        }
       }
       return Object.freeze({intentId,state:next,scopeFrozen:this.#frozen(sql)?.frozen===1,reservedNotionalUsdt:reservation});
     });
