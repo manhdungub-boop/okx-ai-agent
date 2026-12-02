@@ -263,3 +263,27 @@ test("monitor-health storage read failure sets a recovery alarm and keeps entrie
  assert.equal(typeof alarms[0],"number");
  await assert.rejects(()=>instance.claimSubmission({intentId:"blocked"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
 });
+
+test("restarted scope preserves the persisted monitor-failure recovery alarm",async()=>{
+ const alarms=[],values=new Map();
+ const storage={
+  async get(key){return values.get(key);},
+  async put(key,value){values.set(key,value);},
+  async delete(key){values.delete(key);},
+  async setAlarm(value){alarms.push(value);},
+  async deleteAlarm(){alarms.push("deleted");}
+ };
+ values.set("okx-demo-execution-monitor-failure-v1",{reason:"MONITOR_FAILED",failedAt:123});
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  listReconciliationCandidates(){return[];}
+  getNextReconciliationAt(){return null;}
+ }
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const restarted=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-persisted-recovery"});
+ await restarted.listReconciliationCandidates({now:456});
+ assert.equal(alarms.length,1);
+ assert.equal(typeof alarms[0],"number");
+ assert.notEqual(alarms[0],"deleted");
+});
