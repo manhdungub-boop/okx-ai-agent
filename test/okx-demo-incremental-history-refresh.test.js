@@ -181,3 +181,25 @@ test("account-bills retention gap preserves last successful high-water and canno
   assert.throws(()=>f.ledger.beginIncrementalRefresh("okx_demo_account_bills:USDT",20),/OPERATOR_RECOVERY/);
  } finally { f.close(); }
 });
+
+
+test("awaits Promise-based Durable Object RPC methods throughout incremental PnL refresh",async()=>{
+ const states=new Map(),calls=[];
+ const ledger={
+  async beginIncrementalRefresh(key,now){states.set(key,{streamKey:key,status:"RUNNING",targetHighWaterBillId:"100",inProgressAfterBillId:null,lastSuccessfulHighWaterBillId:"100",pagesCommitted:0,rowsCommitted:0,updatedAt:now});},
+  async getIncrementalRefreshState(key){return states.get(key)??null;},
+  async commitIncrementalPnlRefreshPage(value){
+   const prior=states.get(value.streamKey);calls.push(value.streamKey);
+   states.set(value.streamKey,{...prior,status:value.status,inProgressAfterBillId:value.status==="COMPLETE"?null:value.cursorBillId,pagesCommitted:prior.pagesCommitted+1,rowsCommitted:prior.rowsCommitted+value.records.length,updatedAt:value.committedAt});
+  }
+ };
+ const client={
+  async getFillsHistory({instId}){return tagged([fill(instId,"101"),fill(instId,"100")]);},
+  async getFundingBillsHistory({instId}){return tagged([funding(instId,"101","173"),funding(instId,"100","173")]);}
+ };
+ const result=await syncOkxDemoPnlHistoryIncremental({mode:"demo",accountClient:client,ledger,limit:2,maxPagesPerStream:1,clock:()=>50});
+ assert.equal(result.complete,true);
+ assert.equal(result.streams.length,4);
+ assert.equal(calls.length,4);
+ assert.ok(result.streams.every(item=>item.status==="COMPLETE"&&item.pagesThisRun===1));
+});
