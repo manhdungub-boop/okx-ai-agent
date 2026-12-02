@@ -38,6 +38,7 @@
     "OKX_DEMO_EXECUTION_SCOPE_ID": "okx-demo-preview-v1",
     "GOOGLE_REVIEWER_SUBJECTS": "cloudflare-access-owner",
     "OKX_DEMO_ACCESS_REVIEWER_SUBJECT": "cloudflare-access-owner",
+    "OKX_DEMO_ACCESS_REVIEWER_EMAIL": "manhdungub@gmail.com",
     "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.manhdungub.workers.dev"
   },
   "triggers": {
