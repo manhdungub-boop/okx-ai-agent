@@ -37,8 +37,37 @@ jobs:
           chmod 0755 "${RUNNER_TEMP}/gitleaks"
 
       - name: Scan repository history for secrets (redacted)
+        id: gitleaks
+        continue-on-error: true
         shell: bash
-        run: "${RUNNER_TEMP}/gitleaks git . --redact --exit-code 1"
+        run: |
+          "${RUNNER_TEMP}/gitleaks" git . --redact \
+            --report-format json \
+            --report-path "${RUNNER_TEMP}/gitleaks-report.json" \
+            --exit-code 1
+
+      - name: Print sanitized finding metadata only
+        if: always()
+        shell: bash
+        run: |
+          report="${RUNNER_TEMP}/gitleaks-report.json"
+          if [[ -s "${report}" ]]; then
+            jq -r '.[] | "rule=\(.RuleID) file=\(.File) line=\(.StartLine) commit=\(.Commit) description=\(.Description)"' "${report}"
+          else
+            echo "No Gitleaks JSON report was produced."
+          fi
 
       - name: Audit locked npm dependencies
+        id: npm_audit
+        continue-on-error: true
         run: npm audit --audit-level=high
+
+      - name: Enforce security gates
+        if: always()
+        env:
+          GITLEAKS_OUTCOME: ${{ steps.gitleaks.outcome }}
+          NPM_AUDIT_OUTCOME: ${{ steps.npm_audit.outcome }}
+        shell: bash
+        run: |
+          test "${GITLEAKS_OUTCOME}" = "success"
+          test "${NPM_AUDIT_OUTCOME}" = "success"
