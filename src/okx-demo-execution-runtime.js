@@ -63,7 +63,9 @@ export async function createOkxDemoExecutionRuntime({
  }
  const authenticateRequest=accessIdentity
   ?createCloudflareAccessReviewerAuthenticator({
-    executionLedger:ledger,identity:accessIdentity,cryptoProvider,clock,
+    executionLedger:ledger,identity:accessIdentity,
+    expectedEmail:env.OKX_DEMO_ACCESS_REVIEWER_EMAIL,
+    cryptoProvider,clock,
     subject:env.OKX_DEMO_ACCESS_REVIEWER_SUBJECT||"cloudflare-access-owner"
    })
   :createGoogleReviewerSessionAuthenticator({executionLedger:ledger,cryptoProvider,clock});
