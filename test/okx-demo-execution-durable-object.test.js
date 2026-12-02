@@ -215,3 +215,26 @@ test("durable pre-POST marker refuses to cross the exchange write boundary after
  );
  assert.deepEqual(calls,[]);
 });
+
+test("scheduled monitor failures persist a fail-closed latch and recovery alarm",async()=>{
+ const alarms=[],calls=[];
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  listReconciliationCandidates(input){calls.push(["list",input]);return [{intentId:"intent-a"}];}
+  freezeScope(input){calls.push(["freeze",input]);return {frozen:true};}
+  deferReconciliation(input){calls.push(["defer",input]);return {nextReconcileAt:input.now+input.retryAfterMs};}
+  getNextReconciliationAt(){return null;}
+  createIntent(){return {created:true};}
+ }
+ const storage=storageWithAlarms(alarms);
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-scheduled-failure"});
+ const result=await instance.recordScheduledMonitorFailure();
+ assert.equal(result.frozen,true);
+ assert.equal(alarms.length,1);
+ assert.equal(typeof alarms[0],"number");
+ assert.equal(calls.some(x=>x[0]==="freeze"&&x[1].intentId==="intent-a"),true);
+ const restarted=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-scheduled-failure"});
+ await assert.rejects(()=>restarted.createIntent({intentId:"blocked"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+});
