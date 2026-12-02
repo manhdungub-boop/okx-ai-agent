@@ -161,7 +161,7 @@ test("real OAuth handler and SQLite Durable Object allow exactly one concurrent 
       cryptoProvider: globalThis.crypto,
       clock: () => 1_800_000_000_000 + attempt
     });
-    const started = await oauth(new Request(ORIGIN + "/auth/google/start"));
+    const started = await oauth(new Request(ORIGIN + "/auth/google/start", { headers: { "cf-connecting-ip": "203.0.113.10" } }));
     const location = new URL(started.headers.get("location"));
     const txCookie = (started.headers.get("set-cookie") || "").match(/__Host-okx_oauth_tx=([^;]+)/)?.[1];
     assert.ok(txCookie);
@@ -402,7 +402,7 @@ test("Preview Worker runtime completes Google OAuth and logout with order writes
   };
 
   try {
-    const started = await worker.fetch(new Request(ORIGIN + "/auth/google/start"), env);
+    const started = await worker.fetch(new Request(ORIGIN + "/auth/google/start", { headers: { "cf-connecting-ip": "203.0.113.11" } }), env);
     assert.equal(started.status, 302);
     const authorizationUrl = new URL(started.headers.get("location"));
     assert.equal(authorizationUrl.origin, "https://accounts.google.com");
