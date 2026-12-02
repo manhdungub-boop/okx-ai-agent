@@ -13,8 +13,34 @@ async function readJson(response) {
     const n = Number(length);
     if (!Number.isSafeInteger(n) || n < 0 || n > MAX_RESPONSE_BYTES) fail("OKX_DEMO_ORDER_RESPONSE_TOO_LARGE");
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_DEMO_ORDER_RESPONSE_TOO_LARGE");
+  const reader = response.body?.getReader?.();
+  if (!reader) fail("OKX_DEMO_ORDER_RESPONSE_INVALID");
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) fail("OKX_DEMO_ORDER_RESPONSE_INVALID");
+      if (value.byteLength > MAX_RESPONSE_BYTES - totalBytes) {
+        try { await reader.cancel(); } catch {}
+        fail("OKX_DEMO_ORDER_RESPONSE_TOO_LARGE");
+      }
+      totalBytes += value.byteLength;
+      chunks.push(value);
+    }
+  } catch (error) {
+    try { await reader.cancel(); } catch {}
+    throw error;
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   try { return JSON.parse(new TextDecoder().decode(bytes)); }
   catch { fail("OKX_DEMO_ORDER_RESPONSE_INVALID"); }
 }
