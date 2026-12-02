@@ -302,3 +302,18 @@ test("Durable Object alarm freezes and retries a due intent using the real SQLit
   db.close();
  }
 });
+
+
+test("OAuth start admission is atomically capped at 20 per ten-minute window",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const now=1_800_000_000_000;
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(class {constructor(){}},class {constructor(){}});
+ const instance=new Rpc({storage:sqliteStorage(db)},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-oauth-admission"});
+ for(let index=0;index<20;index+=1){
+  assert.deepEqual(await instance.admitOAuthStart({now}),{allowed:true,retryAt:now+600000});
+ }
+ assert.deepEqual(await instance.admitOAuthStart({now}),{allowed:false,retryAt:now+600000});
+ assert.deepEqual(await instance.admitOAuthStart({now:now+600000}),{allowed:true,retryAt:now+1200000});
+ assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_start_admission").get().count,1);
+ db.close();
+});
