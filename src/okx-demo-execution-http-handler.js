@@ -45,7 +45,7 @@ function safeIntent(intent){
 
 /**
  * Same-origin, Google-OIDC-protected Preview API. This factory is inert
- * until explicitly enabled and is not wired into the current Worker entrypoint.
+ * until the Preview Worker enables both execution feature flags.
  * It intentionally exposes no Live, cancel, amend, transfer, or withdrawal route.
  */
 export function createOkxDemoExecutionHttpHandler({

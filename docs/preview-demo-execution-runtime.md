@@ -1,0 +1,41 @@
+# Preview Demo execution runtime — activation contract
+
+This document records the exact gates for the isolated Preview execution runtime. It is not permission to deploy or enable any flag.
+
+## Worker behavior
+
+- `OKX_DEMO_EXECUTION_ENABLED` must equal the string `true` before Worker `fetch` constructs the runtime. Otherwise every request receives 404.
+- The runtime independently requires `OKX_DEMO_ORDER_WRITES_ENABLED=true`. Missing configuration fails closed with a generic 503; no secret or internal error is returned.
+- The execution handler accepts only same-origin requests and Google reviewer Bearer ID tokens. The Durable Object independently verifies the ID token again before consuming approval.
+- The order signer is fixed to OKX Demo, fixed order endpoint, isolated margin, allowed SWAP instruments and attached TP/SL. There is no Live, withdrawal, transfer, cancel, or amend capability in the execution client.
+- Every proposal and submit/reconcile risk-state refresh first attempts bounded PnL history synchronization and a fresh account equity observation. The Risk Engine rejects incomplete, stale, or history-gap coverage.
+
+## Required isolated Preview configuration
+
+Worker variables:
+- `OKX_DEMO_MODE=demo`
+- `OKX_DEMO_EXECUTION_ENABLED=true` — leave unset/false until all gates pass.
+- `OKX_DEMO_ORDER_WRITES_ENABLED=true` — leave unset/false until all gates pass.
+- `OKX_DEMO_EXECUTION_SCOPE_ID` — stable non-secret account-scope identifier.
+- `GOOGLE_OAUTH_CLIENT_ID`
+- `GOOGLE_REVIEWER_SUBJECTS` — comma-separated, independently verified Google OIDC `sub` values.
+
+Cloudflare secrets (never commit or paste into chat):
+- `OKX_DEMO_API_KEY`
+- `OKX_DEMO_SECRET_KEY`
+- `OKX_DEMO_PASSPHRASE`
+
+Bindings:
+- `OKX_DEMO_EXECUTION_LEDGER` must bind only the isolated Preview SQLite Durable Object class.
+- The same `OKX_DEMO_EXECUTION_SCOPE_ID` and Google reviewer configuration must be present in the Durable Object environment.
+
+## Still required before activation
+
+1. Confirm Cloudflare Workers plan and current billable usage using read-only `billing:read`; prove the deployment remains within the intended free quota.
+2. Create a dedicated Google OAuth client for the isolated Preview hostname, implement and test the browser OAuth/PKCE session flow, and independently verify the intended reviewer `sub`. The current server verifier expects a Google ID token in the Authorization Bearer header; no browser login/session flow is yet provisioned.
+3. Install Preview-only OKX Demo credentials through Cloudflare's secret store. Never use Live credentials.
+4. Provision the isolated Preview Worker and SQLite Durable Object only after the cost gate passes.
+5. Run read-only account checks and full Demo lifecycle E2E: proposal, reviewer approval, exactly one submission, timeout/restart reconciliation, partial fills, TP/SL protection, position and PnL reconciliation, and freeze/recovery.
+6. Obtain independent code review and resolve all actionable findings.
+
+Until all six checks pass, keep both execution flags disabled. Do not merge, deploy, or send a Demo order.

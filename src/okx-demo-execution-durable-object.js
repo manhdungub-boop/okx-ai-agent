@@ -109,6 +109,9 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     async getLatestEquitySnapshotAt() { return this.ledger.getLatestEquitySnapshotAt(); }
     async getImportCheckpoint(streamKey) { return this.ledger.getImportCheckpoint(streamKey); }
     async getStrategyImportStreams() { return this.ledger.getStrategyImportStreams(); }
+    async beginIncrementalRefresh(streamKey,committedAt) { return this.ledger.beginIncrementalRefresh(streamKey,committedAt); }
+    async getIncrementalRefreshState(streamKey) { return this.ledger.getIncrementalRefreshState(streamKey); }
+    async commitIncrementalPnlRefreshPage(input) { return this.ledger.commitIncrementalPnlRefreshPage(input); }
     async getRiskMetrics(input) { return this.ledger.getRiskMetrics(input); }
     async getFreeze() { return this.ledger.getFreeze(); }
   };

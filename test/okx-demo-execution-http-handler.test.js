@@ -45,7 +45,7 @@ test("API is inert and returns 404 unless explicitly enabled",async()=>{
  assert.equal(calls.length,0);
 });
 
-test("requires Cloudflare Access authentication on every route",async()=>{
+test("requires an authenticated Google reviewer on every route",async()=>{
  const {handler,calls}=fixture({principal:null});
  const response=await handler(req("/api/demo/execution/health"));
  assert.equal(response.status,401);
@@ -82,7 +82,7 @@ test("returns only the durable intent view and its append-only events",async()=>
  assert.deepEqual(calls.slice(0,2),[["getIntent","intent-1"],["getEvents","intent-1"]]);
 });
 
-test("approval and rejection require exact human phrase and pass the original Access request",async()=>{
+test("approval and rejection require exact human phrase and pass the original authenticated request",async()=>{
  const {handler,calls}=fixture();
  const bad=await handler(req("/api/demo/execution/intents/intent-1/approve",{method:"POST",
   body:{fingerprint,confirmationPhrase:"APPROVE"}}));

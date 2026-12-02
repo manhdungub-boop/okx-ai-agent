@@ -113,12 +113,18 @@ export class OkxDemoExecutionLedger {
       "CREATE INDEX IF NOT EXISTS idx_okx_demo_strategy_risk_events_time ON okx_demo_strategy_risk_events(scope_id,event_type,occurred_at)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_update BEFORE UPDATE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_risk_events_no_delete BEFORE DELETE ON okx_demo_strategy_risk_events BEGIN SELECT RAISE(ABORT,'strategy risk ledger is append-only'); END",
-      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, pages_committed INTEGER NOT NULL DEFAULT 0, rows_committed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope_id,stream_key))",
+      "CREATE TABLE IF NOT EXISTS okx_demo_strategy_import_streams (scope_id TEXT NOT NULL, stream_key TEXT NOT NULL, cursor_bill_id TEXT, complete INTEGER NOT NULL CHECK(complete IN (0,1)), updated_at INTEGER NOT NULL, pages_committed INTEGER NOT NULL DEFAULT 0, rows_committed INTEGER NOT NULL DEFAULT 0, baseline_high_water_bill_id TEXT, PRIMARY KEY(scope_id,stream_key))",
       "CREATE TABLE IF NOT EXISTS okx_demo_strategy_equity_baseline (scope_id TEXT PRIMARY KEY, baseline_id TEXT NOT NULL UNIQUE, occurred_at INTEGER NOT NULL, equity_usdt REAL NOT NULL CHECK(equity_usdt>0), source TEXT NOT NULL CHECK(source='OKX_DEMO_PRIVATE_REST'), source_ref TEXT NOT NULL)",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_update BEFORE UPDATE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_strategy_equity_baseline_no_delete BEFORE DELETE ON okx_demo_strategy_equity_baseline BEGIN SELECT RAISE(ABORT,'strategy equity baseline is immutable'); END"
     ];
     for (const statement of schema) sql.exec(statement);
+    const importColumns=rows(sql.exec("PRAGMA table_info(okx_demo_strategy_import_streams)"));
+    if(!importColumns.some(column=>column.name==="baseline_high_water_bill_id")) sql.exec("ALTER TABLE okx_demo_strategy_import_streams ADD COLUMN baseline_high_water_bill_id TEXT");
+    sql.exec("CREATE TABLE IF NOT EXISTS okx_demo_incremental_refresh_state (scope_id TEXT NOT NULL,stream_key TEXT NOT NULL,last_successful_high_water_bill_id TEXT NOT NULL,target_high_water_bill_id TEXT,in_progress_after_bill_id TEXT,cycle_max_bill_id TEXT,status TEXT NOT NULL CHECK(status IN ('RUNNING','COMPLETE','HISTORY_GAP')),cycle_started_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,pages_committed INTEGER NOT NULL DEFAULT 0,rows_committed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope_id,stream_key))");
+    sql.exec("CREATE TABLE IF NOT EXISTS okx_demo_incremental_refresh_audit (audit_id INTEGER PRIMARY KEY AUTOINCREMENT,scope_id TEXT NOT NULL,stream_key TEXT NOT NULL,cursor_bill_id TEXT,target_high_water_bill_id TEXT NOT NULL,status TEXT NOT NULL,committed_at INTEGER NOT NULL,page_rows INTEGER NOT NULL,pages_committed INTEGER NOT NULL,rows_committed INTEGER NOT NULL)");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS okx_demo_incremental_refresh_audit_no_update BEFORE UPDATE ON okx_demo_incremental_refresh_audit BEGIN SELECT RAISE(ABORT,'incremental refresh audit is append-only'); END");
+    sql.exec("CREATE TRIGGER IF NOT EXISTS okx_demo_incremental_refresh_audit_no_delete BEFORE DELETE ON okx_demo_incremental_refresh_audit BEGIN SELECT RAISE(ABORT,'incremental refresh audit is append-only'); END");
     // Upgrade legacy frozen scopes conservatively: preserve an owner for each
     // unresolved intent until a fresh read-only reconciliation proves it safe.
     sql.exec("INSERT OR IGNORE INTO okx_demo_execution_freeze_owners(scope_id,intent_id,reason,created_at) SELECT i.scope_id,i.intent_id,'LEGACY_SCOPE_FREEZE',COALESCE(i.last_reconciled_at,i.created_at) FROM okx_demo_execution_intents i JOIN okx_demo_execution_freeze f ON f.scope_id=i.scope_id WHERE i.scope_id=? AND f.frozen=1 AND i.submission_claimed_at IS NOT NULL AND i.state IN (?,?,?,?,?,?,?,?,?)",
@@ -601,12 +607,12 @@ export class OkxDemoExecutionLedger {
    * their rows commit atomically; Risk Engine refuses metrics until all four
    * OKX Demo fills/funding streams have completed their initial bounded scan.
    */
-  commitRealizedPnlImportPage({streamKey,events,cursorBillId,complete,committedAt}={}) {
+  commitRealizedPnlImportPage({streamKey,events,cursorBillId,complete,committedAt,baselineHighWaterBillId}={}) {
     const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
     if(!match||!Array.isArray(events)||events.length>100||!integer(committedAt)||
       typeof complete!=="boolean"||
       (cursorBillId!==null&&cursorBillId!==undefined&&(typeof cursorBillId!=="string"||!/^\d{1,24}$/.test(cursorBillId)))||
-      (events.length>0&&!cursorBillId)) fail("INVALID_STRATEGY_IMPORT_PAGE");
+      (events.length>0&&!cursorBillId)||(baselineHighWaterBillId!==undefined&&(typeof baselineHighWaterBillId!=="string"||!/^\d{1,24}$/.test(baselineHighWaterBillId)))) fail("INVALID_STRATEGY_IMPORT_PAGE");
     const kind=match[1],instrumentId=match[2]+"-USDT-SWAP";
     const normalized=events.map(event=>{
       if(!event||event.source!==(kind==="fills"?"okx_demo_fills":"okx_demo_funding")||
@@ -622,6 +628,8 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const prior=rows(sql.exec("SELECT * FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(prior?.complete===1) fail("STRATEGY_IMPORT_STREAM_ALREADY_COMPLETE");
+      if(prior?.baseline_high_water_bill_id&&baselineHighWaterBillId!==undefined&&prior.baseline_high_water_bill_id!==baselineHighWaterBillId) fail("STRATEGY_IMPORT_BASELINE_HIGH_WATER_IMMUTABLE");
+
       if(prior?.cursor_bill_id&&cursorBillId&&BigInt(cursorBillId)>=BigInt(prior.cursor_bill_id)) fail("STRATEGY_IMPORT_CURSOR_NOT_ADVANCING");
       if(prior?.cursor_bill_id&&cursorBillId===null&&!complete) fail("STRATEGY_IMPORT_CURSOR_REQUIRED");
       let appended=0,duplicates=0;
@@ -640,8 +648,8 @@ export class OkxDemoExecutionLedger {
       const effectiveCursorBillId=cursorBillId??prior?.cursor_bill_id??null;
       const pagesCommitted=(prior?.pages_committed??0)+1;
       const rowsCommitted=(prior?.rows_committed??0)+appended;
-      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed) VALUES(?,?,?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed",
-        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted);
+      sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed,baseline_high_water_bill_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed,baseline_high_water_bill_id=COALESCE(okx_demo_strategy_import_streams.baseline_high_water_bill_id,excluded.baseline_high_water_bill_id)",
+        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted,baselineHighWaterBillId??prior?.baseline_high_water_bill_id??null);
       return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:effectiveCursorBillId,pagesCommitted,rowsCommitted});
     });
   }
@@ -682,8 +690,8 @@ export class OkxDemoExecutionLedger {
 
   getImportCheckpoint(streamKey) {
     if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) fail("INVALID_STRATEGY_IMPORT_STREAM_KEY");
-    const row=rows(this.ctx.storage.sql.exec("SELECT cursor_bill_id,complete,pages_committed,rows_committed FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
-    return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}):null;
+    const row=rows(this.ctx.storage.sql.exec("SELECT cursor_bill_id,complete,pages_committed,rows_committed,baseline_high_water_bill_id FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+    return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed,baselineHighWaterBillId:row.baseline_high_water_bill_id??null}):null;
   }
 
   getLatestEquitySnapshotAt() {
@@ -701,25 +709,123 @@ export class OkxDemoExecutionLedger {
       .map(row=>Object.freeze({streamKey:row.stream_key,cursorBillId:row.cursor_bill_id,complete:row.complete===1,updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed}));
   }
 
-  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000}={}) {
-    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1) fail("INVALID_STRATEGY_RISK_WINDOW");
+
+  getIncrementalRefreshState(streamKey) {
+    if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)) fail("INVALID_INCREMENTAL_STREAM_KEY");
+    const row=rows(this.ctx.storage.sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+    return row?Object.freeze({streamKey:row.stream_key,lastSuccessfulHighWaterBillId:row.last_successful_high_water_bill_id,
+      targetHighWaterBillId:row.target_high_water_bill_id,inProgressAfterBillId:row.in_progress_after_bill_id,
+      cycleMaxBillId:row.cycle_max_bill_id,status:row.status,cycleStartedAt:row.cycle_started_at,
+      updatedAt:row.updated_at,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed,baselineHighWaterBillId:row.baseline_high_water_bill_id??null}):null;
+  }
+
+  beginIncrementalRefresh(streamKey,committedAt=this.clock()) {
+    if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||!integer(committedAt)) fail("INVALID_INCREMENTAL_REFRESH_START");
+    return this.#tx(sql=>{
+      const prior=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+      if(prior?.status==="HISTORY_GAP") fail("INCREMENTAL_HISTORY_GAP_REQUIRES_OPERATOR_RECOVERY");
+      if(prior?.status==="RUNNING") return this.getIncrementalRefreshState(streamKey);
+      const checkpoint=this.getImportCheckpoint(streamKey);
+      if(!checkpoint?.complete) fail("INCREMENTAL_BASELINE_INCOMPLETE");
+      const baseline=prior?.last_successful_high_water_bill_id??checkpoint.baselineHighWaterBillId;
+      if(typeof baseline!=="string"||!/^\d{1,24}$/.test(baseline)) fail("INCREMENTAL_BASELINE_HIGH_WATER_MISSING");
+      sql.exec("INSERT INTO okx_demo_incremental_refresh_state(scope_id,stream_key,last_successful_high_water_bill_id,target_high_water_bill_id,in_progress_after_bill_id,cycle_max_bill_id,status,cycle_started_at,updated_at,pages_committed,rows_committed) VALUES(?,?,?,?,NULL,NULL,'RUNNING',?,?,0,0) ON CONFLICT(scope_id,stream_key) DO UPDATE SET target_high_water_bill_id=excluded.target_high_water_bill_id,in_progress_after_bill_id=NULL,cycle_max_bill_id=NULL,status='RUNNING',cycle_started_at=excluded.cycle_started_at,updated_at=excluded.updated_at,pages_committed=0,rows_committed=0",
+        this.scopeId,streamKey,prior?.last_successful_high_water_bill_id??baseline,baseline,committedAt,committedAt);
+      return this.getIncrementalRefreshState(streamKey);
+    });
+  }
+
+  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt}={}) {
+    if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||
+      !Array.isArray(records)||!Array.isArray(events)||!["RUNNING","COMPLETE","HISTORY_GAP"].includes(status)||!integer(committedAt))
+      fail("INVALID_INCREMENTAL_PNL_PAGE");
+    const state=this.getIncrementalRefreshState(streamKey);
+    if(!state||state.status!=="RUNNING"||!state.targetHighWaterBillId) fail("INCREMENTAL_REFRESH_NOT_RUNNING");
+    const ids=records.map(row=>row?.billId);let priorId;const seen=new Set();
+    for(const id of ids){
+      if(typeof id!=="string"||!/^\d{1,24}$/.test(id)||seen.has(id)) fail("INCREMENTAL_PAGE_INVALID_BILL_ID");
+      const value=BigInt(id);
+      if(priorId!==undefined&&value>=priorId) fail("INCREMENTAL_PAGE_ORDER_INVALID");
+      if(state.inProgressAfterBillId!==null&&state.inProgressAfterBillId!==undefined&&value>=BigInt(state.inProgressAfterBillId)) fail("INCREMENTAL_CURSOR_NOT_ADVANCING");
+      seen.add(id);priorId=value;
+    }
+    const oldest=ids.at(-1)??state.inProgressAfterBillId??null;
+    if(ids.length&&cursorBillId!==oldest) fail("INCREMENTAL_CURSOR_MUST_MATCH_OLDEST_ROW");
+    if(!ids.length&&status==="RUNNING") fail("INCREMENTAL_EMPTY_PAGE_CANNOT_RUN");
+    const match=streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
+    const kind=match[1],instrument=match[2]+"-USDT-SWAP",source="okx_demo_"+kind,pageIds=new Set(ids);
+    for(const row of records){
+      if(!row||row.instType!=="SWAP"||row.instId!==instrument) fail("INCREMENTAL_PNL_RECORD_STREAM_MISMATCH");
+      if(kind==="funding"&&(row.type!=="8"||row.ccy!=="USDT")) fail("INCREMENTAL_FUNDING_RECORD_INVALID");
+    }
+    const expected=records.filter(row=>kind!=="funding"||["173","174"].includes(row.subType)).map(row=>row.billId);
+    const actual=new Set();
+    for(const event of events){
+      const billId=typeof event?.sourceRef==="string"&&event.sourceRef.startsWith(instrument+":")?event.sourceRef.slice(instrument.length+1):"";
+      if(event?.source!==source||event.details?.instrumentId!==instrument||!pageIds.has(billId)||
+        event.eventId!==source+":"+instrument+":"+billId||(kind==="funding"&&!["173","174"].includes(event.details?.subtype))||actual.has(billId))
+        fail("INCREMENTAL_PNL_EVENT_STREAM_MISMATCH");
+      actual.add(billId);
+    }
+    if(actual.size!==expected.length||expected.some(id=>!actual.has(id))) fail("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
+    const reached=ids.includes(state.targetHighWaterBillId);
+    if(status==="COMPLETE"&&!reached) fail("INCREMENTAL_TARGET_NOT_REACHED");
+    if(status==="RUNNING"&&reached) fail("INCREMENTAL_TARGET_REACHED_STATUS_MISMATCH");
+    return this.#tx(sql=>{
+      const current=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
+      if(!current||current.status!=="RUNNING"||current.target_high_water_bill_id!==state.targetHighWaterBillId||
+        current.in_progress_after_bill_id!==state.inProgressAfterBillId) fail("INCREMENTAL_REFRESH_STATE_CHANGED");
+      let appended=0,duplicates=0;
+      for(const event of events){
+        const details=JSON.stringify(event.details);
+        if(!text(event.eventId)||!integer(event.occurredAt)||event.occurredAt>committedAt||
+          typeof event.pnlUsdt!=="number"||!Number.isFinite(event.pnlUsdt)||new TextEncoder().encode(details).byteLength>8192)
+          fail("INVALID_INCREMENTAL_PNL_EVENT");
+        const existing=rows(sql.exec("SELECT event_id,occurred_at,pnl_usdt,details_json FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl' AND source=? AND source_ref=?",this.scopeId,event.source,event.sourceRef))[0];
+        if(existing){
+          if(existing.event_id!==event.eventId||existing.occurred_at!==event.occurredAt||existing.pnl_usdt!==event.pnlUsdt||existing.details_json!==details) fail("STRATEGY_IMPORT_EVENT_COLLISION");
+          duplicates++;continue;
+        }
+        sql.exec("INSERT INTO okx_demo_strategy_risk_events(event_id,scope_id,event_type,occurred_at,pnl_usdt,equity_usdt,source,source_ref,details_json) VALUES(?,?,'realized_pnl',?,?,NULL,?,?,?)",
+          event.eventId,this.scopeId,event.occurredAt,event.pnlUsdt,event.source,event.sourceRef,details);
+        appended++;
+      }
+      const pages=current.pages_committed+1,rowsCommitted=current.rows_committed+records.length;
+      const cycleMax=current.cycle_max_bill_id??ids[0]??state.targetHighWaterBillId;
+      const lastSuccessful=status==="COMPLETE"?cycleMax:current.last_successful_high_water_bill_id;
+      sql.exec("UPDATE okx_demo_incremental_refresh_state SET last_successful_high_water_bill_id=?,in_progress_after_bill_id=?,cycle_max_bill_id=?,status=?,updated_at=?,pages_committed=?,rows_committed=? WHERE scope_id=? AND stream_key=?",
+        lastSuccessful,status==="COMPLETE"?null:oldest,cycleMax,status,committedAt,pages,rowsCommitted,this.scopeId,streamKey);
+      sql.exec("INSERT INTO okx_demo_incremental_refresh_audit(scope_id,stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed) VALUES(?,?,?,?,?,?,?,?,?)",
+        this.scopeId,streamKey,oldest,state.targetHighWaterBillId,status,committedAt,records.length,pages,rowsCommitted);
+      if(status==="COMPLETE") sql.exec("UPDATE okx_demo_strategy_import_streams SET updated_at=? WHERE scope_id=? AND stream_key=?",committedAt,this.scopeId,streamKey);
+      return Object.freeze({streamKey,status,pagesCommitted:pages,rowsCommitted,appended,duplicates,cursorBillId:oldest});
+    });
+  }
+
+  getRiskMetrics({now=this.clock(),maxSnapshotAgeMs=30000,maxPnlAgeMs=300000,dayStart,weekStart,initialEquityUsdt}={}) {
+    if(!integer(now)||!Number.isSafeInteger(maxSnapshotAgeMs)||maxSnapshotAgeMs<0||!Number.isSafeInteger(maxPnlAgeMs)||maxPnlAgeMs<1||(dayStart!==undefined&&(!Number.isSafeInteger(dayStart)||dayStart<0))||(weekStart!==undefined&&(!Number.isSafeInteger(weekStart)||weekStart<0))||(initialEquityUsdt!==undefined&&!positive(initialEquityUsdt))) fail("INVALID_STRATEGY_RISK_WINDOW");
     const required=["okx_demo_fills:BTC-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"];
     const streams=this.getStrategyImportStreams();
     if(!required.every(key=>streams.some(item=>item.streamKey===key&&item.complete&&item.updatedAt<=now))) fail("STRATEGY_PNL_IMPORT_INCOMPLETE");
     if(!required.every(key=>{const item=streams.find(stream=>stream.streamKey===key);return Number.isSafeInteger(item?.updatedAt)&&now-item.updatedAt<=maxPnlAgeMs;})) fail("STRATEGY_PNL_IMPORT_STALE");
+    const refreshes=required.map(key=>this.getIncrementalRefreshState(key));
+    if(!refreshes.every(item=>item?.status==="COMPLETE"&&Number.isSafeInteger(item.updatedAt)&&item.updatedAt<=now)) fail("STRATEGY_PNL_INCREMENTAL_INCOMPLETE");
+    if(!refreshes.every(item=>now-item.updatedAt<=maxPnlAgeMs)) fail("STRATEGY_PNL_INCREMENTAL_STALE");
     const sql=this.ctx.storage.sql;
     const baseline=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_equity_baseline WHERE scope_id=?",this.scopeId))[0];
     if(!baseline) fail("STRATEGY_EQUITY_BASELINE_REQUIRED");
+    if(initialEquityUsdt!==undefined&&initialEquityUsdt!==baseline.equity_usdt) fail("STRATEGY_RISK_POLICY_MISMATCH");
+    if((dayStart===undefined)!==(weekStart===undefined)) fail("STRATEGY_RISK_POLICY_MISMATCH");
     const latest=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",this.scopeId))[0];
     if(!latest) fail("EQUITY_SNAPSHOT_REQUIRED");
     if(latest.occurred_at<baseline.occurred_at) fail("EQUITY_SNAPSHOT_BEFORE_BASELINE");
     if(latest.occurred_at>now||now-latest.occurred_at>maxSnapshotAgeMs) fail("EQUITY_SNAPSHOT_STALE");
     // Fixed UTC+7 accounting calendar (Asia/Ho_Chi_Minh): midnight local and Monday week start.
-    const offset=7*60*60*1000,localNow=now+offset,dayStart=Math.floor(localNow/86400000)*86400000-offset;
-    const weekday=new Date(localNow).getUTCDay(),daysSinceMonday=(weekday+6)%7;
-    const weekStart=dayStart-daysSinceMonday*86400000;
+    let effectiveDayStart=dayStart,effectiveWeekStart=weekStart;
+    if(effectiveDayStart===undefined){const offset=7*60*60*1000,localNow=now+offset;effectiveDayStart=Math.floor(localNow/86400000)*86400000-offset;const weekday=new Date(localNow).getUTCDay(),daysSinceMonday=(weekday+6)%7;effectiveWeekStart=effectiveDayStart-daysSinceMonday*86400000;}
+    if(effectiveDayStart>now||effectiveWeekStart>effectiveDayStart) fail("STRATEGY_RISK_POLICY_MISMATCH");
     const pnl=rows(sql.exec("SELECT COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS daily_loss,COALESCE(SUM(CASE WHEN occurred_at>=? AND occurred_at<=? AND pnl_usdt<0 THEN -pnl_usdt ELSE 0 END),0) AS weekly_loss FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='realized_pnl'",
-      dayStart,now,weekStart,now,this.scopeId))[0];
+      effectiveDayStart,now,effectiveWeekStart,now,this.scopeId))[0];
     const snapshots=rows(sql.exec("SELECT occurred_at,equity_usdt FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' AND occurred_at>=? AND occurred_at<=? ORDER BY occurred_at,event_id",this.scopeId,baseline.occurred_at,now));
     if(!snapshots.length) fail("EQUITY_SNAPSHOT_REQUIRED");
     let peak=baseline.equity_usdt,maxDrawdown=0;

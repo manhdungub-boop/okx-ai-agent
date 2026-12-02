@@ -130,6 +130,18 @@ test("Worker exposes no public HTTP API", async () => {
   assert.equal(await response.text(), "Not Found");
 });
 
+test("Worker keeps execution HTTP closed without the explicit Preview flag",async()=>{
+ const response=await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"),{OKX_DEMO_EXECUTION_ENABLED:"false"});
+ assert.equal(response.status,404);
+ assert.equal(await response.text(),"Not Found");
+});
+
+test("Worker returns a generic unavailable response when explicitly enabled but not fully configured",async()=>{
+ const response=await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"),{OKX_DEMO_EXECUTION_ENABLED:"true"});
+ assert.equal(response.status,503);
+ assert.deepEqual(await response.json(),{error:"DEMO_EXECUTION_UNAVAILABLE"});
+});
+
 test("Worker module exports the Durable Object class for its dedicated binding", () => {
   assert.equal(typeof OkxDemoSnapshotLedger, "function");
 });

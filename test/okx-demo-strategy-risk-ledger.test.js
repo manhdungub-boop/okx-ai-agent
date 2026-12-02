@@ -22,6 +22,13 @@ function makeLedger(){
  return {ledger,db};
 }
 
+function seedCompletedIncrementalRefreshes(db,now){
+ for(const streamKey of streams){
+  db.prepare("INSERT INTO okx_demo_incremental_refresh_state(scope_id,stream_key,last_successful_high_water_bill_id,target_high_water_bill_id,in_progress_after_bill_id,cycle_max_bill_id,status,cycle_started_at,updated_at,pages_committed,rows_committed) VALUES(?,?,?,?,NULL,?,'COMPLETE',?,?,1,1)")
+   .run("demo-risk-test",streamKey,"100","100","100",now,now);
+ }
+}
+
 function appendEquity(ledger,{eventId,occurredAt,equityUsdt,sourceRef}){
  return ledger.appendEquitySnapshot({eventId,occurredAt,equityUsdt,sourceRef,details:{
   currency:"USDT",accountSnapshotTimestamp:occurredAt-1,observedAt:occurredAt,
@@ -74,6 +81,7 @@ test("append-only Demo strategy ledger computes VN daily/weekly realized loss an
   for(const streamKey of [streams[1],streams[3]]){
    ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
   }
+  seedCompletedIncrementalRefreshes(db,now);
   const metrics=ledger.getRiskMetrics({now});
   assert.equal(metrics.dailyRealizedLossUsdt,8);
   assert.equal(metrics.weeklyRealizedLossUsdt,8);
@@ -148,6 +156,7 @@ test("existing bounded Demo history importer writes all four streams into the Du
   assert.equal(result.streams.reduce((sum,item)=>sum+item.rowsCommitted,0),4);
   ledger.recordInitialEquityBaseline({baselineId:"import-baseline",occurredAt:now-3000,equityUsdt:50,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"import-equity",occurredAt:now,equityUsdt:50,sourceRef:"account:current"});
+   seedCompletedIncrementalRefreshes(db,now);
   const metrics=ledger.getRiskMetrics({now});
   const imported=ledger.getStrategyImportStreams();
   assert.equal(imported.length,4);
@@ -163,6 +172,7 @@ test("drawdown metrics require an explicit immutable private-account equity base
  try{
   const now=NOW;
   for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
+  seedCompletedIncrementalRefreshes(db,now);
   appendEquity(ledger,{eventId:"equity-current",occurredAt:now,equityUsdt:45,sourceRef:"account:current"});
   assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_EQUITY_BASELINE_REQUIRED/);
   ledger.recordInitialEquityBaseline({baselineId:"baseline-50",occurredAt:now-1000,equityUsdt:50,sourceRef:"account:baseline"});
@@ -180,6 +190,7 @@ test("strategy equity snapshots must be fresh and positive",()=>{
   ledger.recordInitialEquityBaseline({baselineId:"baseline-stale",occurredAt:now-120000,equityUsdt:100,sourceRef:"account:baseline"});
   appendEquity(ledger,{eventId:"equity-old",occurredAt:now-60000,equityUsdt:100,sourceRef:"account:old"});
   for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now});
+  seedCompletedIncrementalRefreshes(db,now);
   assert.throws(()=>ledger.getRiskMetrics({now,maxSnapshotAgeMs:1000}),/EQUITY_SNAPSHOT_STALE/);
  }finally{db.close();}
 });
@@ -194,5 +205,36 @@ test("strategy risk metrics fail closed when completed PnL history is stale",()=
   for(const streamKey of streams) ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:staleAt});
   assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:300000}),/STRATEGY_PNL_IMPORT_STALE/);
   assert.throws(()=>ledger.getRiskMetrics({now,maxPnlAgeMs:0}),/INVALID_STRATEGY_RISK_WINDOW/);
+ }finally{db.close();}
+});
+
+
+test("runtime risk metrics require a complete fresh incremental PnL cycle for every stream",async()=>{
+ const {ledger,db}=makeLedger();
+ try{
+  const now=NOW;
+  ledger.recordInitialEquityBaseline({baselineId:"incremental-baseline",occurredAt:now-2000,equityUsdt:100,sourceRef:"account:baseline"});
+  appendEquity(ledger,{eventId:"incremental-equity",occurredAt:now,equityUsdt:100,sourceRef:"account:current"});
+  for(const streamKey of streams){
+   ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:null,complete:true,committedAt:now,baselineHighWaterBillId:"100"});
+  }
+  assert.throws(()=>ledger.getRiskMetrics({now}),/STRATEGY_PNL_INCREMENTAL_INCOMPLETE/);
+  const envelope=data=>({source:"OKX_DEMO_PRIVATE_REST",mode:"demo",readOnly:true,data});
+  const accountClient={
+   async getFillsHistory({instId}){
+    return envelope([{instType:"SWAP",instId,billId:"100",tradeId:"trade-"+instId,feeCcy:"USDT",posSide:"net",subType:"1",fillPnl:"-1",fee:"-0.1",fillTime:String(now-1000)}]);
+   },
+   async getFundingBillsHistory({instId}){
+    return envelope([{instType:"SWAP",instId,billId:"100",type:"8",ccy:"USDT",mgnMode:"isolated",subType:"1",balChg:"0",pnl:"0",ts:String(now-900)}]);
+   }
+  };
+  const result=await (await import("../src/okx-demo-history-importer.js")).syncOkxDemoPnlHistoryIncremental({
+   mode:"demo",accountClient,ledger,clock:()=>now,limit:100,maxPagesPerStream:2
+  });
+  assert.equal(result.complete,true);
+  assert.equal(result.streams.length,4);
+  assert.equal(result.streams.every(item=>item.status==="COMPLETE"),true);
+  assert.equal(ledger.getRiskMetrics({now}).dailyRealizedLossUsdt,2.2);
+  assert.equal(ledger.getRiskMetrics({now}).weeklyRealizedLossUsdt,2.2);
  }finally{db.close();}
 });
