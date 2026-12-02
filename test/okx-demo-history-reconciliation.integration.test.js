@@ -50,7 +50,7 @@ test("Demo fills and funding reconcile against persisted position history withou
   try {
     const pnlImport = await syncOkxDemoPnlHistory({
       mode: "demo", accountClient, ledger, limit: 10,
-      maxPagesPerStream: 2, clock: () => 1800000000000
+      maxPagesPerStream: 2, instruments: ["BTC-USDT-SWAP"], clock: () => 1800000000000
     });
     assert.equal(pnlImport.complete, true);
 
