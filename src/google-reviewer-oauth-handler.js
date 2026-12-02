@@ -195,7 +195,7 @@ export function createGoogleReviewerOAuthHandler({
   }
 
   async function callback(request) {
-    if (!origin || typeof clientId !== "string" || !clientId.trim() || clientId.length > 512 ||
+    if (!origin || !validClientId(clientId) ||
         typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
     const url = new URL(request.url);
