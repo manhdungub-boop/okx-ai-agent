@@ -9,7 +9,7 @@ export async function runOkxDemoExecutionMonitor({
  mode,ledger,reconciler,clock=()=>Date.now(),batchSize=5,submissionTimeoutMs=15000
 }={}){
  if(mode!=="demo")fail("DEMO_MODE_REQUIRED");
- if(!ledger||typeof ledger.listReconciliationCandidates!=="function"||
+ if(!ledger||typeof ledger.listReconciliationCandidates!=="function"||typeof ledger.freezeScope!=="function"||
     !reconciler||typeof reconciler.reconcileIntent!=="function"||
     typeof clock!=="function"||!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>10||
     !Number.isSafeInteger(submissionTimeoutMs)||submissionTimeoutMs<1000) {
@@ -29,6 +29,13 @@ export async function runOkxDemoExecutionMonitor({
    results.push(await reconciler.reconcileIntent(candidate.intentId));
   } catch(error) {
    failures.push({intentId:candidate.intentId,error});
+   // Freeze this intent before attempting the next candidate. Waiting until
+   // the batch ends leaves a window in which another request could enter.
+   try {
+    await ledger.freezeScope({intentId:candidate.intentId,reason:"RECONCILIATION_FAILED",now:clock()});
+   } catch(freezeError) {
+    failures.push({intentId:candidate.intentId,error:freezeError});
+   }
    results.push({status:"ATTENTION_REQUIRED",reason:"RECONCILIATION_FAILED",intentId:candidate.intentId});
   }
  }
