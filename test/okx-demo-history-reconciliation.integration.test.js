@@ -35,11 +35,13 @@ test("Demo fills and funding reconcile against persisted position history withou
   const accountClient = {
     async getFillsHistory({ instId, limit, after }) {
       calls.push({ endpoint: "fills", instId, limit, after });
-      return envelope(instId === "BTC-USDT-SWAP" && after === undefined ? [fill] : []);
+      if (after !== undefined) return envelope([]);
+      return envelope([instId === "BTC-USDT-SWAP" ? fill : { ...fill, instId, billId: "7001", tradeId: "trade-7001" }]);
     },
     async getFundingBillsHistory({ instId, limit, after }) {
       calls.push({ endpoint: "funding", instId, limit, after });
-      return envelope(instId === "BTC-USDT-SWAP" && after === undefined ? [funding] : []);
+      if (after !== undefined) return envelope([]);
+      return envelope([instId === "BTC-USDT-SWAP" ? funding : { ...funding, instId, billId: "6001" }]);
     },
     async getPositionsHistory({ instId, limit, after }) {
       calls.push({ endpoint: "positions", instId, limit, after });
@@ -74,7 +76,7 @@ test("Demo fills and funding reconcile against persisted position history withou
     assert.equal(report.instruments[0].importedFillUsdt, 1.4);
     assert.equal(report.instruments[0].importedFundingUsdt, -0.05);
     assert.ok(Math.abs(report.instruments[0].differenceUsdt) < 1e-12);
-    assert.equal(ledger.getEvents({ eventType: "realized_pnl" }).length, 2);
+    assert.equal(ledger.getEvents({ eventType: "realized_pnl" }).length, 4);
     assert.equal(ledger.getPaperPortfolio, undefined);
     assert.equal(calls.every(call => call.limit === 10), true);
     assert.equal(calls.some(call => call.after !== undefined), false);
