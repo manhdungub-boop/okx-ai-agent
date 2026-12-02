@@ -109,6 +109,7 @@ export class OkxDemoExecutionLedger {
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_update BEFORE UPDATE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TRIGGER IF NOT EXISTS okx_demo_execution_events_no_delete BEFORE DELETE ON okx_demo_execution_events BEGIN SELECT RAISE(ABORT,'execution events are append-only'); END",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze (scope_id TEXT PRIMARY KEY, frozen INTEGER NOT NULL CHECK(frozen IN (0,1)), reason TEXT, updated_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS okx_demo_execution_freeze_intents (scope_id TEXT NOT NULL, intent_id TEXT NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(scope_id,intent_id))",
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_scope_state (scope_id TEXT PRIMARY KEY, position_snapshot_watermark INTEGER NOT NULL DEFAULT 0)"
     ];
     for (const statement of schema) sql.exec(statement);
@@ -165,6 +166,8 @@ export class OkxDemoExecutionLedger {
           STATES.UNKNOWN,now,item.intent_id,STATES.SUBMITTING);
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
           this.scopeId,"SUBMISSION_RECOVERED_AS_UNKNOWN",now);
+        sql.exec("INSERT INTO okx_demo_execution_freeze_intents(scope_id,intent_id,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(scope_id,intent_id) DO UPDATE SET reason=excluded.reason,created_at=excluded.created_at",
+          this.scopeId,item.intent_id,"SUBMISSION_RECOVERED_AS_UNKNOWN",now);
         this.#event(sql,{intentId:item.intent_id,type:"SUBMISSION_RECOVERED_AS_UNKNOWN",now,
           actor:"durable-restart-recovery",fingerprint:item.fingerprint,
           details:{reason:"post_started_submission_outcome_not_persisted_no_retry"}});
@@ -449,6 +452,8 @@ export class OkxDemoExecutionLedger {
       if (outcome === "UNKNOWN") {
         sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
           this.scopeId,"SUBMISSION_OUTCOME_UNKNOWN",now);
+        sql.exec("INSERT INTO okx_demo_execution_freeze_intents(scope_id,intent_id,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(scope_id,intent_id) DO UPDATE SET reason=excluded.reason,created_at=excluded.created_at",
+          this.scopeId,intentId,"SUBMISSION_OUTCOME_UNKNOWN",now);
       }
       return Object.freeze({intentId,state:outcome,scopeFrozen:this.#frozen(sql)?.frozen===1});
     });
@@ -577,16 +582,22 @@ export class OkxDemoExecutionLedger {
           positionNotionalUsdt:positionNotional,reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,positionReconciled:observation.positionReconciled,
           protectionVerified:observation.protectionVerified}});
       if (safeToUnfreeze) {
+        // A successful, verified reconciliation resolves only this intent's
+        // freeze obligation. Other failed intents keep the account frozen.
+        sql.exec("DELETE FROM okx_demo_execution_freeze_intents WHERE scope_id=? AND intent_id=?",this.scopeId,intentId);
         const remaining = rows(sql.exec(
           "SELECT intent_id,state FROM okx_demo_execution_intents WHERE scope_id=? AND intent_id<>? AND (state IN (?,?,?,?,?,?,?,?) OR reserved_notional_usdt>0)",
           this.scopeId,intentId,STATES.AWAITING_APPROVAL,STATES.APPROVED,STATES.SUBMITTING,STATES.UNKNOWN,
           STATES.ACKNOWLEDGED,STATES.PARTIALLY_FILLED,STATES.PARTIALLY_FILLED_UNPROTECTED,STATES.PROTECTION_FAILED
         ));
-        if (remaining.length === 0) {
+        const unresolvedFreezes=rows(sql.exec(
+          "SELECT intent_id FROM okx_demo_execution_freeze_intents WHERE scope_id=? LIMIT 1",this.scopeId
+        ));
+        if (remaining.length === 0 && unresolvedFreezes.length === 0) {
           sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,0,NULL,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=0,reason=NULL,updated_at=excluded.updated_at",
             this.scopeId,now);
-          // Once the freeze is cleared, a flat terminal intent no longer needs
-          // a retry alarm; otherwise its stale deadline can wake the DO forever.
+          // A terminal flat intent may drop its alarm; an open position must
+          // keep its durable monitor deadline even when TP/SL is verified.
           sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=NULL WHERE intent_id=? AND reserved_notional_usdt=0 AND position_monitoring=0",intentId);
         }
       }
@@ -629,6 +640,8 @@ export class OkxDemoExecutionLedger {
       if (!row) fail("INTENT_NOT_FOUND");
       sql.exec("INSERT INTO okx_demo_execution_freeze(scope_id,frozen,reason,updated_at) VALUES(?,1,?,?) ON CONFLICT(scope_id) DO UPDATE SET frozen=1,reason=excluded.reason,updated_at=excluded.updated_at",
         this.scopeId,reason,now);
+      sql.exec("INSERT INTO okx_demo_execution_freeze_intents(scope_id,intent_id,reason,created_at) VALUES(?,?,?,?) ON CONFLICT(scope_id,intent_id) DO UPDATE SET reason=excluded.reason,created_at=excluded.created_at",
+        this.scopeId,intentId,reason,now);
       sql.exec("UPDATE okx_demo_execution_intents SET next_reconcile_at=? WHERE intent_id=?",now+5000,intentId);
       this.#event(sql,{intentId,type:"SCOPE_FROZEN",now,actor:"execution-monitor",fingerprint:row.fingerprint,details:{reason}});
       return Object.freeze({frozen:true,reason});
