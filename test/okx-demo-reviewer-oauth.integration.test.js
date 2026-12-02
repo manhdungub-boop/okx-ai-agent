@@ -356,7 +356,7 @@ test("Preview Worker runtime completes Google OAuth and logout with execution di
     OKX_DEMO_MODE: "demo",
     OKX_DEMO_EXECUTION_ENABLED: "false",
     OKX_DEMO_ORDER_WRITES_ENABLED: "false",
-    OKX_DEMO_EXECUTION_SCOPE_ID: "preview-oauth-runtime-test",
+    OKX_DEMO_OAUTH_SCOPE_ID: "preview-google-reviewer-oauth",
     OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
     GOOGLE_OAUTH_CLIENT_ID: "preview-client-id.apps.googleusercontent.com",
     GOOGLE_OAUTH_CLIENT_SECRET: "preview-client-secret-not-real",
@@ -365,11 +365,11 @@ test("Preview Worker runtime completes Google OAuth and logout with execution di
   const durableObject = new Rpc({ storage: sqliteStorage(db) }, env);
   env.OKX_DEMO_EXECUTION_LEDGER = {
     idFromName(name) {
-      assert.equal(name, "okx-demo-execution-v1:preview-oauth-runtime-test");
-      return "preview-oauth-runtime-test-do";
+      assert.equal(name, "okx-demo-execution-v1:preview-google-reviewer-oauth");
+      return "preview-google-reviewer-oauth-do";
     },
     get(id) {
-      assert.equal(id, "preview-oauth-runtime-test-do");
+      assert.equal(id, "preview-google-reviewer-oauth-do");
       return durableObject;
     }
   };
