@@ -179,3 +179,32 @@ test("order submission remains blocked while the Demo order-write flag is false"
  assert.deepEqual(await payload(response),{error:"ORDER_WRITES_DISABLED"});
  assert.equal(calls.filter(x=>x[0]==="submit").length,0);
 });
+
+test("authenticated account endpoint returns only a read-only Demo snapshot",async()=>{
+ let reads=0;
+ const principal={subject:"cloudflare-access-owner",roles:["reviewer"],sessionSecret:SESSION_SECRET,csrfToken:CSRF,authMethod:"cloudflare_access"};
+ const {handler}=fixture({principal});
+ const handlerWithRead=createOkxDemoExecutionHttpHandler({
+  enabled:true,orderWritesEnabled:false,
+  coordinator:{propose:async()=>({}),approve:async()=>({}),reject:async()=>({}),submitApproved:async()=>({}),reconcile:async()=>({})},
+  ledger:{getIntent:async()=>null,getEvents:async()=>[]},
+  authenticateRequest:async()=>principal,
+  readAccount:async()=>{reads++;return {snapshotTimestamp:1800000000000,balance:[{ccy:"USDT"}],positions:[],accountConfig:{acctLv:"2",posMode:"net_mode"}};}
+ });
+ const response=await handlerWithRead(req("/api/demo/execution/account"));
+ assert.equal(response.status,200);
+ const body=await payload(response);
+ assert.equal(body.mode,"demo");
+ assert.equal(body.readOnly,true);
+ assert.deepEqual(body.account.positions,[]);
+ assert.equal(reads,1);
+ const unauthorized=createOkxDemoExecutionHttpHandler({
+  enabled:true,orderWritesEnabled:false,
+  coordinator:{propose:async()=>({}),approve:async()=>({}),reject:async()=>({}),submitApproved:async()=>({}),reconcile:async()=>({})},
+  ledger:{getIntent:async()=>null,getEvents:async()=>[]},
+  authenticateRequest:async()=>null,
+  readAccount:async()=>{reads++;return {};}
+ });
+ assert.equal((await unauthorized(req("/api/demo/execution/account"))).status,401);
+ assert.equal(reads,1);
+});
