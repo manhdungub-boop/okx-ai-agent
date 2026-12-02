@@ -47,6 +47,8 @@ export async function createOkxDemoExecutionRuntime({
  }
  if(typeof fetchImpl!=="function"||!cryptoProvider?.subtle||typeof clock!=="function")fail("PREVIEW_RUNTIME_PLATFORM_REQUIRED");
  const allowedSubjects=env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim());
+ const allowedEmails=text(env.GOOGLE_REVIEWER_EMAILS)
+  ?env.GOOGLE_REVIEWER_EMAILS.split(",").map(value=>value.trim().toLowerCase()):[];
  if(!allowedSubjects.length||allowedSubjects.some(value=>!value)||new Set(allowedSubjects).size!==allowedSubjects.length)fail("GOOGLE_REVIEWER_CONFIGURATION_INVALID");
  const ledger=getOkxDemoExecutionLedgerStub(env);
  let authenticateGoogle=async()=>null;
