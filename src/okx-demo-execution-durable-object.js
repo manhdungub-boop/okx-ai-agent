@@ -30,7 +30,10 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim()).filter(Boolean)
         : [];
       this.#allowedReviewerSubjects = new Set(allowedSubjects);
-      this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority });
+      this.ledger = new LedgerClass(ctx, {
+        scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority,
+        recoveryAccountScope: env?.OKX_DEMO_RECOVERY_ACCOUNT_SCOPE
+      });
     }
     async #scheduleAlarm() {
       if (typeof this.ledger.getNextReconciliationAt !== "function" ||
