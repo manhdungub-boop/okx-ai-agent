@@ -20,7 +20,7 @@ function fixture() {
   };
   const cryptoProvider = globalThis.crypto;
   const authority = Object.freeze({ trustedReviewerBoundary: true });
-  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000,approvalAuthority:authority});
+  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000,approvalAuthority:authority,recoveryAccountScope:"demo-account-scope-1"});
   return {db,ledger,authority,storage};
 }
 const now=1800000000000;
@@ -721,6 +721,13 @@ test("Durable Object history recovery rejects stale state, cross-scope attestati
   const principal={subject:"reviewer",roles:["reviewer"]};
   ledger.approveHistoryRecoveryTicket({...ticket,principal,
    confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvedAt:now+4});
+  clock=now+5;
+  assert.throws(()=>ledger.commitApprovedHistoryRecovery({authority,ticketId:ticket.ticketId,
+   payloadFingerprint:ticket.payloadFingerprint,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   principal,expectedState:state,records:[record],events:[event],
+   accountScope:"different-account-scope",evidenceSha256:"e".repeat(64),
+   attestationId:"wrong-scope-attestation-01",fromBillIdExclusive:"100",
+   toBillIdInclusive:"110",committedAt:now+5}),/INVALID_HISTORY_RECOVERY_COMMIT/);
   db.prepare("UPDATE okx_demo_incremental_refresh_state SET updated_at=? WHERE scope_id=? AND stream_key=?")
    .run(now+9,"demo-account-scope-1",streamKey);
   clock=now+10;
