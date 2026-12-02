@@ -41,7 +41,7 @@ export async function createOkxDemoExecutionRuntime({
  // Keep OAuth login/logout available when order writes are disabled; the HTTP execution
  // surface remains inert unless its separate, explicit order-write flag is enabled.
  const orderWritesEnabled=env.OKX_DEMO_ORDER_WRITES_ENABLED==="true";
- for(const key of ["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE","GOOGLE_OAUTH_CLIENT_ID","GOOGLE_OAUTH_CLIENT_SECRET","GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
+ for(const key of ["OKX_DEMO_API_KEY","OKX_DEMO_SECRET_KEY","OKX_DEMO_PASSPHRASE","GOOGLE_OAUTH_CLIENT_ID","GOOGLE_REVIEWER_SUBJECTS","OKX_DEMO_EXECUTION_SCOPE_ID"]){
   if(!text(env[key]))fail("PREVIEW_EXECUTION_CONFIGURATION_REQUIRED");
  }
  if(typeof fetchImpl!=="function"||!cryptoProvider?.subtle||typeof clock!=="function")fail("PREVIEW_RUNTIME_PLATFORM_REQUIRED");
