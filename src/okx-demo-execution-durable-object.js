@@ -85,10 +85,23 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         this.#monitorFailureLatched=failure;
         fail("EXECUTION_MONITOR_FAIL_CLOSED");
       }
+      // The SQL ledger is the second durable containment boundary if the
+      // independent DO-storage latch could not be persisted.
+      const scopeFreeze=typeof this.ledger?.getFreeze==="function"
+        ? await this.ledger.getFreeze() : null;
+      if(scopeFreeze?.frozen===true&&scopeFreeze.reason==="MONITOR_FAILED") {
+        this.#monitorFailureLatched={reason:"MONITOR_FAILED_SQL_FALLBACK"};
+        fail("EXECUTION_MONITOR_FAIL_CLOSED");
+      }
     }
     async alarm() {
       try {
         await runOkxDemoExecutionMonitorCron(this.env, () => Date.now(), this.ledger);
+        // A complete monitor pass may clear a monitor-wide SQL freeze only
+        // after every intent-owned freeze obligation has been resolved.
+        if(typeof this.ledger?.clearMonitorFailureFreeze==="function") {
+          this.ledger.clearMonitorFailureFreeze({now:Date.now()});
+        }
         // Clear the independent fail-closed latch only after a complete monitor pass.
         if(this.#monitorFailureLatched || typeof this.ctx?.storage?.get==="function") {
           if(typeof this.ctx?.storage?.delete!=="function") fail("MONITOR_FAILURE_LATCH_CLEAR_UNAVAILABLE");
@@ -99,33 +112,32 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         const now=Date.now();
         const failure=Object.freeze({reason:"MONITOR_FAILED",failedAt:now,errorCode:String(monitorError?.message||"MONITOR_FAILED").slice(0,160)});
         this.#monitorFailureLatched=failure;
-        // This independent Durable Object storage latch is written before touching
-        // the SQL ledger. New proposal and submission RPCs consult it, so a failed
-        // SQL candidate query/freeze cannot leave the execution scope open.
+        // Schedule first, then attempt both independent durable barriers.
+        // A failed latch write must not prevent the SQL-wide freeze fallback.
+        const fallbackErrors=[];
+        try {
+          if(typeof this.ctx?.storage?.setAlarm!=="function") fail("MONITOR_RETRY_ALARM_UNAVAILABLE");
+          await this.ctx.storage.setAlarm(now+30000);
+        } catch(error) { fallbackErrors.push(error); }
         try {
           if(typeof this.ctx?.storage?.put!=="function") fail("MONITOR_FAILURE_LATCH_STORAGE_UNAVAILABLE");
           await this.ctx.storage.put(this.#monitorFailureKey,failure);
-        } catch (latchError) {
-          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{cause:latchError});
-        }
+        } catch(error) { fallbackErrors.push(error); }
         try {
-          const due=this.ledger.listReconciliationCandidates({now,limit:10});
+          if(typeof this.ledger?.freezeScopeForMonitorFailure==="function") {
+            await this.ledger.freezeScopeForMonitorFailure({now});
+          }
+          const due=await this.ledger.listReconciliationCandidates({now,limit:10});
           for(const candidate of due) {
             await this.ledger.freezeScope({intentId:candidate.intentId,reason:"MONITOR_FAILED",now});
             await this.ledger.deferReconciliation({intentId:candidate.intentId,reason:"MONITOR_FAILED",now,retryAfterMs:30000});
           }
-          if(typeof this.ctx?.storage?.setAlarm!=="function") fail("MONITOR_RETRY_ALARM_UNAVAILABLE");
-          await this.ctx.storage.setAlarm(now+30000);
-        } catch(fallbackError) {
-          // SQL enumeration/freeze can fail before #scheduleAlarm() runs. Keep
-          // the independent latch and retain a retry even with no SQL deadline.
-          try {
-            if(typeof this.ctx?.storage?.setAlarm==="function") {
-              await this.ctx.storage.setAlarm(now+30000);
-            }
-          } catch {}
-          throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{cause:fallbackError});
-        }
+        } catch(error) { fallbackErrors.push(error); }
+        // Keep the in-memory latch set and fail the alarm invocation even when
+        // one persistence path succeeds; the next alarm must re-verify health.
+        throw new Error("EXECUTION_MONITOR_FAIL_CLOSED",{
+          cause:fallbackErrors.length?new AggregateError(fallbackErrors,"MONITOR_FAILURE_PERSISTENCE_INCOMPLETE"):monitorError
+        });
       }
       await this.#scheduleAlarm();
     }
@@ -133,21 +145,27 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       const now=Date.now();
       const failure=Object.freeze({reason:"SCHEDULED_MONITOR_FAILED",failedAt:now,errorCode:"SCHEDULED_MONITOR_FAILED"});
       this.#monitorFailureLatched=failure;
-      if(typeof this.ctx?.storage?.put!=="function"||typeof this.ctx?.storage?.setAlarm!=="function") {
-        fail("MONITOR_FAILURE_RECOVERY_STORAGE_UNAVAILABLE");
-      }
-      // Persist the independent fail-closed latch and recovery alarm before
-      // attempting SQL fallback writes; a partial SQL failure cannot reopen scope.
-      await this.ctx.storage.put(this.#monitorFailureKey,failure);
-      await this.ctx.storage.setAlarm(now+30000);
+      const failures=[];
       try {
-        const due=this.ledger.listReconciliationCandidates({now,limit:10});
+        if(typeof this.ctx?.storage?.setAlarm!=="function") fail("MONITOR_RETRY_ALARM_UNAVAILABLE");
+        await this.ctx.storage.setAlarm(now+30000);
+      } catch(error) { failures.push(error); }
+      try {
+        if(typeof this.ctx?.storage?.put!=="function") fail("MONITOR_FAILURE_LATCH_STORAGE_UNAVAILABLE");
+        await this.ctx.storage.put(this.#monitorFailureKey,failure);
+      } catch(error) { failures.push(error); }
+      try {
+        if(typeof this.ledger?.freezeScopeForMonitorFailure==="function") {
+          await this.ledger.freezeScopeForMonitorFailure({now});
+        }
+        const due=await this.ledger.listReconciliationCandidates({now,limit:10});
         for(const candidate of due) {
           await this.ledger.freezeScope({intentId:candidate.intentId,reason:"MONITOR_FAILED",now});
           await this.ledger.deferReconciliation({intentId:candidate.intentId,reason:"MONITOR_FAILED",now,retryAfterMs:30000});
         }
-      } catch {
-        // The independent latch and alarm remain authoritative if SQL is unavailable.
+      } catch(error) { failures.push(error); }
+      if(failures.length) {
+        throw new Error("MONITOR_FAILURE_RECOVERY_INCOMPLETE",{cause:new AggregateError(failures)});
       }
       return Object.freeze({frozen:true,retryAt:now+30000});
     }
