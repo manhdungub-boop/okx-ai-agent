@@ -6,6 +6,13 @@ function fail(code) {
   throw new Error(code);
 }
 
+function cancelQuietly(target) {
+  try {
+    const pending = target?.cancel?.();
+    if (pending && typeof pending.then === "function") void pending.catch(() => {});
+  } catch {}
+}
+
 function encodeBase64Url(bytes) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   let output = "";
@@ -66,7 +73,7 @@ async function readBoundedBody(response, maxBytes, signal) {
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
-  const cancelOnAbort = () => { try { void reader.cancel(); } catch {} };
+  const cancelOnAbort = () => cancelQuietly(reader);
   if (signal) {
     if (signal.aborted) cancelOnAbort();
     else signal.addEventListener("abort", cancelOnAbort, { once: true });
@@ -151,7 +158,7 @@ export async function exchangeGoogleAuthorizationCode({
       if (!response || response.status !== 200 || response.redirected === true ||
           typeof response.headers?.get !== "function" ||
           !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
-        try { void response?.body?.cancel?.(); } catch {}
+        cancelQuietly(response?.body);
         fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
       }
       const text = await readBoundedBody(response, maxResponseBytes, controller.signal);
