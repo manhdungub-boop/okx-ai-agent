@@ -21,7 +21,7 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
 
     constructor(ctx, env) {
       super(ctx, env);
-      const scopeId = env?.OKX_DEMO_EXECUTION_SCOPE_ID;
+      const scopeId = env?.OKX_DEMO_EXECUTION_SCOPE_ID || env?.OKX_DEMO_OAUTH_SCOPE_ID;
       if (!validScope(scopeId)) fail("INVALID_EXECUTION_SCOPE");
       this.ctx = ctx;
       this.env = env;
