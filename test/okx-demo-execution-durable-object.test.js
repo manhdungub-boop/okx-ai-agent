@@ -102,7 +102,9 @@ test("alarm propagates failure when durable fallback cannot enumerate candidates
  // A fresh DO instance reads the same persisted latch after a restart.
  const restarted=new Rpc(ctx,{OKX_DEMO_MODE:"invalid-mode",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-alarm-failure"});
  await assert.rejects(()=>restarted.createIntent({intentId:"after-restart"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
- assert.equal(alarms.length,0);
+ assert.equal(alarms.length,1);
+ assert.equal(typeof alarms[0],"number");
+ assert.ok(alarms[0]>Date.now());
 });
 
 test("monitor freeze write failure still blocks entries and survives DO restart",async()=>{
@@ -237,4 +239,27 @@ test("scheduled monitor failures persist a fail-closed latch and recovery alarm"
  assert.equal(calls.some(x=>x[0]==="freeze"&&x[1].intentId==="intent-a"),true);
  const restarted=new Rpc({storage},{OKX_DEMO_EXECUTION_SCOPE_ID:"scope-scheduled-failure"});
  await assert.rejects(()=>restarted.createIntent({intentId:"blocked"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
+});
+
+test("monitor-health storage read failure sets a recovery alarm and keeps entries blocked",async()=>{
+ const alarms=[],values=new Map();let failFirstRead=true;
+ class Base {constructor(){}}
+ class Ledger {
+  constructor(){}
+  createIntent(){return {created:true};}
+  getNextReconciliationAt(){return null;}
+ }
+ const storage={
+  async get(key){if(failFirstRead){failFirstRead=false;throw new Error("transient storage read");}return values.get(key);},
+  async put(key,value){values.set(key,value);},
+  async delete(key){values.delete(key);},
+  async setAlarm(value){alarms.push(value);},
+  async deleteAlarm(){alarms.push("deleted");}
+ };
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
+ const instance=new Rpc({storage},{OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_SCOPE_ID:"scope-read-failure"});
+ await assert.rejects(()=>instance.createIntent({intentId:"blocked"}),/EXECUTION_MONITOR_HEALTH_UNVERIFIED/);
+ assert.equal(alarms.length,1);
+ assert.equal(typeof alarms[0],"number");
+ await assert.rejects(()=>instance.claimSubmission({intentId:"blocked"}),/EXECUTION_MONITOR_FAIL_CLOSED/);
 });
