@@ -152,7 +152,28 @@ export async function createOkxDemoExecutionRuntime({
  });
  const executionHandler=createOkxDemoExecutionHttpHandler({
   enabled:env.OKX_DEMO_EXECUTION_ENABLED==="true",
-  orderWritesEnabled,coordinator,ledger,authenticateRequest:authenticate
+  orderWritesEnabled,coordinator,ledger,authenticateRequest:authenticate,
+  readAccount:async()=>{
+   const [balance,accountPositionRisk,positions,accountConfig]=await Promise.all([
+    accountClient.getBalance(),accountClient.getAccountPositionRisk(),
+    accountClient.getPositions(),accountClient.getAccountConfig()
+   ]);
+   if(![balance,accountPositionRisk,positions,accountConfig].every(x=>x?.mode==="demo"&&x.readOnly===true&&x.source==="OKX_DEMO_PRIVATE_REST"&&Array.isArray(x.data))) fail("UNTRUSTED_DEMO_ACCOUNT_RESPONSE");
+   if(balance.data.length!==1||accountPositionRisk.data.length!==1||accountConfig.data.length!==1) fail("OKX_DEMO_ACCOUNT_SNAPSHOT_INVALID");
+   const snapshot=accountPositionRisk.data[0];
+   const timestamp=Number(snapshot.ts),now=clock();
+   if(!Number.isSafeInteger(timestamp)||timestamp<=0||timestamp>now||now-timestamp>5000) fail("ACCOUNT_POSITION_SNAPSHOT_STALE");
+   const compactPositions=positions.data.map(row=>({
+    instId:row.instId,pos:row.pos,posSide:row.posSide,mgnMode:row.mgnMode,
+    lever:row.lever,avgPx:row.avgPx,markPx:row.markPx,liqPx:row.liqPx,uTime:row.uTime
+   }));
+   return Object.freeze({
+    snapshotTimestamp:timestamp,
+    balance:balance.data[0].details,
+    positions:compactPositions,
+    accountConfig:{acctLv:accountConfig.data[0].acctLv,posMode:accountConfig.data[0].posMode}
+   });
+  }
  });
  return async request=>{
   const oauthResponse=await oauthHandler(request);
