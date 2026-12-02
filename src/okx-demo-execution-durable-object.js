@@ -105,6 +105,11 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         redirect_uri TEXT NOT NULL,
         expires_at INTEGER NOT NULL
       )`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_oauth_start_admission (
+        bucket TEXT PRIMARY KEY,
+        window_started_at INTEGER NOT NULL,
+        request_count INTEGER NOT NULL
+      )`);
       storage.sql.exec(`CREATE TABLE IF NOT EXISTS okx_demo_reviewer_sessions (
         session_hash TEXT PRIMARY KEY,
         subject TEXT NOT NULL,
@@ -129,6 +134,34 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         );
         return callback(storage.sql);
       });
+    }
+    async admitOAuthStart(input) {
+      const value = input && typeof input === "object" ? input : {};
+      const { now } = value;
+      if (!Number.isSafeInteger(now) || now <= 0) fail("INVALID_OAUTH_ADMISSION_CLOCK");
+      const windowMs = 10 * 60 * 1000;
+      const limit = 20;
+      return this.#storageTransaction(sql => {
+        const record = sql.exec(
+          "SELECT window_started_at,request_count FROM okx_demo_oauth_start_admission WHERE bucket = ?",
+          "global"
+        ).toArray()[0];
+        if (!record || now >= record.window_started_at + windowMs) {
+          sql.exec(
+            "INSERT INTO okx_demo_oauth_start_admission (bucket,window_started_at,request_count) VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET window_started_at=excluded.window_started_at,request_count=1",
+            "global", now
+          );
+          return { allowed: true, retryAt: now + windowMs };
+        }
+        if (record.request_count >= limit) {
+          return { allowed: false, retryAt: record.window_started_at + windowMs };
+        }
+        sql.exec(
+          "UPDATE okx_demo_oauth_start_admission SET request_count = request_count + 1 WHERE bucket = ?",
+          "global"
+        );
+        return { allowed: true, retryAt: record.window_started_at + windowMs };
+      }, now);
     }
     async createOAuthTransaction(input) {
       const value = input && typeof input === "object" ? input : {};
