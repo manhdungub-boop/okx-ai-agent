@@ -18,6 +18,8 @@ const RESERVED = Object.freeze([
   "PROTECTION_FAILED", "FILLED", "CANCELED"
 ]);
 const TERMINAL = new Set(["REJECTED", "FILLED", "CANCELED"]);
+// A refresh older than this must be investigated, never silently resumed as fresh.
+const MAX_INCREMENTAL_REFRESH_AGE_MS = 15 * 60 * 1000;
 const text = value => typeof value === "string" && value.trim().length > 0;
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const nonNegativeDecimalString = value => typeof value === "string" && /^(?:0|[1-9][0-9]*)(?:[.][0-9]+)?$/.test(value);
@@ -648,10 +650,8 @@ export class OkxDemoExecutionLedger {
       const effectiveCursorBillId=cursorBillId??prior?.cursor_bill_id??null;
       const pagesCommitted=(prior?.pages_committed??0)+1;
       const rowsCommitted=(prior?.rows_committed??0)+appended;
-      const effectiveBaselineHighWaterBillId=baselineHighWaterBillId??prior?.baseline_high_water_bill_id??
-        (!prior&&complete&&events.length===0?"0":null);
       sql.exec("INSERT INTO okx_demo_strategy_import_streams(scope_id,stream_key,cursor_bill_id,complete,updated_at,pages_committed,rows_committed,baseline_high_water_bill_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(scope_id,stream_key) DO UPDATE SET cursor_bill_id=excluded.cursor_bill_id,complete=excluded.complete,updated_at=excluded.updated_at,pages_committed=excluded.pages_committed,rows_committed=excluded.rows_committed,baseline_high_water_bill_id=COALESCE(okx_demo_strategy_import_streams.baseline_high_water_bill_id,excluded.baseline_high_water_bill_id)",
-        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted,effectiveBaselineHighWaterBillId);
+        this.scopeId,streamKey,effectiveCursorBillId,complete?1:0,committedAt,pagesCommitted,rowsCommitted,baselineHighWaterBillId??prior?.baseline_high_water_bill_id??null);
       return Object.freeze({streamKey,appended,duplicates,complete,cursorBillId:effectiveCursorBillId,pagesCommitted,rowsCommitted});
     });
   }
@@ -696,22 +696,6 @@ export class OkxDemoExecutionLedger {
     return row?Object.freeze({streamKey,cursorBillId:row.cursor_bill_id,complete:row.complete===1,pagesCommitted:row.pages_committed,rowsCommitted:row.rows_committed,baselineHighWaterBillId:row.baseline_high_water_bill_id??null}):null;
   }
 
-  backfillImportBaselineHighWater(streamKey,committedAt=this.clock()) {
-    const match=typeof streamKey==="string"&&streamKey.match(/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/);
-    if(!match||!integer(committedAt)) fail("INVALID_IMPORT_BASELINE_BACKFILL");
-    return this.#tx(sql=>{
-      const checkpoint=rows(sql.exec("SELECT complete,cursor_bill_id,baseline_high_water_bill_id FROM okx_demo_strategy_import_streams WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
-      if(!checkpoint||checkpoint.complete!==1) fail("IMPORT_BASELINE_BACKFILL_REQUIRES_COMPLETED_STREAM");
-      if(checkpoint.baseline_high_water_bill_id) return Object.freeze({streamKey,baselineHighWaterBillId:checkpoint.baseline_high_water_bill_id,backfilled:false});
-      // The original scan completed down to cursorBillId. Replaying from that
-      // oldest scanned bill is conservative and idempotent; never guess a newer head.
-      const baseline=checkpoint.cursor_bill_id??"0";
-      if(!/^\d{1,24}$/.test(baseline)) fail("IMPORT_BASELINE_BACKFILL_SOURCE_INVALID");
-      sql.exec("UPDATE okx_demo_strategy_import_streams SET baseline_high_water_bill_id=? WHERE scope_id=? AND stream_key=? AND baseline_high_water_bill_id IS NULL",baseline,this.scopeId,streamKey);
-      return Object.freeze({streamKey,baselineHighWaterBillId:baseline,backfilled:true});
-    });
-  }
-
   getLatestEquitySnapshotAt() {
     const row=rows(this.ctx.storage.sql.exec("SELECT occurred_at FROM okx_demo_strategy_risk_events WHERE scope_id=? AND event_type='equity_snapshot' ORDER BY occurred_at DESC,event_id DESC LIMIT 1",this.scopeId))[0];
     return row?.occurred_at??null;
@@ -742,7 +726,12 @@ export class OkxDemoExecutionLedger {
     return this.#tx(sql=>{
       const prior=rows(sql.exec("SELECT * FROM okx_demo_incremental_refresh_state WHERE scope_id=? AND stream_key=?",this.scopeId,streamKey))[0];
       if(prior?.status==="HISTORY_GAP") fail("INCREMENTAL_HISTORY_GAP_REQUIRES_OPERATOR_RECOVERY");
-      if(prior?.status==="RUNNING") return this.getIncrementalRefreshState(streamKey);
+      if(prior?.status==="RUNNING") {
+        const ageMs=committedAt-prior.cycle_started_at;
+        if(ageMs<0) fail("INCREMENTAL_REFRESH_CLOCK_REGRESSION");
+        if(ageMs>MAX_INCREMENTAL_REFRESH_AGE_MS) fail("INCREMENTAL_REFRESH_STALE_REQUIRES_OPERATOR_RECOVERY");
+        return this.getIncrementalRefreshState(streamKey);
+      }
       const checkpoint=this.getImportCheckpoint(streamKey);
       if(!checkpoint?.complete) fail("INCREMENTAL_BASELINE_INCOMPLETE");
       const baseline=prior?.last_successful_high_water_bill_id??checkpoint.baselineHighWaterBillId;
@@ -753,11 +742,9 @@ export class OkxDemoExecutionLedger {
     });
   }
 
-  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt,historyExhausted=false,pageLimit=100}={}) {
+  commitIncrementalPnlRefreshPage({streamKey,records,events,cursorBillId,status,committedAt}={}) {
     if(typeof streamKey!=="string"||!/^okx_demo_(fills|funding):(BTC|ETH)-USDT-SWAP$/.test(streamKey)||
-      !Array.isArray(records)||!Array.isArray(events)||!["RUNNING","COMPLETE","HISTORY_GAP"].includes(status)||!integer(committedAt)||
-      !Number.isSafeInteger(pageLimit)||pageLimit<1||pageLimit>100||records.length>pageLimit||typeof historyExhausted!=="boolean"||
-      (historyExhausted&&(records.length>=pageLimit)))
+      !Array.isArray(records)||!Array.isArray(events)||!["RUNNING","COMPLETE","HISTORY_GAP"].includes(status)||!integer(committedAt))
       fail("INVALID_INCREMENTAL_PNL_PAGE");
     const state=this.getIncrementalRefreshState(streamKey);
     if(!state||state.status!=="RUNNING"||!state.targetHighWaterBillId) fail("INCREMENTAL_REFRESH_NOT_RUNNING");
@@ -788,9 +775,7 @@ export class OkxDemoExecutionLedger {
       actual.add(billId);
     }
     if(actual.size!==expected.length||expected.some(id=>!actual.has(id))) fail("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
-    const reached=ids.includes(state.targetHighWaterBillId)||
-      (state.targetHighWaterBillId==="0"&&historyExhausted&&records.length<pageLimit);
-    if(historyExhausted&&state.targetHighWaterBillId!=="0") fail("INCREMENTAL_HISTORY_EXHAUSTED_WITH_NONEMPTY_BASELINE");
+    const reached=ids.includes(state.targetHighWaterBillId);
     if(status==="COMPLETE"&&!reached) fail("INCREMENTAL_TARGET_NOT_REACHED");
     if(status==="RUNNING"&&reached) fail("INCREMENTAL_TARGET_REACHED_STATUS_MISMATCH");
     return this.#tx(sql=>{
@@ -815,11 +800,8 @@ export class OkxDemoExecutionLedger {
       const pages=current.pages_committed+1,rowsCommitted=current.rows_committed+records.length;
       const cycleMax=current.cycle_max_bill_id??ids[0]??state.targetHighWaterBillId;
       const lastSuccessful=status==="COMPLETE"?cycleMax:current.last_successful_high_water_bill_id;
-      // Freshness is anchored to the cycle's head observation, not its final page commit.
-      // A long/resumed scan must not make old coverage appear newly observed.
-      const freshnessAt=status==="COMPLETE"?current.cycle_started_at:committedAt;
       sql.exec("UPDATE okx_demo_incremental_refresh_state SET last_successful_high_water_bill_id=?,in_progress_after_bill_id=?,cycle_max_bill_id=?,status=?,updated_at=?,pages_committed=?,rows_committed=? WHERE scope_id=? AND stream_key=?",
-        lastSuccessful,status==="COMPLETE"?null:oldest,cycleMax,status,freshnessAt,pages,rowsCommitted,this.scopeId,streamKey);
+        lastSuccessful,status==="COMPLETE"?null:oldest,cycleMax,status,committedAt,pages,rowsCommitted,this.scopeId,streamKey);
       sql.exec("INSERT INTO okx_demo_incremental_refresh_audit(scope_id,stream_key,cursor_bill_id,target_high_water_bill_id,status,committed_at,page_rows,pages_committed,rows_committed) VALUES(?,?,?,?,?,?,?,?,?)",
         this.scopeId,streamKey,oldest,state.targetHighWaterBillId,status,committedAt,records.length,pages,rowsCommitted);
       if(status==="COMPLETE") sql.exec("UPDATE okx_demo_strategy_import_streams SET updated_at=? WHERE scope_id=? AND stream_key=?",committedAt,this.scopeId,streamKey);
