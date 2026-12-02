@@ -363,14 +363,18 @@ export class OkxDemoExecutionLedger {
         !integer(policy.maxConcurrentPositions) || !Number.isSafeInteger(policy.maxSnapshotAgeMs) ||
         policy.maxSnapshotAgeMs < 1) fail("INVALID_SUBMISSION_CLAIM");
     return this.#tx(sql => {
-      this.#expireDue(sql, now);
+      // Sample the trusted ledger clock inside the atomic claim transaction.
+      // External leverage lookups may take time after the account snapshot was read.
+      const transactionNow=this.clock();
+      if(!integer(transactionNow)) fail("INVALID_LEDGER_CLOCK");
+      this.#expireDue(sql, transactionNow);
       if (this.#frozen(sql)?.frozen === 1) fail("ACCOUNT_SCOPE_FROZEN");
       const row = this.#intent(sql,intentId);
       if (!row) fail("INTENT_NOT_FOUND");
       if (row.state === STATES.EXPIRED) return Object.freeze({claimed:false,reason:"APPROVAL_EXPIRED",intentId});
       if (row.state !== STATES.APPROVED) fail("INTENT_NOT_APPROVED");
       if (row.fingerprint !== fingerprint) fail("SUBMISSION_FINGERPRINT_MISMATCH");
-      if (now - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > now) fail("RISK_SNAPSHOT_STALE");
+      if (transactionNow - reconciledState.observedAt > policy.maxSnapshotAgeMs || reconciledState.observedAt > transactionNow) fail("RISK_SNAPSHOT_STALE");
       if(reconciledState.observedAt <= this.#positionSnapshotWatermark(sql)) fail("RISK_SNAPSHOT_PREDATES_RECONCILED_FILL");
       const approvedPolicy = JSON.parse(row.risk_policy_json);
       if (JSON.stringify(canonicalize(policy)) !== JSON.stringify(approvedPolicy)) {
@@ -412,8 +416,8 @@ export class OkxDemoExecutionLedger {
       if (rowUnits === null || maxExposureUnits === null || exposureUnits + rowUnits > maxExposureUnits) fail("AGGREGATE_EXPOSURE_LIMIT");
       if (rowMarginUnits === null || rowMarginUnits <= 0 || riskCapitalUnits === null || usedMarginUnits + activeMarginUnits + rowMarginUnits > riskCapitalUnits) fail("AGGREGATE_MARGIN_LIMIT");
       sql.exec("UPDATE okx_demo_execution_intents SET state=?,submission_claimed_at=?,next_reconcile_at=? WHERE intent_id=? AND state=? AND fingerprint=?",
-        STATES.SUBMITTING,now,now+15000,intentId,STATES.APPROVED,fingerprint);
-      this.#event(sql,{intentId,type:"SUBMITTING",now,actor:"execution-coordinator",fingerprint,
+        STATES.SUBMITTING,transactionNow,transactionNow+15000,intentId,STATES.APPROVED,fingerprint);
+      this.#event(sql,{intentId,type:"SUBMITTING",now:transactionNow,actor:"execution-coordinator",fingerprint,
         details:{reconciledAt:reconciledState.observedAt}});
       return Object.freeze({claimed:true,intentId,fingerprint,state:STATES.SUBMITTING,clOrdId:row.client_order_id});
     });
