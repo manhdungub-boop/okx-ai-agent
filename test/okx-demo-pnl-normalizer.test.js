@@ -108,7 +108,7 @@ test("normalizes a fetched page and delegates ledger rows plus cursor in one ato
   const result=commitOkxDemoPnlImportPage({
     streamKey:"okx_demo_fills:BTC-USDT-SWAP",
     page:envelope([fill({billId:"777",fillPnl:"-0.1",fee:"-0.01"})]),
-    ledger,cursorBillId:"777",complete:false,committedAt:1800000000000
+    ledger,cursorBillId:"777",complete:false,committedAt:1800000000000,baselineHighWaterBillId:"777"
   });
   assert.deepEqual(result,{committed:true});
   assert.equal(received.streamKey,"okx_demo_fills:BTC-USDT-SWAP");
@@ -117,6 +117,7 @@ test("normalizes a fetched page and delegates ledger rows plus cursor in one ato
   assert.equal(received.cursorBillId,"777");
   assert.equal(received.complete,false);
   assert.equal(received.committedAt,1800000000000);
+  assert.equal(received.baselineHighWaterBillId,"777");
 });
 
 test("atomic page committer rejects wrong stream source and non-atomic ledger interfaces",()=>{

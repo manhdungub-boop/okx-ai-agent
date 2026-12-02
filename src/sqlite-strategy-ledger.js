@@ -875,7 +875,8 @@ export class SqliteStrategyLedger {
         throw new Error("INCREMENTAL_PNL_EVENT_SET_INCOMPLETE");
     }
     if(!ids.length && status==="RUNNING") throw new Error("INCREMENTAL_EMPTY_PAGE_CANNOT_RUN");
-    const reached=ids.includes(state.targetHighWaterBillId);
+    const emptyBaseline=state.targetHighWaterBillId==="0"&&records.length===0&&state.inProgressAfterBillId==null;
+    const reached=ids.includes(state.targetHighWaterBillId)||emptyBaseline;
     if(status==="COMPLETE"&&!reached) throw new Error("INCREMENTAL_TARGET_NOT_REACHED");
     if(status==="RUNNING"&&reached) throw new Error("INCREMENTAL_TARGET_REACHED_STATUS_MISMATCH");
     return this.#transaction(()=>{

@@ -88,7 +88,7 @@ export async function syncOkxDemoPnlHistory({
         const committed = await commitOkxDemoPnlImportPage({
           streamKey, page: pageEnvelope, ledger,
           cursorBillId, complete, committedAt: clock(),
-          baselineHighWaterBillId: checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId
+          baselineHighWaterBillId: checkpoint?.baselineHighWaterBillId ?? taggedPage.data[0]?.billId ?? (complete && taggedPage.data.length === 0 ? "0" : undefined)
         });
         pagesThisRun += 1;
         appendedThisRun += committed.appended;
@@ -129,18 +129,22 @@ export async function syncOkxDemoPnlHistoryIncremental({mode,accountClient,ledge
  const results=[];
  for(const kind of ["fills","funding"]){const fetchName=kind==="fills"?"getFillsHistory":"getFundingBillsHistory",normalize=kind==="fills"?normalizeOkxDemoFill:normalizeOkxDemoFundingBill;
   if(typeof accountClient[fetchName]!=="function")fail("OKX_DEMO_HISTORY_METHOD_REQUIRED");
-  for(const instId of INSTRUMENTS){const streamKey="okx_demo_"+kind+":"+instId;ledger.beginIncrementalRefresh(streamKey,clock());let pagesThisRun=0;
-   while(pagesThisRun<maxPagesPerStream){const state=ledger.getIncrementalRefreshState(streamKey);if(state.status!=="RUNNING")break;
+  for(const instId of INSTRUMENTS){const streamKey="okx_demo_"+kind+":"+instId;await ledger.beginIncrementalRefresh(streamKey,clock());let pagesThisRun=0;
+   while(pagesThisRun<maxPagesPerStream){const state=await ledger.getIncrementalRefreshState(streamKey);if(!state||state.status!=="RUNNING")break;
+    if(state.targetHighWaterBillId==="0"&&state.inProgressAfterBillId==null){
+     await ledger.commitIncrementalPnlRefreshPage({streamKey,records:[],events:[],cursorBillId:null,status:"COMPLETE",committedAt:clock()});
+     pagesThisRun++;break;
+    }
     const after=state.inProgressAfterBillId??undefined,tagged=await accountClient[fetchName]({instId,after,limit});
     if(!tagged||tagged.source!==SOURCE||tagged.mode!=="demo"||tagged.readOnly!==true||!Array.isArray(tagged.data))fail("OKX_DEMO_HISTORY_ENVELOPE_INVALID");
     const rows=tagged.data;validateIncrementalPage(rows,instId,after,limit);
     const targetIndex=rows.findIndex(row=>row.billId===state.targetHighWaterBillId),scanned=targetIndex>=0?rows.slice(0,targetIndex+1):rows;
     const status=targetIndex>=0?"COMPLETE":rows.length<limit?"HISTORY_GAP":"RUNNING";
     const events=scanned.filter(row=>kind!=="funding"||["173","174"].includes(row.subType)).map(normalize);
-    ledger.commitIncrementalPnlRefreshPage({streamKey,records:scanned,events,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock()});
+    await ledger.commitIncrementalPnlRefreshPage({streamKey,records:scanned,events,cursorBillId:scanned.at(-1)?.billId??null,status,committedAt:clock()});
     pagesThisRun++;if(status!=="RUNNING")break;
    }
-   const state=ledger.getIncrementalRefreshState(streamKey);results.push(Object.freeze({streamKey,status:state.status,pagesThisRun,
+   const state=await ledger.getIncrementalRefreshState(streamKey);if(!state)fail("INCREMENTAL_REFRESH_STATE_MISSING");results.push(Object.freeze({streamKey,status:state.status,pagesThisRun,
     cursorBillId:state.inProgressAfterBillId,lastSuccessfulHighWaterBillId:state.lastSuccessfulHighWaterBillId,pagesCommitted:state.pagesCommitted,rowsCommitted:state.rowsCommitted}));
   }
  }
