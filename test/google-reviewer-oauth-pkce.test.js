@@ -84,6 +84,20 @@ test("Google token exchange cancels rejected response bodies", async () => {
   assert.equal(canceled, true);
 });
 
+test("Google token exchange absorbs rejected cancellation promises", async () => {
+  const body = new ReadableStream({
+    cancel() { return Promise.reject(new Error("cancel rejected")); }
+  });
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret",
+    fetchImpl: async () => new Response(body, {
+      status: 401, headers: { "content-type": "text/plain" }
+    })
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED");
+});
+
 test("Google token exchange deadline covers a stalled response body", async () => {
   let canceled = false;
   const body = new ReadableStream({
