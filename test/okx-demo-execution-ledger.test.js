@@ -56,6 +56,7 @@ test("persists immutable Demo intent, approval, and one-time submission claim",a
   const claim=ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
   assert.equal(claim.claimed,true);
   assert.equal(claim.state,S.SUBMITTING);
+  assert.equal(ledger.getNextReconciliationAt(),now+15000);
   assert.throws(()=>ledger.claimSubmission({intentId:"intent-1",fingerprint:result.fingerprint,reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now}),/INTENT_NOT_APPROVED/);
   assert.deepEqual(ledger.getEvents("intent-1").map(e=>e.event_type),["AWAITING_APPROVAL","APPROVED","SUBMITTING"]);
  } finally {db.close();}
@@ -656,5 +657,32 @@ test("safe reconciliation of another intent cannot clear an unresolved terminal-
   }});
   assert.equal(ledger.getFreeze().frozen,true);
   assert.ok(ledger.listReconciliationCandidates({now:now+6000}).some(x=>x.intentId==="terminal-open"));
+ } finally {db.close();}
+});
+
+test("final POST marker ignores caller time and rechecks approval expiry using the ledger clock",async()=>{
+ let ledgerNow=now;
+ const {db,ledger,authority}=fixture({clock:()=>ledgerNow});
+ try {
+  const {result}=await prepared(ledger,{intentId:"post-expiry"});
+  ledger.approveIntent({intentId:"post-expiry",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE post-expiry",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"post-expiry",fingerprint:result.fingerprint,
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledgerNow=now+60001;
+  assert.throws(()=>ledger.markPostStarted({intentId:"post-expiry",now}),/APPROVAL_EXPIRED_AT_POST_BOUNDARY/);
+  assert.equal(ledger.getIntent("post-expiry").post_started_at,null);
+ } finally {db.close();}
+});
+
+test("final POST marker refuses to cross the boundary after an account scope freeze",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const {result}=await prepared(ledger,{intentId:"post-frozen"});
+  ledger.approveIntent({intentId:"post-frozen",fingerprint:result.fingerprint,confirmationPhrase:"APPROVE post-frozen",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"post-frozen",fingerprint:result.fingerprint,
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.freezeScope({intentId:"post-frozen",reason:"MONITOR_FAILED",now:now+1});
+  assert.throws(()=>ledger.markPostStarted({intentId:"post-frozen"}),/ACCOUNT_SCOPE_FROZEN/);
+  assert.equal(ledger.getIntent("post-frozen").post_started_at,null);
  } finally {db.close();}
 });
