@@ -8,7 +8,7 @@ const text = value => typeof value === "string" && value.trim().length > 0;
 const decimal = value => typeof value === "string" && DECIMAL.test(value);
 const positiveDecimal = value => decimal(value) && /[1-9]/.test(value);
 
-async function readJson(response) {
+async function readJson(response,{allowMissingOrder=false}={}) {
   if (!response || response.status !== 200 || response.ok !== true) fail("OKX_DEMO_RECONCILIATION_HTTP_ERROR");
   const type=response.headers?.get?.("content-type")??"";
   if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(type)) fail("OKX_DEMO_RECONCILIATION_CONTENT_TYPE_INVALID");
@@ -17,6 +17,7 @@ async function readJson(response) {
   const bytes=new Uint8Array(await response.arrayBuffer());
   if(bytes.byteLength>MAX_BYTES)fail("OKX_DEMO_RECONCILIATION_TOO_LARGE");
   let body;try{body=JSON.parse(new TextDecoder().decode(bytes));}catch{fail("OKX_DEMO_RECONCILIATION_JSON_INVALID");}
+  if(body?.code==="51603"&&allowMissingOrder) return [];
   if(!body||body.code!=="0"||!Array.isArray(body.data))fail("OKX_DEMO_RECONCILIATION_API_ERROR");
   return body.data;
 }
@@ -37,7 +38,7 @@ export function createOkxDemoOrderReconciliationClient({
   if(!signer||signer.mode!=="demo"||signer.readOnly!==true||typeof signer.signGet!=="function"||
      typeof fetchImpl!=="function"||!Number.isSafeInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000)fail("INVALID_DEMO_RECONCILIATION_CLIENT");
 
-  async function get(path){
+  async function get(path,{allowMissingOrder=false}={}){
     const headers=await signer.signGet(path);
     if(headers?.["x-simulated-trading"]!=="1")fail("DEMO_RECONCILIATION_HEADER_REQUIRED");
     const controller=new AbortController();let timer;
@@ -45,7 +46,7 @@ export function createOkxDemoOrderReconciliationClient({
       const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error("OKX_DEMO_RECONCILIATION_TIMEOUT"));},timeoutMs);});
       const operation=(async()=>{
         const response=await fetchImpl(API_BASE+path,{method:"GET",headers,redirect:"error",signal:controller.signal});
-        return await readJson(response);
+        return await readJson(response,{allowMissingOrder});
       })();
       return await Promise.race([operation,timeout]);
     }finally{clearTimeout(timer);}
@@ -54,7 +55,7 @@ export function createOkxDemoOrderReconciliationClient({
   async function getOrder({instId,clOrdId}={}){
     if(!ALLOWED.has(instId)||typeof clOrdId!=="string"||!ID.test(clOrdId))fail("ORDER_LOOKUP_PARAMETERS_INVALID");
     const path="/api/v5/trade/order?instId="+instId+"&clOrdId="+clOrdId;
-    const data=await get(path);
+    const data=await get(path,{allowMissingOrder:true});
     if(data.length===0)return Object.freeze({found:false,verified:true,source:"OKX_DEMO_READ_ONLY"});
     if(data.length!==1)fail("ORDER_LOOKUP_AMBIGUOUS");
     const row=data[0];
