@@ -85,17 +85,20 @@ async function sha256Hex(cryptoProvider, value) {
  */
 export class OkxDemoExecutionLedger {
   #approvalAuthority;
+  #recoveryAccountScope;
 
-  constructor(ctx, { scopeId, cryptoProvider = globalThis.crypto, clock = () => Date.now(), approvalAuthority } = {}) {
+  constructor(ctx, { scopeId, cryptoProvider = globalThis.crypto, clock = () => Date.now(), approvalAuthority, recoveryAccountScope } = {}) {
     if (!ctx?.storage?.sql?.exec || typeof ctx.storage.transactionSync !== "function") fail("DO_SQLITE_TRANSACTION_SYNC_REQUIRED");
     if (!text(scopeId) || scopeId.length > 128) fail("INVALID_EXECUTION_SCOPE");
     if (typeof clock !== "function") fail("INVALID_LEDGER_CLOCK");
     if (!approvalAuthority || typeof approvalAuthority !== "object") fail("APPROVAL_AUTHORITY_REQUIRED");
+    if (recoveryAccountScope !== undefined && (!text(recoveryAccountScope) || recoveryAccountScope.length > 256)) fail("INVALID_RECOVERY_ACCOUNT_SCOPE");
     this.ctx = ctx;
     this.scopeId = scopeId;
     this.cryptoProvider = cryptoProvider;
     this.clock = clock;
     this.#approvalAuthority = approvalAuthority;
+    this.#recoveryAccountScope = recoveryAccountScope ?? null;
     const sql = ctx.storage.sql;
     const schema = [
       "CREATE TABLE IF NOT EXISTS okx_demo_execution_intents (intent_id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64), proposal_json TEXT NOT NULL, risk_snapshot_json TEXT NOT NULL, risk_policy_json TEXT NOT NULL, instrument_id TEXT NOT NULL, notional_usdt REAL NOT NULL CHECK(notional_usdt>0), reserved_notional_usdt REAL NOT NULL CHECK(reserved_notional_usdt>=0), client_order_id TEXT NOT NULL UNIQUE, algo_client_order_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, reviewer TEXT, approved_at INTEGER, rejected_at INTEGER, submission_claimed_at INTEGER, exchange_order_id TEXT, filled_size TEXT, protection_status TEXT NOT NULL DEFAULT 'UNVERIFIED', last_reconciled_at INTEGER, next_reconcile_at INTEGER)",
@@ -880,6 +883,10 @@ export class OkxDemoExecutionLedger {
         !/^\d{1,24}$/.test(state.targetHighWaterBillId ?? "") ||
         !/^\d{1,24}$/.test(state.inProgressAfterBillId ?? "") ||
         !/^\d{1,24}$/.test(state.cycleMaxBillId ?? "") ||
+        BigInt(state.targetHighWaterBillId) !== BigInt(state.lastSuccessfulHighWaterBillId) ||
+        BigInt(state.cycleMaxBillId) <= BigInt(state.lastSuccessfulHighWaterBillId) ||
+        BigInt(state.inProgressAfterBillId) <= BigInt(state.lastSuccessfulHighWaterBillId) ||
+        BigInt(state.inProgressAfterBillId) > BigInt(state.cycleMaxBillId) ||
         ![state.cycleStartedAt,state.updatedAt,state.pagesCommitted,state.rowsCommitted].every(v=>Number.isSafeInteger(v)&&v>=0)) {
       fail("INVALID_HISTORY_RECOVERY_STATE");
     }
@@ -956,7 +963,8 @@ export class OkxDemoExecutionLedger {
     if(!text(ticketId)||typeof payloadFingerprint!=="string"||!/^[a-f0-9]{64}$/.test(payloadFingerprint)||
        !text(approvalIdempotencyKey)||!text(subject)||!Array.isArray(principal?.roles)||!principal.roles.includes("reviewer")||
        !Array.isArray(records)||records.length<1||records.length>1000||!Array.isArray(events)||events.length>1000||
-       accountScope!==this.scopeId||typeof evidenceSha256!=="string"||!/^[a-f0-9]{64}$/.test(evidenceSha256)||
+       !text(this.#recoveryAccountScope)||accountScope!==this.#recoveryAccountScope||
+       typeof evidenceSha256!=="string"||!/^[a-f0-9]{64}$/.test(evidenceSha256)||
        !text(attestationId)||attestationId.length>128||!/^\d{1,24}$/.test(fromBillIdExclusive??"")||
        !/^\d{1,24}$/.test(toBillIdInclusive??"")||!integer(committedAt)) fail("INVALID_HISTORY_RECOVERY_COMMIT");
     return this.#tx(sql=>{
@@ -966,7 +974,9 @@ export class OkxDemoExecutionLedger {
       if(prior){
         if(prior.ticket_id!==ticketId||prior.payload_fingerprint!==payloadFingerprint||
            prior.reviewer_subject!==subject||prior.account_scope!==accountScope||
-           prior.evidence_sha256!==evidenceSha256||prior.from_bill_id_exclusive!==fromBillIdExclusive||
+           prior.stream_key!==expectedState?.streamKey||prior.attestation_id!==attestationId||
+           prior.row_count!==records.length||prior.evidence_sha256!==evidenceSha256||
+           prior.from_bill_id_exclusive!==fromBillIdExclusive||
            prior.to_bill_id_inclusive!==toBillIdInclusive) fail("RECOVERY_IDEMPOTENCY_COLLISION");
         if(prior.recovered_rows===null) fail("RECOVERY_REPLAY_LEGACY_COUNTS_UNAVAILABLE");
         return Object.freeze({attestationId:prior.attestation_id,duplicate:true,status:"COMPLETE",
