@@ -149,8 +149,29 @@ export function createOkxDemoExecutionClient({
     // The ledger samples its own clock and rechecks approval expiry, market-data
     // freshness, and the account freeze in the same transaction as the POST marker.
     // No caller-supplied timestamp can weaken this final irreversible-boundary check.
-    const postMarker = await ledger.markPostStarted({intentId});
-    if (!postMarker?.marked) fail("POST_START_MARKER_REJECTED");
+    let postMarker;
+    try {
+      postMarker = await ledger.markPostStarted({intentId});
+    } catch(error) {
+      // These errors are definite transaction denials: the marker did not
+      // commit, so the exchange POST is provably not allowed to start.
+      const definiteDenials=new Set([
+        "POST_START_MARKER_NOT_ALLOWED","ACCOUNT_SCOPE_FROZEN",
+        "APPROVAL_EXPIRED_AT_POST_BOUNDARY","MARKET_DATA_STALE_AT_POST_BOUNDARY",
+        "STORED_SUBMISSION_CONTEXT_INVALID"
+      ]);
+      if(!definiteDenials.has(error?.message)) throw error;
+      await ledger.recordPreflightFailure({
+        intentId,reason:"POST_START_MARKER_DENIED_BEFORE_EXCHANGE_REQUEST",now:clock()
+      });
+      return Object.freeze({submitted:false,status:"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST",intentId});
+    }
+    if (!postMarker?.marked) {
+      await ledger.recordPreflightFailure({
+        intentId,reason:"POST_START_MARKER_DENIED_BEFORE_EXCHANGE_REQUEST",now:clock()
+      });
+      return Object.freeze({submitted:false,status:"LOCAL_PREFLIGHT_FAILED_NO_EXCHANGE_REQUEST",intentId});
+    }
 
     const controller = new AbortController();
     let timer;
@@ -190,9 +211,15 @@ export function createOkxDemoExecutionClient({
     } catch {
       // Once fetch has started, any timeout, disconnect, malformed response, or
       // body-read failure is ambiguous. Never send a second POST automatically.
-      await ledger.recordSubmissionOutcome({
-        intentId,outcome:"UNKNOWN",now:clock()
-      });
+      try {
+        await ledger.recordSubmissionOutcome({intentId,outcome:"UNKNOWN",now:clock()});
+      } catch(outcomeError) {
+        // Recovery may have already moved the durable intent to UNKNOWN while
+        // this POST was in flight. Confirm that state before returning; never
+        // overwrite it or retry the exchange request.
+        const recovered=await ledger.getIntent(intentId);
+        if(recovered?.state!=="UNKNOWN") throw outcomeError;
+      }
       return Object.freeze({
         submitted:false,status:"UNKNOWN_REQUIRES_READ_ONLY_RECONCILIATION",
         intentId
