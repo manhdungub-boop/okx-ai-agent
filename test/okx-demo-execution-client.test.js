@@ -26,11 +26,15 @@ function setup({fetchImpl,signerOverride,marketDataTimestamp=now,ledgerOverrides
   sz:"1",px:"50000.0",markPrice:"50000.0",slTriggerPx:"49000.0",tpTriggerPx:"52000.0",
   instrumentMetadata,orderBodyJson:body,marketDataTimestamp};
  const ledger={
-  async getIntent(id){return {intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};},
+  async getIntent(id){
+   const base={intent_id:id,state:"APPROVED",fingerprint:"a".repeat(64),proposal,risk_policy_json:JSON.stringify(policy)};
+   return getIntentOverride?getIntentOverride(base,id):base;
+  },
   async claimSubmission(input){calls.claims.push(input);return {claimed:true,state:"SUBMITTING",clOrdId:"demoOrder0001"};},
   async markPostStarted(input){calls.postStarts.push(input);return {marked:true,intentId:input.intentId,postStartedAt:now};},
   async recordPreflightFailure(input){calls.preflightFailures.push(input);return {intentId:input.intentId,state:"LOCAL_FAILED"};},
-  async recordSubmissionOutcome(input){calls.outcomes.push(input);return {intentId:input.intentId,state:input.outcome};}
+  async recordSubmissionOutcome(input){calls.outcomes.push(input);return {intentId:input.intentId,state:input.outcome};},
+  ...ledgerOverrides
  };
  const signer=signerOverride||{mode:"demo",writeEnabled:true,async signOrder(input){
   assert.equal(input.method,"POST");assert.equal(input.path,"/api/v5/trade/order");assert.equal(input.body,body);
