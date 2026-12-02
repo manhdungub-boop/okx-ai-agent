@@ -647,11 +647,11 @@ test("safe reconciliation of another intent cannot clear an unresolved terminal-
   }});
   ledger.approveIntent({intentId:"terminal-flat",fingerprint:second.result.fingerprint,confirmationPhrase:"APPROVE terminal-flat",reviewer:"reviewer",authority,now});
   ledger.claimSubmission({intentId:"terminal-flat",fingerprint:second.result.fingerprint,
-   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:20,marginUsdt:10}]},policy,now});
-  ledger.recordSubmissionOutcome({intentId:"terminal-flat",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-flat",now});
-  ledger.recordReconciliation({intentId:"terminal-flat",now,observation:{
-   verified:true,state:"FILLED",clOrdId:"cl-flat",observedAt:now,exchangeOrderFillAt:now,exchangeOrderUpdatedAt:now,
-   accountSnapshotAt:now,filledSize:"1",cumulativeFilledNotionalUsdt:10,remainingOrderNotionalUsdt:0,
+   reconciledState:{observedAt:now+1,equityUsdt:50,openPositions:[{instrumentId:"BTC-USDT-SWAP",notionalUsdt:20,marginUsdt:10}]},policy,now:now+1});
+  ledger.recordSubmissionOutcome({intentId:"terminal-flat",outcome:"ACKNOWLEDGED",exchangeOrderId:"exchange-flat",now:now+1});
+  ledger.recordReconciliation({intentId:"terminal-flat",now:now+1,observation:{
+   verified:true,state:"FILLED",clOrdId:"cl-flat",observedAt:now+1,exchangeOrderFillAt:now+1,exchangeOrderUpdatedAt:now+1,
+   accountSnapshotAt:now+1,filledSize:"1",cumulativeFilledNotionalUsdt:10,remainingOrderNotionalUsdt:0,
    positionNotionalUsdt:0,reconciledFilledNotionalUsdt:10,protectionVerified:false,parentTerminal:true,positionReconciled:true
   }});
   ledger.freezeScope({intentId:"terminal-open",reason:"POSITION_RECONCILIATION_READ_FAILED",now:now+1000});
