@@ -732,3 +732,52 @@ test("clears a safe terminal freeze when the blocking pending approval expires",
  } finally {db.close();}
 });
 
+
+test("REJECTED freeze owner remains alarm-eligible until position reconciliation is verified",async()=>{
+ const {db,ledger,authority}=fixture();
+ try {
+  const owner=await prepared(ledger,{intentId:"rejected-owner",clientOrderId:"cl-rejected",algoClientOrderId:"algo-rejected"});
+  await prepared(ledger,{intentId:"other-pending",instrumentId:"ETH-USDT-SWAP",clientOrderId:"cl-pending",algoClientOrderId:"algo-pending"});
+  ledger.approveIntent({intentId:"rejected-owner",fingerprint:owner.result.fingerprint,
+   confirmationPhrase:"APPROVE rejected-owner",reviewer:"reviewer",authority,now});
+  ledger.claimSubmission({intentId:"rejected-owner",fingerprint:owner.result.fingerprint,
+   reconciledState:{observedAt:now,equityUsdt:50,openPositions:[]},policy,now});
+  ledger.recordSubmissionOutcome({intentId:"rejected-owner",outcome:"UNKNOWN",now});
+  const uncertain={verified:true,state:"REJECTED",clOrdId:"cl-rejected",observedAt:now+1,
+   exchangeOrderFillAt:now+1,exchangeOrderUpdatedAt:now+1,accountSnapshotAt:now+1,
+   filledSize:"0",cumulativeFilledNotionalUsdt:0,remainingOrderNotionalUsdt:0,
+   positionNotionalUsdt:0,reconciledFilledNotionalUsdt:0,protectionVerified:false,
+   parentTerminal:true,positionReconciled:false};
+  ledger.recordReconciliation({intentId:"rejected-owner",observation:uncertain,now:now+1});
+  assert.equal(ledger.getIntent("rejected-owner").state,S.REJECTED);
+  assert.equal(ledger.getFreeze().frozen,true);
+  assert.equal(ledger.getNextReconciliationAt(),now+5001);
+  const due=ledger.listReconciliationCandidates({now:now+5001});
+  assert.ok(due.some(item=>item.intentId==="rejected-owner"&&item.state===S.REJECTED));
+  assert.equal(ledger.deferReconciliation({intentId:"rejected-owner",reason:"POSITION_NOT_VERIFIED",now:now+5001,retryAfterMs:5000}).nextReconcileAt,now+10001);
+  ledger.listReconciliationCandidates({now:now+60000});
+  assert.equal(ledger.getIntent("other-pending").state,S.EXPIRED);
+  assert.equal(ledger.getFreeze().frozen,true);
+  ledger.recordReconciliation({intentId:"rejected-owner",observation:{
+   ...uncertain,observedAt:now+60001,exchangeOrderFillAt:now+60001,
+   exchangeOrderUpdatedAt:now+60001,accountSnapshotAt:now+60001,positionReconciled:true
+  },now:now+60001});
+  assert.equal(ledger.getFreeze().frozen,false);
+  assert.equal(ledger.getNextReconciliationAt(),null);
+ } finally {db.close();}
+});
+
+test("monitor-wide SQL freeze survives ordinary expiry until a complete monitor pass clears it",async()=>{
+ const {db,ledger}=fixture();
+ try {
+  await prepared(ledger,{intentId:"pending-before-monitor-failure"});
+  ledger.freezeScopeForMonitorFailure({now});
+  assert.deepEqual(ledger.getFreeze(),{frozen:true,reason:"MONITOR_FAILED"});
+  await assert.rejects(()=>prepared(ledger,{intentId:"blocked-by-monitor-failure"}),/ACCOUNT_SCOPE_FROZEN/);
+  ledger.listReconciliationCandidates({now:now+60001});
+  assert.equal(ledger.getIntent("pending-before-monitor-failure").state,S.EXPIRED);
+  assert.deepEqual(ledger.getFreeze(),{frozen:true,reason:"MONITOR_FAILED"});
+  assert.equal(ledger.clearMonitorFailureFreeze({now:now+60002}),true);
+  assert.deepEqual(ledger.getFreeze(),{frozen:false,reason:null});
+ } finally {db.close();}
+});
