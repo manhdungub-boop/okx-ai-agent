@@ -115,7 +115,6 @@ export function createGoogleReviewerOAuthHandler({
   const clientId = env?.GOOGLE_OAUTH_CLIENT_ID;
   const clientSecret = env?.GOOGLE_OAUTH_CLIENT_SECRET;
   if (!origin || typeof clientId !== "string" || !clientId.trim() || clientId.length > 512 ||
-      typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024 ||
       !executionLedger ||
       !["createOAuthTransaction", "consumeOAuthTransaction", "createReviewerSession",
         "resolveReviewerSession", "revokeReviewerSession"].every(key => typeof executionLedger[key] === "function") ||
@@ -127,6 +126,7 @@ export function createGoogleReviewerOAuthHandler({
   const callbackUri = origin + "/auth/google/callback";
 
   async function start(request) {
+    if (typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
     const url = new URL(request.url);
     if (url.search || url.hash) return json(400, "OAUTH_REQUEST_INVALID");
@@ -162,6 +162,7 @@ export function createGoogleReviewerOAuthHandler({
   }
 
   async function callback(request) {
+    if (typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
     const url = new URL(request.url);
     const codes = url.searchParams.getAll("code");
