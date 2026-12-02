@@ -113,6 +113,28 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
       }
       await this.#scheduleAlarm();
     }
+    async recordScheduledMonitorFailure() {
+      const now=Date.now();
+      const failure=Object.freeze({reason:"SCHEDULED_MONITOR_FAILED",failedAt:now,errorCode:"SCHEDULED_MONITOR_FAILED"});
+      this.#monitorFailureLatched=failure;
+      if(typeof this.ctx?.storage?.put!=="function"||typeof this.ctx?.storage?.setAlarm!=="function") {
+        fail("MONITOR_FAILURE_RECOVERY_STORAGE_UNAVAILABLE");
+      }
+      // Persist the independent fail-closed latch and recovery alarm before
+      // attempting SQL fallback writes; a partial SQL failure cannot reopen scope.
+      await this.ctx.storage.put(this.#monitorFailureKey,failure);
+      await this.ctx.storage.setAlarm(now+30000);
+      try {
+        const due=this.ledger.listReconciliationCandidates({now,limit:10});
+        for(const candidate of due) {
+          await this.ledger.freezeScope({intentId:candidate.intentId,reason:"MONITOR_FAILED",now});
+          await this.ledger.deferReconciliation({intentId:candidate.intentId,reason:"MONITOR_FAILED",now,retryAfterMs:30000});
+        }
+      } catch {
+        // The independent latch and alarm remain authoritative if SQL is unavailable.
+      }
+      return Object.freeze({frozen:true,retryAt:now+30000});
+    }
     async createIntent(input) { await this.#assertMonitorHealthy(); return this.ledger.createIntent(input); }
     async #verifiedReviewer(idToken) {
       if (!this.#authenticateGoogle || typeof idToken !== "string" || !idToken.trim()) {
