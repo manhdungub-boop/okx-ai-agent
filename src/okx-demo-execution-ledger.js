@@ -465,7 +465,9 @@ export class OkxDemoExecutionLedger {
     if (!text(intentId) || !observation || observation.verified !== true ||
         !allowedStates.includes(observation.state) ||
         !integer(observation.observedAt) || !integer(observation.exchangeOrderUpdatedAt) || !integer(observation.accountSnapshotAt) || !integer(now) || observation.observedAt > now || observation.exchangeOrderUpdatedAt > now || observation.accountSnapshotAt > now ||
-        observation.positionReconciled === true && observation.accountSnapshotAt < observation.exchangeOrderUpdatedAt ||
+        !integer(observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt) ||
+        (observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt) > observation.exchangeOrderUpdatedAt ||
+        (observation.positionReconciled === true && observation.accountSnapshotAt < (observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt)) ||
         typeof observation.protectionVerified !== "boolean" ||
         typeof observation.positionReconciled !== "boolean" ||
         typeof observation.parentTerminal !== "boolean" ||
@@ -567,7 +569,9 @@ export class OkxDemoExecutionLedger {
       const observationId = this.cryptoProvider?.randomUUID?.();
       if (!text(observationId)) fail("SECURE_RANDOM_UNAVAILABLE");
       const observationJson = JSON.stringify({
-        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,exchangeOrderUpdatedAt:observation.exchangeOrderUpdatedAt,accountSnapshotAt:observation.accountSnapshotAt,
+        clOrdId:observation.clOrdId,state:next,observedAt:observation.observedAt,
+        exchangeOrderFillAt:observation.exchangeOrderFillAt ?? observation.exchangeOrderUpdatedAt,
+        exchangeOrderUpdatedAt:observation.exchangeOrderUpdatedAt,accountSnapshotAt:observation.accountSnapshotAt,
         filledSize:observation.filledSize,cumulativeFilledNotionalUsdt:cumulativeFilled,
         reconciledFilledNotionalUsdt:reconciledFilledUnits / 100000000,
         remainingOrderNotionalUsdt:remainingOrder,positionNotionalUsdt:positionNotional,
