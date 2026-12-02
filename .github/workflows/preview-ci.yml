@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: ["preview/**"]
+    branches: ["preview/**", "fix/**"]
 permissions:
   contents: read
 jobs:
