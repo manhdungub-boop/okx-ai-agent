@@ -25,7 +25,7 @@ function streamConfig(kind) {
  */
 export async function syncOkxDemoPnlHistory({
   mode, accountClient, ledger, clock = () => Date.now(),
-  limit = 100, maxPagesPerStream = 2
+  limit = 100, maxPagesPerStream = 2, instruments = INSTRUMENTS
 } = {}) {
   if (mode !== "demo") fail("DEMO_MODE_REQUIRED");
   if (!accountClient || !ledger ||
@@ -47,7 +47,7 @@ export async function syncOkxDemoPnlHistory({
     const fetchPage = accountClient[config.fetchName];
     if (typeof fetchPage !== "function") fail("OKX_DEMO_HISTORY_METHOD_REQUIRED");
 
-    for (const instId of INSTRUMENTS) {
+    for (const instId of instruments) {
       const streamKey = `${config.streamPrefix}:${instId}`;
       let checkpoint = await ledger.getImportCheckpoint(streamKey);
       if (checkpoint?.complete) {
