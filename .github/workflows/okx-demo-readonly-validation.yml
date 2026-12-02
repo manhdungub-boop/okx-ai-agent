@@ -2,22 +2,14 @@ name: OKX Demo Read-only Validation
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["preview/**"]
-    paths:
-      - "scripts/okx-demo-readonly-smoke.js"
-      - ".github/workflows/okx-demo-readonly-validation.yml"
-
-permissions:
-  contents: read
-
-concurrency:
-  group: okx-demo-readonly-validation
-  cancel-in-progress: false
-
 jobs:
   validate-demo-readonly:
+    # The Preview environment contains Demo-only API credentials.
+    # Manual dispatch from any other ref must skip before secrets are exposed.
+    if: github.ref == 'refs/heads/preview/demo-execution-ledger-v1'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 3
     environment: preview
     steps:

@@ -3,17 +3,55 @@ const API_BASE="https://openapi.okx.com", DEMO_HEADER="1", ALLOWED=["BTC-USDT-SW
 function fail(code){throw new Error(code);}
 function timestamp(clock){const d=new Date(clock());if(!Number.isFinite(d.getTime()))fail("INVALID_CLOCK");return d.toISOString();}
 function sign(secret,t,path){return createHmac("sha256",secret).update(t+"GET"+path).digest("base64");}
+async function readBoundedErrorJson(response){
+ const reader=response?.body?.getReader?.();
+ if(!reader)return null;
+ const chunks=[];let total=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(!(value instanceof Uint8Array))return null;
+   if(value.byteLength>MAX_BYTES-total){
+    try{await reader.cancel();}catch{}
+    return null;
+   }
+   total+=value.byteLength;chunks.push(value);
+  }
+ }catch{
+  try{await reader.cancel();}catch{}
+  return null;
+ }finally{
+  try{reader.releaseLock();}catch{}
+ }
+ const bytes=new Uint8Array(total);let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ try{return JSON.parse(new TextDecoder().decode(bytes));}catch{return null;}
+}
 async function requestJson(ctx,path){
  const t=timestamp(ctx.clock), controller=new AbortController(); let timer;
  try{
   const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error("OKX_DEMO_REQUEST_TIMEOUT"));},ctx.timeoutMs);});
   const response=await Promise.race([ctx.fetchImpl(API_BASE+path,{method:"GET",headers:{accept:"application/json","OK-ACCESS-KEY":ctx.apiKey,"OK-ACCESS-SIGN":sign(ctx.secretKey,t,path),"OK-ACCESS-TIMESTAMP":t,"OK-ACCESS-PASSPHRASE":ctx.passphrase,"x-simulated-trading":DEMO_HEADER},redirect:"error",signal:controller.signal}),timeout]);
-  if(!response||response.status!==200||response.ok!==true)fail("OKX_DEMO_HTTP_ERROR");
+  if(!response||response.status!==200||response.ok!==true){
+   const error=new Error("OKX_DEMO_HTTP_ERROR");
+   if(Number.isInteger(response?.status))error.statusCode=response.status;
+   // Preserve only the numeric exchange error code for safe diagnostics.
+   // Never include the response message or request headers in thrown errors.
+   const failureBody=await readBoundedErrorJson(response);
+   if(typeof failureBody?.code==="string"&&/^\d{1,8}$/.test(failureBody.code))error.apiCode=failureBody.code;
+   throw error;
+  }
   const len=response.headers?.get?.("content-length");if(len!=null){const n=Number(len);if(!Number.isSafeInteger(n)||n<0||n>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");}
   if(!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(response.headers?.get?.("content-type")??""))fail("OKX_DEMO_CONTENT_TYPE_INVALID");
   const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length>MAX_BYTES)fail("OKX_DEMO_RESPONSE_TOO_LARGE");
   let body;try{body=JSON.parse(bytes.toString("utf8"));}catch{fail("OKX_DEMO_JSON_INVALID");}
-  if(!body||body.code!=="0"||!Array.isArray(body.data))fail("OKX_DEMO_API_ERROR");return body.data;
+  if(!body||body.code!=="0"||!Array.isArray(body.data)){
+   const error=new Error("OKX_DEMO_API_ERROR");
+   if(typeof body?.code==="string"&&/^\d{1,8}$/.test(body.code))error.apiCode=body.code;
+   throw error;
+  }
+  return body.data;
  }finally{clearTimeout(timer);}
 }
 export function createOkxDemoReadOnlyAccountClient({mode,apiKey,secretKey,passphrase,fetchImpl=globalThis.fetch,clock=()=>new Date(),timeoutMs=5000}={}){

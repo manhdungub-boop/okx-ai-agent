@@ -31,9 +31,18 @@ test("Web Crypto signer matches the OKX HMAC-SHA256 Base64 test vector", async (
   assert.equal(Object.isFrozen(headers), true);
 });
 
-test("allows only the two explicitly required Demo account snapshot GET paths", async () => {
+test("allows only account snapshots and fixed read-only order/algo lookup paths", async () => {
   const headers = await signer().signGet("/api/v5/account/account-position-risk?instType=SWAP");
   assert.equal(headers["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=demoOrder0001"))["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/trade/order-algo?algoClOrdId=demoProtect0001"))["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/account/config"))["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP"))["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/account/leverage-info?instId=BTC-USDT-SWAP&mgnMode=isolated"))["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&mgnMode=isolated&limit=100"))["x-simulated-trading"], "1");
+  assert.equal((await signer().signGet("/api/v5/account/positions-history?instType=SWAP&instId=ETH-USDT-SWAP&mgnMode=isolated&limit=100"))["x-simulated-trading"], "1");
+  await assert.rejects(() => signer().signGet("/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=bad!"), /GET_PATH_NOT_ALLOWED/);
+  await assert.rejects(() => signer().signGet("/api/v5/trade/order-algo?algoClOrdId=demoProtect0001&instId=BTC-USDT-SWAP"), /GET_PATH_NOT_ALLOWED/);
   await assert.rejects(() => signer().signGet("/api/v5/trade/order"), /GET_PATH_NOT_ALLOWED/);
   await assert.rejects(() => signer().signGet("/api/v5/trade/cancel-order"), /GET_PATH_NOT_ALLOWED/);
   await assert.rejects(() => signer().signGet("/api/v5/account/balance?ccy=USDT"), /GET_PATH_NOT_ALLOWED/);

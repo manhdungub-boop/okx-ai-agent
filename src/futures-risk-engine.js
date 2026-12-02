@@ -93,8 +93,11 @@ export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLI
   }
   if (notional > policy.maxPositionNotionalUsdt) return deny("POSITION_NOTIONAL_LIMIT");
   if (modeledLoss > policy.maxLossPerTradeUsdt) return deny("PER_TRADE_LOSS_LIMIT");
-  if (!positive(s.equityUsdt) || s.equityUsdt > policy.capitalUsdt) return deny("INVALID_SIMULATED_EQUITY");
-  if (marginRequired > s.equityUsdt) return deny("INSUFFICIENT_SIMULATED_MARGIN");
+  if (!positive(s.equityUsdt)) return deny("INVALID_SIMULATED_EQUITY");
+  // Treat policy capital as the maximum risk budget, not an assertion that
+  // the Demo account balance must equal or be below that budget.
+  const riskCapitalUsdt = Math.min(s.equityUsdt, policy.capitalUsdt);
+  if (marginRequired > riskCapitalUsdt) return deny("INSUFFICIENT_SIMULATED_MARGIN");
 
   const dailyLoss = s.dailyRealizedLossUsdt;
   const weeklyLoss = s.weeklyRealizedLossUsdt;
@@ -117,7 +120,7 @@ export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLI
     if (!Number.isFinite(exposure) || !Number.isFinite(usedMargin)) return deny("INVALID_POSITION_STATE");
   }
   if (exposure + notional > policy.maxAggregateExposureUsdt) return deny("AGGREGATE_EXPOSURE_LIMIT");
-  if (usedMargin + marginRequired > s.equityUsdt) return deny("INSUFFICIENT_SIMULATED_MARGIN");
+  if (usedMargin + marginRequired > riskCapitalUsdt) return deny("INSUFFICIENT_SIMULATED_MARGIN");
 
   if (!Number.isFinite(rewardRisk) || rewardRisk < policy.minRewardRisk) return deny("REWARD_RISK_TOO_LOW");
   return {
@@ -125,6 +128,6 @@ export function evaluateFuturesProposal(p, s = {}, policy = DEFAULT_FUTURES_POLI
     reasons: [],
     metrics: { notionalUsdt: notional, marginRequiredUsdt: marginRequired, modeledLossUsdt: modeledLoss,
       grossRewardUsdt: grossReward, feeReserveUsdt: feeReserve, fundingReserveUsdt: fundingReserve,
-      rewardRisk, leverage: p.leverage, marginMode: p.marginMode }
+      rewardRisk, leverage: p.leverage, marginMode: p.marginMode, riskCapitalUsdt }
   };
 }

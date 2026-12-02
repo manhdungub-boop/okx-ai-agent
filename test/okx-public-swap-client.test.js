@@ -31,6 +31,11 @@ test("reads only allowlisted USDT linear SWAP public endpoints without credentia
   const snapshot = await client.getMarketSnapshot(instId);
   assert.equal(snapshot.instrumentId, instId);
   assert.equal(snapshot.contractValue, 0.01);
+  assert.equal(snapshot.ctVal, "0.01");
+  assert.equal(snapshot.ctValCcy, "BTC");
+  assert.equal(snapshot.lotSz, "1");
+  assert.equal(snapshot.minSz, "1");
+  assert.equal(snapshot.tickSz, "0.1");
   assert.equal(snapshot.markPrice, 60000);
   assert.equal(snapshot.fundingRate, 0.0001);
   assert.equal(snapshot.nextFundingTime, 1800003600000);

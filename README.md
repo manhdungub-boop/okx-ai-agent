@@ -108,7 +108,7 @@ Official endpoint references:
 - OKX [Get account configuration](https://www.okx.com/docs-v5/en/#rest-api-account-get-account-configuration)
 
 ## Explicitly not implemented
-No real identity-provider configuration or OIDC discovery, Demo credentials or live account access, order placement/cancellation, trading adapter, Production deployment, or live trading. No withdrawal permission is to be granted. The Preview HTTP server does not submit orders. Production remains disabled.
+No verified Preview runtime composition or deployed execution route, no production deployment, and no live account access or live trading. Source modules for the Demo execution coordinator, fixed-scope order signing/submission, durable one-time approval, and read-only reconciliation exist, but they are not wired into the Worker entrypoint and have not passed a real end-to-end Demo order test. The Worker HTTP entrypoint intentionally returns 404; scheduled account snapshots and the optional scheduled execution monitor are read-only. Do not enable the execution route until the isolated Preview Wrangler configuration, Google reviewer identity, dedicated execution Durable Object namespace, secret bindings, billing/free-tier evidence, and E2E recovery/protection tests are independently verified. No withdrawal, transfer, cancel, amend, or Live permission is authorized. Production remains disabled.
 
 
 ## Demo account-to-risk-state reconciliation

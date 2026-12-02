@@ -1,10 +1,27 @@
 const DEMO_HEADER = "1";
 const ALLOWED_GET_PATHS = new Set([
   "/api/v5/account/balance",
-  "/api/v5/account/account-position-risk?instType=SWAP"
+  "/api/v5/account/account-position-risk?instType=SWAP",
+  "/api/v5/account/config",
+  "/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP",
+  "/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&mgnMode=isolated&limit=100",
+  "/api/v5/account/positions-history?instType=SWAP&instId=ETH-USDT-SWAP&mgnMode=isolated&limit=100"
 ]);
 
 function fail(code) { throw new Error(code); }
+function allowedGetPath(value) {
+  if (ALLOWED_GET_PATHS.has(value)) return true;
+  if (typeof value !== "string") return false;
+  const orderPrefix = "/api/v5/trade/order?instId=";
+  const algoPrefix = "/api/v5/trade/order-algo?algoClOrdId=";
+  const leveragePrefix = "/api/v5/account/leverage-info?instId=";
+  return (value.startsWith(orderPrefix) &&
+      /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&clOrdId=[A-Za-z0-9]{1,32}$/.test(value.slice(orderPrefix.length))) ||
+    (value.startsWith(algoPrefix) &&
+      /^[A-Za-z0-9]{1,32}$/.test(value.slice(algoPrefix.length))) ||
+    (value.startsWith(leveragePrefix) &&
+      /^(?:BTC-USDT-SWAP|ETH-USDT-SWAP)&mgnMode=isolated$/.test(value.slice(leveragePrefix.length)));
+}
 function validSecret(value) { return typeof value === "string" && value.trim().length > 0; }
 
 function toBase64(bytes) {
@@ -15,8 +32,7 @@ function toBase64(bytes) {
 
 /**
  * Workers-Web-Crypto implementation of OKX Demo GET request signing.
- * This deliberately signs only the two account snapshot endpoints needed by
- * the Preview snapshot runtime. It has no order/write signing surface.
+ * This signs two account snapshot endpoints plus fixed, parameter-validated read-only parent/algo order lookups. It has no order/write signing surface.
  */
 export function createOkxDemoWebCryptoSigner({
   mode, readOnly, apiKey, secretKey, passphrase,
@@ -35,7 +51,7 @@ export function createOkxDemoWebCryptoSigner({
   }
 
   async function signGet(requestPath) {
-    if (typeof requestPath !== "string" || !ALLOWED_GET_PATHS.has(requestPath)) {
+    if (typeof requestPath !== "string" || !allowedGetPath(requestPath)) {
       fail("OKX_DEMO_GET_PATH_NOT_ALLOWED");
     }
     const now = clock();

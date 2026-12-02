@@ -1,6 +1,8 @@
 import { createOkxDemoWebCryptoSigner } from "./okx-demo-webcrypto-signer.js";
 import { createOkxDemoWorkerAccountClient } from "./okx-demo-worker-account-client.js";
 import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
+import { runOkxDemoExecutionMonitorCron } from "./okx-demo-execution-monitor-cron.js";
+import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-ledger-binding.js";
 export { OkxDemoSnapshotLedger } from "./okx-demo-durable-object-ledger.js";
 
 const MIN_INTERVAL_MS = 60_000;
@@ -91,5 +93,27 @@ export default {
       console.error("OKX_DEMO_CRON_FAILED");
     });
     ctx.waitUntil(task);
+
+    // Optional, separately gated scheduled reconciliation. This monitor only
+    // performs authenticated Demo GETs; it has no order-write client.
+    if (env?.OKX_DEMO_EXECUTION_MONITOR_ENABLED === "true") {
+      const monitorTask = runOkxDemoExecutionMonitorCron(env).then(result => {
+        if (result.status === "ATTENTION_REQUIRED") {
+          console.error("OKX_DEMO_EXECUTION_MONITOR_ATTENTION_REQUIRED");
+        }
+        return result;
+      }).catch(async () => {
+        // Route failures through the scope-owned Durable Object latch so a
+        // scheduled failure blocks new entries and retains a recovery alarm.
+        try {
+          const ledger=getOkxDemoExecutionLedgerStub(env);
+          await ledger.recordScheduledMonitorFailure();
+        } catch {
+          // Fixed marker only; never log credentials, tokens, or exchange bodies.
+        }
+        console.error("OKX_DEMO_EXECUTION_MONITOR_FAILED");
+      });
+      ctx.waitUntil(monitorTask);
+    }
   }
 };

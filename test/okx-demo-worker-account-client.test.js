@@ -50,6 +50,33 @@ test("Workers account client reads only Demo balance and account-position-risk e
   assert.equal(typeof client.cancelOrder, "undefined");
 });
 
+
+test("Workers client exposes fixed read-only risk, order and attached-algo reconciliation calls",async()=>{
+ const {calls,client}=createClient(async url=>{
+  const parsed=new URL(url);
+  if(parsed.pathname.endsWith("/account/positions")) return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",pos:"0"}]);
+  if(parsed.pathname.endsWith("/account/config")) return response([{acctLv:"2",posMode:"net_mode"}]);
+  if(parsed.pathname.endsWith("/account/leverage-info")) return response([{instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"net",lever:"2"}]);
+  if(parsed.pathname.endsWith("/trade/order")) return response([{instId:"BTC-USDT-SWAP",clOrdId:"demoOrder0001",ordId:"order-1",state:"live",accFillSz:"0",sz:"1",cTime:"1799999999000",uTime:"1799999999500"}]);
+  if(parsed.pathname.endsWith("/trade/order-algo")) return response([{instId:"BTC-USDT-SWAP",algoClOrdId:"demoProtect0001",state:"effective"}]);
+  throw new Error("UNEXPECTED_ENDPOINT");
+ });
+ assert.equal((await client.getPositions()).data[0].instId,"BTC-USDT-SWAP");
+ assert.equal((await client.getAccountConfig()).data[0].posMode,"net_mode");
+ assert.equal((await client.getLeverageInfo("BTC-USDT-SWAP")).data[0].lever,"2");
+ assert.equal((await client.getOrderByClientId("BTC-USDT-SWAP","demoOrder0001")).data[0].ordId,"order-1");
+ assert.equal((await client.getAlgoOrderByClientId("demoProtect0001")).data[0].state,"effective");
+ assert.deepEqual(calls,[
+  "/api/v5/account/positions?instType=SWAP&instId=BTC-USDT-SWAP,ETH-USDT-SWAP",
+  "/api/v5/account/config",
+  "/api/v5/account/leverage-info?instId=BTC-USDT-SWAP&mgnMode=isolated",
+  "/api/v5/trade/order?instId=BTC-USDT-SWAP&clOrdId=demoOrder0001",
+  "/api/v5/trade/order-algo?algoClOrdId=demoProtect0001"
+ ]);
+ assert.equal(typeof client.placeOrder,"undefined");
+ assert.equal(typeof client.cancelOrder,"undefined");
+});
+
 test("Workers account client rejects Live mode, invalid responses and non-JSON payloads", async () => {
   const signer = { mode: "demo", readOnly: true, signGet: async () => ({}) };
   assert.throws(() => createOkxDemoWorkerAccountClient({
@@ -167,4 +194,27 @@ test("Workers account client rejects structurally invalid Demo balance and risk 
     fetchImpl: async () => response([{ ts: "not-a-timestamp", balData: [], posData: [] }])
   });
   await assert.rejects(() => invalidRisk.getAccountPositionRisk(), /OKX_DEMO_ACCOUNT_POSITION_RISK_INVALID/);
+});
+
+
+test("Workers account client requests isolated history and validates documented close fields",async()=>{
+ const {calls,client}=createClient(async url=>{
+  assert.ok(url.includes("/api/v5/account/positions-history?instType=SWAP&instId=BTC-USDT-SWAP&mgnMode=isolated&limit=100"));
+  return response([{instType:"SWAP",instId:"BTC-USDT-SWAP",mgnMode:"isolated",posSide:"long",direction:"long",closeTotalPos:"1",cTime:"1800000000000",uTime:"1800000000001"}]);
+ });
+ const result=await client.getPositionsHistory("BTC-USDT-SWAP");
+ assert.equal(result.data[0].closeTotalPos,"1");
+ assert.ok(calls[0].includes("mgnMode=isolated"));
+});
+
+
+test("order lookup treats only explicit OKX 51603 with empty data as not found", async () => {
+  const { client } = createClient(async url => {
+    assert.ok(url.includes("/api/v5/trade/order?"));
+    return response([], { code: "51603" });
+  });
+  const result = await client.getOrderByClientId("BTC-USDT-SWAP", "demoOrder0001");
+  assert.deepEqual(result.data, []);
+  const { client: otherError } = createClient(async () => response([], { code: "500" }));
+  await assert.rejects(() => otherError.getOrderByClientId("BTC-USDT-SWAP", "demoOrder0001"), /OKX_DEMO_API_ERROR/);
 });

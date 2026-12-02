@@ -124,10 +124,28 @@ test("cron does not claim a lease when snapshot storage read fails", async () =>
   assert.deepEqual(ledger.calls, []);
 });
 
-test("Worker exposes no public HTTP API", async () => {
-  const response = await worker.fetch(new Request("https://preview.invalid/"));
-  assert.equal(response.status, 404);
-  assert.equal(await response.text(), "Not Found");
+test("Worker exposes no public HTTP API, even when execution-related flags are present", async () => {
+  const env = {
+    OKX_DEMO_MODE: "demo",
+    OKX_DEMO_EXECUTION_HTTP_ENABLED: "true",
+    OKX_DEMO_EXECUTION_WRITE_ENABLED: "true",
+    OKX_DEMO_EXECUTION_MONITOR_ENABLED: "true",
+    OKX_DEMO_EXECUTION_SCOPE_ID: "preview-demo-scope",
+    OKX_DEMO_EXECUTION_LEDGER: {
+      idFromName() { throw new Error("HTTP_REQUEST_MUST_NOT_ACCESS_EXECUTION_LEDGER"); },
+      get() { throw new Error("HTTP_REQUEST_MUST_NOT_ACCESS_EXECUTION_LEDGER"); }
+    }
+  };
+  const paths = [
+    ["GET", "https://preview.invalid/"],
+    ["GET", "https://preview.invalid/api/demo/execution/health"],
+    ["POST", "https://preview.invalid/api/demo/execution/proposals"]
+  ];
+  for (const [method, url] of paths) {
+    const response = await worker.fetch(new Request(url, { method }), env, {});
+    assert.equal(response.status, 404);
+    assert.equal(await response.text(), "Not Found");
+  }
 });
 
 test("Worker module exports the Durable Object class for its dedicated binding", () => {
@@ -148,4 +166,57 @@ test("scheduled handler registers a caught task and does not leak Cron errors", 
   } finally {
     console.error = previousError;
   }
+});
+
+
+test("scheduled execution monitor remains opt-in and uses a separate waitUntil task", async () => {
+  let accessedExecutionNamespace = false;
+  const registered = [];
+  const ctx = { waitUntil(promise) { registered.push(promise); } };
+  const previousError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+  try {
+    await worker.scheduled({}, {
+      OKX_DEMO_MODE: "demo",
+      OKX_DEMO_EXECUTION_MONITOR_ENABLED: "true",
+      OKX_DEMO_EXECUTION_SCOPE_ID: "preview-demo-scope",
+      OKX_DEMO_EXECUTION_LEDGER: {
+        idFromName(name) {
+          assert.equal(name, "okx-demo-execution-v1:preview-demo-scope");
+          return "execution-object-id";
+        },
+        get(id) {
+          assert.equal(id, "execution-object-id");
+          accessedExecutionNamespace = true;
+          return {};
+        }
+      }
+    }, ctx);
+    assert.equal(registered.length, 2);
+    await Promise.all(registered);
+    assert.equal(accessedExecutionNamespace, true);
+    assert.deepEqual(logs.sort(), [
+      ["OKX_DEMO_CRON_FAILED"],
+      ["OKX_DEMO_EXECUTION_MONITOR_FAILED"]
+    ].sort());
+  } finally {
+    console.error = previousError;
+  }
+});
+
+test("scheduled execution monitor is not started unless the exact opt-in flag is true", async () => {
+  const registered = [];
+  const ctx = { waitUntil(promise) { registered.push(promise); } };
+  await worker.scheduled({}, {
+    OKX_DEMO_MODE: "demo",
+    OKX_DEMO_EXECUTION_MONITOR_ENABLED: "1",
+    OKX_DEMO_EXECUTION_SCOPE_ID: "preview-demo-scope",
+    OKX_DEMO_EXECUTION_LEDGER: {
+      idFromName() { throw new Error("MUST_NOT_BE_ACCESSED"); },
+      get() { throw new Error("MUST_NOT_BE_ACCESSED"); }
+    }
+  }, ctx);
+  assert.equal(registered.length, 1);
+  await Promise.all(registered);
 });

@@ -28,6 +28,13 @@ test("approves bounded isolated short", () => {
   assert.equal(evaluateFuturesProposal(short, state, DEFAULT_FUTURES_POLICY, now).approved, true);
 });
 
+
+test("caps risk capital at policy budget when Demo account equity is higher",()=>{
+ const result=evaluateFuturesProposal(long,{...state,equityUsdt:10000},DEFAULT_FUTURES_POLICY,now);
+ assert.equal(result.approved,true);
+ assert.equal(result.metrics.riskCapitalUsdt,50);
+});
+
 test("fails closed when risk-state provenance or strategy loss metrics are missing", () => {
   assert.equal(evaluateFuturesProposal(long, { ...state, source: undefined }, DEFAULT_FUTURES_POLICY, now).reasons[0], "UNTRUSTED_RISK_STATE");
   const { dailyRealizedLossUsdt, ...missing } = state;

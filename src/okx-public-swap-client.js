@@ -36,10 +36,10 @@ async function requestJson(fetchImpl, path, timeoutMs) {
     }
     const type = response.headers?.get?.("content-type") ?? "";
     if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(type)) fail("OKX_PUBLIC_CONTENT_TYPE_INVALID");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > MAX_RESPONSE_BYTES) fail("OKX_PUBLIC_RESPONSE_TOO_LARGE");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_PUBLIC_RESPONSE_TOO_LARGE");
     let body;
-    try { body = JSON.parse(bytes.toString("utf8")); }
+    try { body = JSON.parse(new TextDecoder().decode(bytes)); }
     catch { fail("OKX_PUBLIC_JSON_INVALID"); }
     if (!body || body.code !== "0" || !Array.isArray(body.data)) fail("OKX_PUBLIC_API_ERROR");
     return body.data;
@@ -61,6 +61,16 @@ export function createOkxPublicSwapClient({ fetchImpl = globalThis.fetch, timeou
         instrument.ctType !== "linear" || instrument.state !== "live") fail("OKX_INSTRUMENT_NOT_TRADABLE");
     return Object.freeze({
       instrumentId: instrument.instId,
+      // Preserve the exchange's exact decimal strings for the order payload
+      // validator; numeric aliases below are for risk arithmetic only.
+      instType: instrument.instType,
+      ctType: instrument.ctType,
+      ctVal: instrument.ctVal,
+      ctValCcy: instrument.ctValCcy,
+      settleCcy: instrument.settleCcy,
+      lotSz: instrument.lotSz,
+      minSz: instrument.minSz,
+      tickSz: instrument.tickSz,
       contractValue: numeric(instrument.ctVal),
       contractValueCurrency: instrument.ctValCcy,
       settlementCurrency: instrument.settleCcy,
