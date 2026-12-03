@@ -228,6 +228,12 @@ class IndicatorTests(unittest.TestCase):
         ticker = {"last":"1","volCcy24h":"5000000"}
         self.assertFalse(is_eligible_crypto_spot(item,ticker,1000000))
 
+    def test_universe_rejects_rlusd_stablecoin_base(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"RLUSD","instCategory":"1","instId":"RLUSD-USDT"}
+        ticker = {"last":"1","volCcy24h":"5000000"}
+        self.assertFalse(is_eligible_crypto_spot(item,ticker,1000000))
+
     def test_universe_accepts_crypto_category_with_volume(self):
         from agent import is_eligible_crypto_spot
         item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"1","instId":"BTC-USDT"}
