@@ -1,6 +1,11 @@
 import unittest
 
-from hybrid_backtest import _settle_trade, run_backtest
+from hybrid_backtest import (
+    _historical_short_funding_pnl,
+    _settle_trade,
+    _fill_prices,
+    run_backtest,
+)
 
 
 def flat_candles(count=220):
@@ -23,6 +28,16 @@ class HybridBacktestTests(unittest.TestCase):
         self.assertGreater(receives["funding_pnl_usdt"], 0)
         self.assertLess(pays["funding_pnl_usdt"], 0)
 
+    def test_historical_funding_only_counts_settlements_during_position(self):
+        events = [
+            {"timestamp": 1000, "rate": 0.001},
+            {"timestamp": 1500, "rate": 0.0005},
+            {"timestamp": 2000, "rate": -0.0002},
+            {"timestamp": 2500, "rate": 0.001},
+        ]
+        pnl = _historical_short_funding_pnl(1000, 2000, 10000, events)
+        self.assertAlmostEqual(pnl, 3.0)
+
     def test_flat_market_does_not_force_trades(self):
         result = run_backtest(flat_candles(), initial_equity_usdt=1000)
         self.assertEqual(result["trade_count"], 0)
@@ -34,17 +49,12 @@ class HybridBacktestTests(unittest.TestCase):
             run_backtest(flat_candles(), fee_rate=-0.1)
 
     def test_short_and_long_fill_slippage_is_adverse(self):
-        long_entry, long_exit = _fill_prices_for_test("LONG")
-        short_entry, short_exit = _fill_prices_for_test("SHORT")
+        long_entry, long_exit = _fill_prices("LONG", 100.0, 110.0, 0.001)
+        short_entry, short_exit = _fill_prices("SHORT", 100.0, 90.0, 0.001)
         self.assertGreater(long_entry, 100)
         self.assertLess(long_exit, 110)
         self.assertLess(short_entry, 100)
         self.assertGreater(short_exit, 90)
-
-
-def _fill_prices_for_test(side):
-    from hybrid_backtest import _fill_prices
-    return _fill_prices(side, 100.0, 90.0 if side == "SHORT" else 110.0, 0.001)
 
 
 if __name__ == "__main__":
