@@ -36,7 +36,7 @@ jobs:
           restore-keys: |
             okx-paper-state-${{ github.ref_name }}-
       - name: Compile
-        run: python -m compileall -q agent.py paper_sessions.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py strategies/time_series_momentum.py test_funding_carry.py test_agent.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
+        run: python -m compileall -q agent.py paper_sessions.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py multi_strategy_experiment.py strategies/time_series_momentum.py strategies/mean_reversion.py strategies/donchian_breakout.py test_multi_strategy.py test_funding_carry.py test_agent.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
       - name: Unit tests
         run: python -m unittest -v
       - name: Telegram connectivity smoke test
@@ -96,6 +96,15 @@ jobs:
       - name: Momentum candidate evaluation SOL (90 days, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         run: python strategy_experiment.py --inst-id SOL-USDT --candles 2220 --output data/momentum_SOL-USDT.json
+      - name: Multi-strategy evaluation BTC (90 days, research only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python multi_strategy_experiment.py --inst-id BTC-USDT --candles 2220 --output data/multistrategy_BTC-USDT.json
+      - name: Multi-strategy evaluation ETH (90 days, research only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python multi_strategy_experiment.py --inst-id ETH-USDT --candles 2220 --output data/multistrategy_ETH-USDT.json
+      - name: Multi-strategy evaluation SOL (90 days, research only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python multi_strategy_experiment.py --inst-id SOL-USDT --candles 2220 --output data/multistrategy_SOL-USDT.json
       - name: Funding carry monitor (public data, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         run: python funding_carry.py --output data/funding_carry.json
@@ -117,5 +126,6 @@ jobs:
             data/walkforward_*.json
             data/momentum_*.json
             data/funding_carry.json
+            data/multistrategy_*.json
           if-no-files-found: error
           retention-days: 7
