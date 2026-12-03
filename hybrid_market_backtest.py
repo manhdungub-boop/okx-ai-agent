@@ -14,7 +14,7 @@ from typing import Any
 from hybrid_backtest import run_backtest
 
 BASE_URL = "https://www.okx.com"
-ALLOWED_BARS = {"1H", "2H", "4H", "6H", "12H", "1D", "1Dutc", "1W"}
+BAR_HOURS = {"1H": 1.0, "2H": 2.0, "4H": 4.0, "6H": 6.0, "12H": 12.0, "1D": 24.0, "1Dutc": 24.0, "1W": 168.0}\nALLOWED_BARS = set(BAR_HOURS)
 
 
 def parse_candle(row: list[Any]) -> dict[str, Any]:
@@ -81,7 +81,7 @@ def fetch_completed_candles(inst_id: str, bar: str = "4H", limit: int = 900) -> 
 
 def build_market_report(inst_id: str, bar: str, limit: int, equity: float) -> dict[str, Any]:
     candles = fetch_completed_candles(inst_id, bar, limit)
-    backtest = run_backtest(candles, initial_equity_usdt=equity, bar_hours=4.0 if bar == "4H" else 1.0)
+    backtest = run_backtest(candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar])
     gate = (
         backtest["trade_count"] >= 30
         and backtest["net_pnl_usdt"] > 0
