@@ -16,6 +16,10 @@ class PaperPortfolioTests(unittest.TestCase):
         self.assertEqual(a,b)
         entry=next(x for x in a["ledger"] if x["type"]=="ENTRY")
         self.assertEqual(entry["timestamp"],data["BTC-USDT"][1]["timestamp"])
+        exit_row=next(x for x in a["ledger"] if x["type"]=="EXIT")
+        self.assertAlmostEqual(exit_row["net_pnl_usdt"],
+                               exit_row["gross_pnl_usdt"]-exit_row["entry_fee_usdt"]-exit_row["exit_fee_usdt"]+exit_row["funding_pnl_usdt"])
+        self.assertAlmostEqual(a["net_pnl_usdt"],sum(x["net_pnl_usdt"] for x in a["ledger"] if x["type"]=="EXIT"))
         self.assertFalse(a["execution_enabled"])
         self.assertEqual(a["orders_submitted"],0)
 
