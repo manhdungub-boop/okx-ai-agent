@@ -12,12 +12,14 @@ from strategy_experiment import _metrics
 from strategies.time_series_momentum import time_series_momentum_signal
 from strategies.mean_reversion import mean_reversion_signal
 from strategies.donchian_breakout import donchian_breakout_signal
+from strategy_router import route_signal
 
 STRATEGIES: dict[str, Callable] = {
     "baseline": None,
     "time_series_momentum": time_series_momentum_signal,
     "mean_reversion": mean_reversion_signal,
     "donchian_breakout": donchian_breakout_signal,
+    "regime_router": route_signal,
 }
 
 def evaluate_all(inst_id: str, candles: list[list[str]], initial_balance: float=1000.0,
