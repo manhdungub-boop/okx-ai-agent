@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from hybrid_paper_scan import scan_markets
 
 def downtrend_candles():
@@ -51,6 +52,18 @@ class HybridPaperScanTests(unittest.TestCase):
         report = scan_markets(self.universe, {"BTC-USDT-SWAP"}, self.fetch, lambda _: float("nan"))
         self.assertEqual(report["signals"][0]["action"], "NO_TRADE")
         self.assertIsNone(report["signals"][0]["current_funding_rate"])
+    def test_stablecoin_base_is_excluded(self):
+        report = scan_markets([{"instId": "RLUSD-USDT"}], set(), self.fetch, lambda _: None)
+        self.assertEqual(report["markets_evaluated"], 0)
+        self.assertEqual(report["markets_excluded"][0]["reason"], "STABLECOIN_BASE_ASSET")
+    def test_exit_signal_requires_verified_paper_position(self):
+        from hybrid_regime_router import HybridDecision
+        exit_decision = HybridDecision("BTC-USDT", "RANGE", "MEAN_REVERSION", "SPOT_EXIT_PAPER",
+                                       "EXIT_LONG", 100.0, 55.0, 1.0, "exit candidate")
+        with patch("hybrid_paper_scan.route_hybrid_signal", return_value=exit_decision):
+            report = scan_markets(self.universe, set(), self.fetch, lambda _: None)
+        self.assertEqual(report["signals"][0]["action"], "NO_TRADE")
+        self.assertEqual(report["signals"][0]["side"], "FLAT")
     def test_bad_instrument_rejected(self):
         report = scan_markets([{"instId": "BTC-USDC"}], set(), self.fetch, lambda _: None)
         self.assertEqual(report["markets_evaluated"], 0)
