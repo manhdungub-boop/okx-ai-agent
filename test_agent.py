@@ -97,8 +97,10 @@ class IndicatorTests(unittest.TestCase):
         position = ledger["positions"]["BTC-USDT"]
         self.assertAlmostEqual(position["stop_price"], position["entry_price"] - 4.0)
         cash_after_buy = ledger["cash_usdt"]
-        hold_below_stop = Signal("BTC-USDT", "HOLD", 90.0, 45.0, 99.0, 98.0, -0.1, 2.0, "test")
-        closed = apply_paper_trade(hold_below_stop, ledger)
+        # Stop management must run even while opening new paper buys is disabled.
+        buy_signal_below_stop = Signal("BTC-USDT", "BUY", 90.0, 55.0, 99.0, 98.0, 0.1, 2.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "false"}):
+            closed = apply_paper_trade(buy_signal_below_stop, ledger)
         self.assertTrue(closed.startswith("PAPER ATR STOP"))
         self.assertNotIn("BTC-USDT", ledger["positions"])
         self.assertGreater(ledger["cash_usdt"], cash_after_buy)
