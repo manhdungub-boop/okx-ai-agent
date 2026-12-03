@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from paper_sessions import paper_session_gate, record_completed_session
+from paper_risk import update_paper_risk_state
 
 BASE_URL = "https://www.okx.com"
 
@@ -202,6 +203,10 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     if s.action == "BUY" and not allow_buys:
         return f"PAPER BUY BLOCKED {s.inst_id}: PAPER_ALLOW_BUYS is disabled; signal recorded only"
 
+    risk_state = ledger.get("risk_state", {})
+    if s.action == "BUY" and risk_state and not risk_state.get("entries_allowed", False):
+        return f"PAPER BUY BLOCKED {s.inst_id}: portfolio risk halt ({risk_state.get('halt_reason', 'risk state unavailable')})"
+
     if s.action == "BUY" and s.inst_id not in positions and cash > 0:
         fill = s.price * (1.0 + slippage)
         if not math.isfinite(fill) or fill <= 0 or not math.isfinite(s.atr) or s.atr <= 0:
@@ -278,6 +283,20 @@ def run_once() -> int:
     state_path.write_text(json.dumps({"offset":(offset+len(batch))%len(universe)}))
     ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
+    # Mark open virtual positions from the latest public ticker snapshot.
+    mark_prices = {item["instId"]: item["last"] for item in universe}
+    risk_state = update_paper_risk_state(
+        ledger, mark_prices,
+        max_daily_loss_pct=float(os.getenv("PAPER_MAX_DAILY_LOSS_PCT", "2")),
+        max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "10")),
+    )
+    print(
+        f"Paper risk: equity={risk_state['last_equity']:.4f} USDT | "
+        f"daily={risk_state['daily_pnl_pct']:.2f}% | "
+        f"peak_DD={risk_state['peak_drawdown_pct']:.2f}% | "
+        f"new_entries_allowed={risk_state['entries_allowed']} | "
+        f"reason={risk_state['halt_reason']}"
+    )
     alerts = []
     completed_markets = 0
     failed_markets = 0
