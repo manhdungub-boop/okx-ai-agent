@@ -111,6 +111,7 @@ jobs:
             data/paper_ledger.json
             data/scan_state.json
             data/backtest_*.json
-            data/walkforward_*.json\n            data/momentum_*.json
-          if-no-files-found: ignore
+            data/walkforward_*.json
+            data/momentum_*.json
+          if-no-files-found: error
           retention-days: 7
