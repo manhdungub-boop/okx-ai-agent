@@ -33,3 +33,7 @@ The next research stage must:
 - `mode=RESEARCH_PAPER_ONLY`; `ordersEnabled=false`.
 - The workflow artifact is retained for seven days. It is not durable long-term storage; a persistent research store must be designed separately before relying on multi-week accumulation.
 - Initial pilot universe is BTC, ETH and SOL only. It is not yet the all-market production universe.
+
+## Baseline evaluation
+
+`funding_forecast_eval.py` compares two fixed one-step-ahead baselines—last realized funding (persistence) and EWMA with a predeclared alpha of 0.20—using only prior realized settlements as model inputs. It also reports the exchange's archived forecast against the realized settlement as a separate reference. Metrics include MAE, RMSE, mean error and sign accuracy. Alpha is not optimized on the evaluation sample. Forecast error is not a measure of net trading profitability; a later economic test must include execution costs, basis PnL, funding timing and fill uncertainty.
