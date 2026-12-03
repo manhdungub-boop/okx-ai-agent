@@ -4,18 +4,30 @@ import argparse
 import json
 import math
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Callable
 from agent import calculate_atr
 from hybrid_regime_router import route_hybrid_signal
 from hybrid_paper_portfolio import run_paper_portfolio
 
 def _to_rows(raw: list[list[Any]], inst: str) -> list[dict[str, Any]]:
+    if not isinstance(raw, list) or len(raw) < 2:
+        raise ValueError(f"{inst}: at least two candles are required")
     rows=[]
     for candle in raw:
-        if len(candle) < 6:
+        if not isinstance(candle, (list, tuple)) or len(candle) < 6:
             raise ValueError(f"{inst}: candle must contain timestamp, OHLC and volume")
-        rows.append({"timestamp":int(candle[0]),"open":float(candle[1]),"high":float(candle[2]),
-                     "low":float(candle[3]),"close":float(candle[4]),"volume":float(candle[5])})
+        try:
+            timestamp_value = float(candle[0])
+            values = [float(value) for value in candle[1:6]]
+        except (TypeError, ValueError):
+            raise ValueError(f"{inst}: candle fields must be numeric") from None
+        if not math.isfinite(timestamp_value) or not timestamp_value.is_integer():
+            raise ValueError(f"{inst}: timestamp must be a finite integer in milliseconds")
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError(f"{inst}: OHLCV values must be finite")
+        rows.append({"timestamp":int(timestamp_value),"open":values[0],"high":values[1],
+                     "low":values[2],"close":values[3],"volume":values[4]})
     return rows
 
 def build_hybrid_signals(
@@ -82,13 +94,16 @@ def run_dataset(payload: dict[str, Any]) -> dict[str, Any]:
     funding=payload.get("funding_events",{})
     if not isinstance(funding,dict):
         raise ValueError("funding_events must be an object keyed by instrument")
-    signals,counts=build_hybrid_signals(raw,funding)
     candles={inst:_to_rows(rows,inst) for inst,rows in raw.items()}
+    signals,counts=build_hybrid_signals(raw,funding)
     report=run_paper_portfolio(candles,signals,funding,
                                initial_equity_usdt=payload.get("initial_equity_usdt",1000.0),
                                fee_rate=payload.get("fee_rate",0.001),
                                slippage=payload.get("slippage",0.0005))
     report["signal_counts"]=counts
+    report["paper_only"]=True
+    report["schema_version"]="1.0"
+    report["generated_at_utc"]=datetime.now(timezone.utc).isoformat()
     report["data_source"]="user-supplied historical OHLCV and funding events"
     report["execution_enabled"]=False
     report["orders_submitted"]=0
