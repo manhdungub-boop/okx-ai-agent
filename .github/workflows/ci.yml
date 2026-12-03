@@ -36,7 +36,7 @@ jobs:
           restore-keys: |
             okx-paper-state-${{ github.ref_name }}-
       - name: Compile
-        run: python -m compileall -q agent.py paper_sessions.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py multi_strategy_experiment.py strategy_router.py test_strategy_router.py strategies/time_series_momentum.py strategies/mean_reversion.py strategies/donchian_breakout.py test_multi_strategy.py test_funding_carry.py test_agent.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
+        run: python -m compileall -q agent.py paper_sessions.py paper_risk.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py multi_strategy_experiment.py strategy_router.py test_strategy_router.py strategies/time_series_momentum.py strategies/mean_reversion.py strategies/donchian_breakout.py test_multi_strategy.py test_funding_carry.py test_agent.py test_paper_risk.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
       - name: Unit tests
         run: python -m unittest -v
       - name: Telegram connectivity smoke test
