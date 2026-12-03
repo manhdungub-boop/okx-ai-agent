@@ -66,6 +66,15 @@ def update_paper_risk_state(
         })
         return state
 
+    if not isinstance(mark_prices, dict):
+        state.update({
+            "entries_allowed": False,
+            "halt_reason": "INVALID_MARK_DATA",
+            "missing_marks": [],
+            "last_marked_at": utc_now.isoformat(),
+        })
+        return state
+
     missing: list[str] = []
     gross = 0.0
     invalid_ledger = False
@@ -85,6 +94,16 @@ def update_paper_risk_state(
         if not math.isfinite(gross):
             invalid_ledger = True
             break
+
+    if missing and not invalid_ledger:
+        # Never update equity or daily/peak anchors from a partial portfolio mark.
+        state.update({
+            "entries_allowed": False,
+            "halt_reason": "MISSING_POSITION_MARK",
+            "missing_marks": missing,
+            "last_marked_at": utc_now.isoformat(),
+        })
+        return state
 
     equity = cash + gross
     if not math.isfinite(equity) or equity < 0:
