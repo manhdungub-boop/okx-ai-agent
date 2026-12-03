@@ -20,7 +20,7 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 ## Historical backtest and chronological stability checks
 `backtest.py` downloads completed 1H candles from OKX public historical market data, calculates signals using data available at each candle close, and fills at the next candle open. It includes configurable fees and slippage, 10% cash allocation by default, and reports total return, realized/unrealized PnL, win rate, profit factor, expectancy, and maximum drawdown.
 
-`walk_forward.py` evaluates three consecutive 30-day hourly windows over 2,220 candles. Each evaluation window has 60 immediately preceding candles for indicator warm-up. It also reports the full continuous period. No strategy thresholds are tuned on these windows. CI runs BTC-USDT, ETH-USDT, and SOL-USDT independently.
+`walk_forward.py` evaluates three consecutive 30-day hourly windows over 2,220 candles. Each evaluation window has 60 immediately preceding candles for indicator warm-up. It also reports the full continuous period. No strategy thresholds are tuned on these windows. CI runs BTC-USDT, ETH-USDT, and SOL-USDT independently. Each period also includes a buy-and-hold baseline using the same initial balance, 10% allocation, entry/exit fee and slippage assumptions. The report shows excess return versus that baseline. This is a simple return comparator, not a risk-matched portfolio benchmark.
 
 Run locally:
 ```bash
