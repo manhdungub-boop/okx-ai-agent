@@ -152,5 +152,19 @@ class FundingPaperLedgerTests(unittest.TestCase):
                 save_state_atomic(state, Path(directory) / "ledger.json")
 
 
+    def test_close_rejects_funding_settlement_after_close_time(self):
+        state = opened_state()
+        apply_funding_event(
+            state, "paper-001", funding_rate=0.001,
+            funding_time="2026-12-03T08:00:00+00:00", mark_price=100000,
+        )
+        with self.assertRaises(LedgerError):
+            close_position(
+                state, "paper-001", spot_exit_bid=100000,
+                swap_exit_ask=100010, closed_at="2026-12-03T07:00:00+00:00",
+            )
+        self.assertEqual(state["positions"]["paper-001"]["status"], "OPEN")
+
+
 if __name__ == "__main__":
     unittest.main()
