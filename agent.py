@@ -170,10 +170,6 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     max_position_pct = min(max(float(os.getenv("PAPER_MAX_POSITION_PCT", "10")), 0.0), 100.0)
     max_gross_pct = min(max(float(os.getenv("PAPER_MAX_GROSS_EXPOSURE_PCT", "30")), 0.0), 100.0)
 
-    allow_buys = os.getenv("PAPER_ALLOW_BUYS", "false").strip().lower() in {"1", "true", "yes", "on"}
-    if s.action == "BUY" and not allow_buys:
-        return f"PAPER BUY BLOCKED {s.inst_id}: PAPER_ALLOW_BUYS is disabled; signal recorded only"
-
     # Enforce the position's initial ATR stop on every fresh closed-candle signal,
     # not only when the strategy independently emits SELL. Legacy positions without
     # stored ATR metadata remain unchanged rather than receiving a guessed stop.
@@ -201,6 +197,10 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
                 "exit_reason": "ATR_INITIAL_STOP",
             })
             return f"PAPER ATR STOP {s.inst_id}: qty={pos['quantity']:.8g}, fill={fill:.8g}, realized PnL={pnl:.6g} USDT"
+
+    allow_buys = os.getenv("PAPER_ALLOW_BUYS", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if s.action == "BUY" and not allow_buys:
+        return f"PAPER BUY BLOCKED {s.inst_id}: PAPER_ALLOW_BUYS is disabled; signal recorded only"
 
     if s.action == "BUY" and s.inst_id not in positions and cash > 0:
         fill = s.price * (1.0 + slippage)
