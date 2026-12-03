@@ -19,8 +19,8 @@ def fixtures():
     spot = {"instId": "BTC-USDT", "state": "live"}
     funding = {
         "fundingRate": "0.002",
-        "fundingTime": str(now_ms),
-        "nextFundingTime": str(now_ms + 8 * 60 * 60 * 1000),
+        "fundingTime": str(now_ms + 8 * 60 * 60 * 1000),
+        "nextFundingTime": str(now_ms + 16 * 60 * 60 * 1000),
     }
     swap_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000"}
     spot_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000"}
@@ -59,6 +59,49 @@ class FundingAgentTests(unittest.TestCase):
         self.assertEqual(candidate["strategy"], "LONG_SPOT_SHORT_LINEAR_USDT_SWAP")
         self.assertEqual(candidate["mode"], "PAPER_CANDIDATE_ONLY")
         self.assertFalse(candidate["ordersEnabled"])
+
+    def test_next_period_rate_is_paired_with_next_funding_time(self):
+        args = list(fixtures())
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        args[2] = dict(
+            args[2],
+            fundingRate="0.0001",
+            nextFundingRate="0.0008",
+            fundingTime=str(now_ms + 4 * 60 * 60 * 1000),
+            nextFundingTime=str(now_ms + 8 * 60 * 60 * 1000),
+        )
+        candidate, reason = build_candidate(
+            *args, fee_rate=0.00001, slippage_rate=0.00001,
+            basis_buffer_bps=0.1,
+        )
+        self.assertIsNone(reason)
+        self.assertEqual(candidate["fundingRateField"], "nextFundingRate")
+        self.assertEqual(candidate["fundingRate"], 0.0008)
+        self.assertEqual(candidate["settlementTime"], args[2]["nextFundingTime"])
+
+    def test_current_rate_uses_current_funding_time_when_next_estimate_missing(self):
+        args = list(fixtures())
+        args[2].pop("nextFundingRate", None)
+        candidate, reason = build_candidate(
+            *args, fee_rate=0.00001, slippage_rate=0.00001,
+            basis_buffer_bps=0.1,
+        )
+        self.assertIsNone(reason)
+        self.assertEqual(candidate["fundingRateField"], "fundingRate")
+        self.assertEqual(candidate["fundingRate"], 0.002)
+        self.assertEqual(candidate["settlementTime"], args[2]["fundingTime"])
+
+    def test_stale_current_and_missing_next_rate_rejected(self):
+        args = list(fixtures())
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        args[2] = dict(
+            args[2],
+            fundingTime=str(now_ms - 1000),
+            nextFundingTime=str(now_ms + 8 * 60 * 60 * 1000),
+        )
+        candidate, reason = build_candidate(*args)
+        self.assertIsNone(candidate)
+        self.assertEqual(reason, "no_fresh_rate_for_future_settlement")
 
     def test_negative_funding_rejected_for_v1(self):
         args = list(fixtures())
