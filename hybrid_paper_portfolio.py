@@ -117,11 +117,11 @@ def run_paper_portfolio(
                 exit_notional = fill * pos["quantity"]
                 fee = exit_notional * fee_rate
                 gross = ((fill - pos["entry_fill"]) if pos["side"] == "LONG" else (pos["entry_fill"] - fill)) * pos["quantity"]
-                net = gross - fee + pos["funding_pnl_usdt"]
+                net = gross - pos["entry_fee"] - fee + pos["funding_pnl_usdt"]
                 equity += gross - fee
                 ledger.append({"type":"EXIT","timestamp":ts,"instrument":inst,"side":pos["side"],"quantity":pos["quantity"],
                                "fill_price":fill,"reason":reason,"gross_pnl_usdt":gross,"exit_fee_usdt":fee,
-                               "funding_pnl_usdt":pos["funding_pnl_usdt"],"net_pnl_usdt":net,"equity_usdt":equity})
+                               "entry_fee_usdt":pos["entry_fee"],"funding_pnl_usdt":pos["funding_pnl_usdt"],"net_pnl_usdt":net,"equity_usdt":equity})
                 del positions[inst]
 
         # Process signals only after closing positions for this bar; entry is next bar open.
