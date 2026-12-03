@@ -1,0 +1,34 @@
+name: OKX Demo read-only validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-demo-readonly-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  demo-readonly-check:
+    if: github.ref == 'refs/heads/feature/okx-demo-execution-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout isolated Demo branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile
+        run: python -m compileall -q demo_execution.py test_demo_execution.py
+      - name: Unit tests
+        run: python -m unittest -v test_demo_execution
+      - name: Validate OKX Demo credentials and USDT balance (read-only)
+        env:
+          OKX_DEMO_API_KEY: \${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: \${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: \${{ secrets.OKX_DEMO_PASSPHRASE }}
+        run: python demo_execution.py --check
