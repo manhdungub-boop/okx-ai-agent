@@ -64,19 +64,31 @@ def evaluate_records(records: list[dict[str, Any]], *, ewma_alpha: float = DEFAU
 
         persistence_pairs: list[tuple[float, float]] = []
         ewma_pairs: list[tuple[float, float]] = []
-        archived_pairs: list[tuple[float, float]] = []
+        timestamped_forecast_pairs: list[tuple[float, float]] = []
         previous_realized: float | None = None
         ewma: float | None = None
         for row in clean:
             actual = _number(row.get("realizedFundingRate"))
-            archived = _number(row.get("forecastFundingRate"))
+            forecast = _number(row.get("forecastFundingRate"))
+            try:
+                observed_at_ms = int(row.get("observedAtMs"))
+            except (TypeError, ValueError):
+                observed_at_ms = None
+            has_point_in_time_forecast = (
+                forecast is not None
+                and observed_at_ms is not None
+                and observed_at_ms < row["fundingTimeMs"]
+            )
             if actual is None:
                 continue
+            # Predictions for this settlement are made only from prior realized settlements.
             if previous_realized is not None and ewma is not None:
                 persistence_pairs.append((previous_realized, actual))
                 ewma_pairs.append((ewma, actual))
-            if archived is not None:
-                archived_pairs.append((archived, actual))
+            # A forecast is eligible only when its original observation timestamp
+            # precedes the exact settlement target.
+            if has_point_in_time_forecast:
+                timestamped_forecast_pairs.append((forecast, actual))
             if ewma is None:
                 ewma = actual
             else:
@@ -88,7 +100,7 @@ def evaluate_records(records: list[dict[str, Any]], *, ewma_alpha: float = DEFAU
             "realizedCount": sum(_number(row.get("realizedFundingRate")) is not None for row in clean),
             "persistence": _metrics(persistence_pairs),
             "ewma": {"alpha": ewma_alpha, **_metrics(ewma_pairs)},
-            "okxArchivedForecast": _metrics(archived_pairs),
+            "timestampedForecast": _metrics(timestamped_forecast_pairs),
             "interpretation": "Forecast error only; not a net-profit or trade-edge estimate.",
         }
 
@@ -99,7 +111,7 @@ def evaluate_records(records: list[dict[str, Any]], *, ewma_alpha: float = DEFAU
         "evaluation": "chronological_one_step_ahead",
         "ewmaAlpha": ewma_alpha,
         "instruments": results,
-        "timingCaveat": "OKX history does not expose the original forecast publication timestamp; archived forecast scores are not proof of point-in-time deployability.",
+        "timingCaveat": "A forecast is scored only when observedAtMs is present and strictly precedes its fundingTimeMs settlement target.",
     }
 
 
@@ -128,7 +140,7 @@ def main() -> int:
         print(
             f"{inst_id} | persistence MAE={metrics['persistence']['mae']} "
             f"| EWMA MAE={metrics['ewma']['mae']} "
-            f"| archived OKX MAE={metrics['okxArchivedForecast']['mae']} "
+            f"| timestamped forecast MAE={metrics['timestampedForecast']['mae']} "
             f"| samples={metrics['realizedCount']}"
         )
     print("Forecast evaluation complete | forecast-error research only | ordersEnabled=False")

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Collect OKX public funding-rate history for a small, liquid pilot universe (BTC, ETH and SOL USDT perpetual swaps) so the next research step can compare published funding estimates with realized settlement rates. This is a data-validation step, not a profitability claim or a trading signal.
+Collect OKX public funding-rate history for a small, liquid pilot universe (BTC, ETH and SOL USDT perpetual swaps) so the next research step can analyze realized funding sequences and establish forecasting baselines. This is a data-validation step, not a profitability claim or a trading signal.
 
 ## Source and fields
 
@@ -18,7 +18,7 @@ The collector preserves the exchange-reported rate and realized rate separately.
 
 ## Important timing limitation
 
-`collectedAt` records when this agent retrieved the historical endpoint. It is **not** the original timestamp when OKX first published the forecast. Therefore, this history is suitable for comparing the exchange's archived forecast with its realized settlement, but it is not by itself a complete point-in-time market snapshot and must not be used to claim a real-time forecasting backtest without additional timestamped snapshots collected prospectively.
+`collectedAt` records when this agent retrieved the historical endpoint. It is **not** the original timestamp when OKX first published the forecast. Therefore, this history is suitable for analyzing realized funding sequences and building prior-rate baselines, but not for validating forecast skill. It is not a complete point-in-time market snapshot and must not be used to claim a real-time forecasting backtest without additional timestamped snapshots collected prospectively.
 
 The next research stage must:
 
@@ -37,4 +37,4 @@ The next research stage must:
 
 ## Baseline evaluation
 
-`funding_forecast_eval.py` compares two fixed one-step-ahead baselines—last realized funding (persistence) and EWMA with a predeclared alpha of 0.20—using only prior realized settlements as model inputs. It can report a forecast against realized settlement only when a prospective observation includes the original timestamp and the exact settlement key. Historical `fundingRate` from the archive is not used as a forecast target because its publication time is unavailable. Metrics include MAE, RMSE, mean error and sign accuracy. Alpha is not optimized on the evaluation sample. Forecast error is not a measure of net trading profitability; a later economic test must include execution costs, basis PnL, funding timing and fill uncertainty.
+`funding_forecast_eval.py` compares two fixed one-step-ahead baselines—last realized funding (persistence) and EWMA with a predeclared alpha of 0.20—using only prior realized settlements as model inputs. It scores a forecast against realized settlement only when a prospective observation includes `observedAtMs`, the exact settlement timestamp, and a forecast timestamped strictly before settlement. Historical `fundingRate` from the archive is not used as a forecast target because its publication time is unavailable. Metrics include MAE, RMSE, mean error and sign accuracy. Alpha is not optimized on the evaluation sample. Forecast error is not a measure of net trading profitability; a later economic test must include execution costs, basis PnL, funding timing and fill uncertainty.
