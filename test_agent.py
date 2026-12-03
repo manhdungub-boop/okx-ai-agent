@@ -4,10 +4,52 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from io import BytesIO
 from agent import analyze, ema, rsi
 
 def candle(close):
     return ["0", "0", str(close * 1.01), str(close * 0.99), str(close), "0", "0", "0", "1"]
+
+class PublicMarketDataTests(unittest.TestCase):
+    def _response(self, body):
+        class Response(BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.close()
+        return Response(body if isinstance(body, bytes) else body.encode("utf-8"))
+
+    def test_okx_public_get_accepts_valid_data_rows(self):
+        from agent import okx_get
+        body = '{"code":"0","msg":"","data":[{"instId":"BTC-USDT"}]}'
+        with patch("agent.urllib.request.urlopen", return_value=self._response(body)):
+            self.assertEqual(okx_get("/api/v5/market/tickers", {"instType":"SPOT"}), [{"instId":"BTC-USDT"}])
+
+    def test_okx_public_get_rejects_exchange_error(self):
+        from agent import okx_get, MarketDataError
+        body = '{"code":"50011","msg":"rate limit","data":[]}'
+        with patch("agent.urllib.request.urlopen", return_value=self._response(body)):
+            with self.assertRaisesRegex(MarketDataError, "code=50011"):
+                okx_get("/api/v5/market/tickers", {"instType":"SPOT"})
+
+    def test_okx_public_get_rejects_non_object_json(self):
+        from agent import okx_get, MarketDataError
+        with patch("agent.urllib.request.urlopen", return_value=self._response('[]')):
+            with self.assertRaisesRegex(MarketDataError, "top-level JSON"):
+                okx_get("/api/v5/market/tickers")
+
+    def test_okx_public_get_rejects_malformed_data_rows(self):
+        from agent import okx_get, MarketDataError
+        with patch("agent.urllib.request.urlopen", return_value=self._response('{"code":"0","data":[null]}')):
+            with self.assertRaisesRegex(MarketDataError, "list of objects"):
+                okx_get("/api/v5/market/tickers")
+
+    def test_okx_public_get_rejects_invalid_json(self):
+        from agent import okx_get, MarketDataError
+        with patch("agent.urllib.request.urlopen", return_value=self._response("{bad json")):
+            with self.assertRaises(MarketDataError):
+                okx_get("/api/v5/market/tickers")
+
 
 class IndicatorTests(unittest.TestCase):
     def test_ema_insufficient_history(self):
