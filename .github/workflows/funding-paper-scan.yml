@@ -1,0 +1,45 @@
+name: OKX Funding Paper Scanner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-funding-paper-v1
+  cancel-in-progress: false
+
+jobs:
+  funding-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout isolated funding feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/funding-rate-paper-v1
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile
+        run: python -m compileall -q funding_agent.py test_funding_agent.py
+
+      - name: Funding scanner unit tests
+        run: python -m unittest -v test_funding_agent.py
+
+      - name: Public OKX Funding scan (read-only, paper candidates only)
+        run: python funding_agent.py --once --output data/funding_scan.json
+
+      - name: Upload funding scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: okx-funding-paper-scan
+          path: data/funding_scan.json
+          if-no-files-found: ignore
+          retention-days: 7
