@@ -27,3 +27,28 @@ jobs:
         run: python -m compileall -q agent.py test_agent.py
       - name: Unit tests
         run: python -m unittest -v
+      - name: Telegram connectivity smoke test
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.parse, urllib.request
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not token or not chat_id:
+              print("Telegram smoke test skipped: repository secrets are not configured.")
+              sys.exit(0)
+          url = f"https://api.telegram.org/bot{token}/sendMessage"
+          body = urllib.parse.urlencode({
+              "chat_id": chat_id,
+              "text": "OKX Spot Signal Agent: Telegram connectivity test passed. PAPER ONLY; no live orders."
+          }).encode()
+          request = urllib.request.Request(url, data=body, method="POST")
+          with urllib.request.urlopen(request, timeout=15) as response:
+              result = json.loads(response.read().decode("utf-8"))
+          if not result.get("ok"):
+              raise SystemExit("Telegram API rejected the connectivity test; check the configured secrets.")
+          print("Telegram connectivity test passed.")
+          PY
