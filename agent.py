@@ -53,7 +53,9 @@ def get_spot_universe() -> list[dict[str, Any]]:
 
 def fetch_candles(inst_id: str, limit: int = 120) -> list[list[str]]:
     rows = okx_get("/api/v5/market/candles", {"instId": inst_id, "bar": "1H", "limit": str(limit)})
-    return list(reversed(rows))
+    # Ignore the still-forming candle to reduce repainting / look-ahead risk.
+    closed = [row for row in rows if len(row) > 8 and row[8] == "1"]
+    return list(reversed(closed))
 
 def ema(values: list[float], period: int) -> list[float]:
     if len(values) < period: return []
