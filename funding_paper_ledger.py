@@ -142,7 +142,7 @@ def apply_funding_event(
     opened = _timestamp(position["openedAt"], "openedAt")
     if settled <= opened:
         raise LedgerError("funding settlement must occur after position entry")
-    event_id = f'{position["swapInstId"]}:{int(settled.timestamp() * 1000)}'
+    event_id = f'{position_id}:{position["swapInstId"]}:{int(settled.timestamp() * 1000)}'
     if event_id in state["settlementEventIds"]:
         return {"applied": False, "duplicate": True, "eventId": event_id, "amountUSDT": 0.0}
     # Positive funding is paid by longs and received by the short Swap leg.
