@@ -27,6 +27,14 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Restore paper state
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: okx-paper-state-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            okx-paper-state-${{ github.ref_name }}-
       - name: Compile
         run: python -m compileall -q agent.py test_agent.py
       - name: Unit tests
@@ -61,6 +69,12 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python agent.py --once
+      - name: Save paper state
+        if: success() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: okx-paper-state-${{ github.ref_name }}-${{ github.run_id }}
       - name: Save paper journal artifact
         if: always() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/upload-artifact@v4
