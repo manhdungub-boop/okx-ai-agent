@@ -114,7 +114,28 @@ def build_candidate(
     if base in STABLE_BASES or spot.get("instId") != f"{base}-USDT":
         return None, "no_eligible_spot_pair"
 
-    rate = _finite(funding.get("fundingRate"))
+    # Pair each rate with the settlement timestamp it actually describes.
+    # OKX distinguishes the current-cycle rate (fundingRate/fundingTime)
+    # from the next-cycle estimate (nextFundingRate/nextFundingTime).
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    next_rate = _finite(funding.get("nextFundingRate"))
+    try:
+        next_ms = int(funding.get("nextFundingTime"))
+    except (TypeError, ValueError):
+        next_ms = 0
+    current_rate = _finite(funding.get("fundingRate"))
+    try:
+        current_ms = int(funding.get("fundingTime"))
+    except (TypeError, ValueError):
+        current_ms = 0
+
+    if next_rate is not None and next_ms > now_ms:
+        rate, settlement_ms, rate_field = next_rate, next_ms, "nextFundingRate"
+    elif current_rate is not None and current_ms > now_ms:
+        rate, settlement_ms, rate_field = current_rate, current_ms, "fundingRate"
+    else:
+        return None, "no_fresh_rate_for_future_settlement"
+
     mark = _finite(mark_price if mark_price is not None else swap_ticker.get("last"))
     spot_bid, spot_ask = _finite(spot_ticker.get("bidPx")), _finite(spot_ticker.get("askPx"))
     swap_bid, swap_ask = _finite(swap_ticker.get("bidPx")), _finite(swap_ticker.get("askPx"))
@@ -138,12 +159,7 @@ def build_candidate(
     interval = settlement_interval_hours(funding_time, next_funding)
     if interval is None:
         return None, "invalid_funding_interval"
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    try:
-        next_ms = int(next_funding)
-    except (TypeError, ValueError):
-        return None, "invalid_next_funding_timestamp"
-    if next_ms <= now_ms:
+    if settlement_ms <= now_ms:
         return None, "stale_funding_timestamp"
 
     spot_mid = (spot_bid + spot_ask) / 2.0
@@ -175,8 +191,10 @@ def build_candidate(
         "spotInstId": spot.get("instId"),
         "strategy": "LONG_SPOT_SHORT_LINEAR_USDT_SWAP",
         "fundingRate": rate,
+        "fundingRateField": rate_field,
         "fundingBps": gross_funding_bps,
         "fundingIntervalHours": interval,
+        "settlementTime": str(settlement_ms), 
         "nextFundingTime": next_funding,
         "swapMarkReference": mark,
         "markSpotBasisBps": basis_bps,
