@@ -141,7 +141,17 @@ def run_paper_portfolio(
                 raw_entry = float(entry_row["open"])
                 entry_fill = raw_entry * (1 + slippage if side == "LONG" else 1 - slippage)
                 risk_budget = equity * RISK_PER_TRADE
-                quantity = min(risk_budget / stop_distance, equity * MAX_NOTIONAL_FRACTION / entry_fill)
+                stop_price = raw_entry - stop_distance if side == "LONG" else raw_entry + stop_distance
+                # Size against a conservative stop-out including both-side slippage and fees.
+                stop_exit_fill = stop_price * (1 - slippage if side == "LONG" else 1 + slippage)
+                entry_cost_per_unit = entry_fill * fee_rate
+                exit_cost_per_unit = stop_exit_fill * fee_rate
+                adverse_price_loss = (entry_fill - stop_exit_fill) if side == "LONG" else (stop_exit_fill - entry_fill)
+                risk_per_unit = adverse_price_loss + entry_cost_per_unit + exit_cost_per_unit
+                if risk_per_unit <= 0:
+                    ledger.append({"type":"SKIP","timestamp":ts,"instrument":inst,"reason":"INVALID_EFFECTIVE_RISK"})
+                    continue
+                quantity = min(risk_budget / risk_per_unit, equity * MAX_NOTIONAL_FRACTION / entry_fill)
                 if quantity <= 0 or not math.isfinite(quantity):
                     ledger.append({"type":"SKIP","timestamp":ts,"instrument":inst,"reason":"INVALID_SIZE"})
                     continue
