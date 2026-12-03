@@ -7,7 +7,8 @@ def candles_for_trend(direction: int, count: int = 240):
     rows = []
     price = 100.0
     for i in range(count):
-        price *= 1.002 if direction > 0 else 0.998
+        oscillation = 0.004 if i % 2 == 0 else -0.004
+        price *= 1.0 + direction * 0.002 + oscillation
         rows.append({
             "open": price * 0.999, "high": price * 1.002,
             "low": price * 0.998, "close": price,
