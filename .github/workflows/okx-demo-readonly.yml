@@ -1,7 +1,9 @@
 name: OKX Demo read-only validation
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - "feature/okx-demo-execution-v1"
 
 permissions:
   contents: read
@@ -12,7 +14,6 @@ concurrency:
 
 jobs:
   demo-readonly-check:
-    if: github.ref == 'refs/heads/feature/okx-demo-execution-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,4 +32,10 @@ jobs:
           OKX_DEMO_API_KEY: \${{ secrets.OKX_DEMO_API_KEY }}
           OKX_DEMO_SECRET_KEY: \${{ secrets.OKX_DEMO_SECRET_KEY }}
           OKX_DEMO_PASSPHRASE: \${{ secrets.OKX_DEMO_PASSPHRASE }}
-        run: python demo_execution.py --check
+        shell: bash
+        run: |
+          if [[ -z "$OKX_DEMO_API_KEY" || -z "$OKX_DEMO_SECRET_KEY" || -z "$OKX_DEMO_PASSPHRASE" ]]; then
+            echo "Read-only Demo API check skipped: add all three OKX_DEMO_* repository secrets."
+            exit 0
+          fi
+          python demo_execution.py --check
