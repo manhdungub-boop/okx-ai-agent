@@ -23,6 +23,7 @@ def update_paper_risk_state(
     *,
     max_daily_loss_pct: float = 2.0,
     max_drawdown_pct: float = 10.0,
+    estimated_exit_cost_rate: float = 0.0014995,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Mark virtual positions and gate new entries on daily loss / peak drawdown.
@@ -44,9 +45,11 @@ def update_paper_risk_state(
 
     daily_limit = _finite_number(max_daily_loss_pct)
     drawdown_limit = _finite_number(max_drawdown_pct)
-    if (daily_limit is None or drawdown_limit is None
+    exit_cost_rate = _finite_number(estimated_exit_cost_rate)
+    if (daily_limit is None or drawdown_limit is None or exit_cost_rate is None
             or daily_limit <= 0 or drawdown_limit <= 0
-            or daily_limit > 100 or drawdown_limit > 100):
+            or daily_limit > 100 or drawdown_limit > 100
+            or exit_cost_rate < 0 or exit_cost_rate >= 1):
         state.update({
             "entries_allowed": False,
             "halt_reason": "INVALID_RISK_LIMIT",
@@ -105,7 +108,10 @@ def update_paper_risk_state(
         })
         return state
 
-    equity = cash + gross
+    # Estimate liquidation equity after the same sell-side slippage and fee
+    # convention used by the paper fill simulator.
+    liquidation_value = gross * (1.0 - exit_cost_rate)
+    equity = cash + liquidation_value
     if not math.isfinite(equity) or equity < 0:
         invalid_ledger = True
     if invalid_ledger:
@@ -154,6 +160,8 @@ def update_paper_risk_state(
         state["drawdown_halt"] = True
     state.update({
         "last_equity": equity,
+        "marked_position_value": liquidation_value,
+        "estimated_exit_cost_rate": exit_cost_rate,
         "last_marked_at": utc_now.isoformat(),
         "daily_pnl_pct": daily_pnl_pct,
         "peak_drawdown_pct": drawdown_pct,
