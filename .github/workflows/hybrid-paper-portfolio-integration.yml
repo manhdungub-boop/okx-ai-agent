@@ -1,0 +1,23 @@
+name: Hybrid historical portfolio integration (paper only)
+on:
+  push:
+    branches:
+      - "feature/spot-signal-paper-telegram-v1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile historical runner
+        run: python -m py_compile hybrid_paper_portfolio_runner.py test_hybrid_paper_portfolio_runner.py
+      - name: Run signal-to-portfolio integration tests
+        run: python -m unittest -v test_hybrid_paper_portfolio_runner
+      - name: Run portfolio accounting regression
+        run: python -m unittest -v test_hybrid_paper_portfolio
