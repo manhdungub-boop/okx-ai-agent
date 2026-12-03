@@ -19,7 +19,7 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,7 +36,7 @@ jobs:
           restore-keys: |
             okx-paper-state-${{ github.ref_name }}-
       - name: Compile
-        run: python -m compileall -q agent.py test_agent.py
+        run: python -m compileall -q agent.py backtest.py test_agent.py test_backtest.py
       - name: Unit tests
         run: python -m unittest -v
       - name: Telegram connectivity smoke test
@@ -69,19 +69,23 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python agent.py --once
+      - name: Historical backtest (public data, paper only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_report.json
       - name: Save paper state
         if: success() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/cache/save@v4
         with:
           path: data
           key: okx-paper-state-${{ github.ref_name }}-${{ github.run_id }}
-      - name: Save paper journal artifact
+      - name: Save paper journal and backtest report
         if: always() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/upload-artifact@v4
         with:
-          name: okx-paper-journal
+          name: okx-paper-journal-and-backtest
           path: |
             data/paper_ledger.json
             data/scan_state.json
+            data/backtest_report.json
           if-no-files-found: ignore
           retention-days: 7
