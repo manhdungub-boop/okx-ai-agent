@@ -71,6 +71,7 @@ def run_backtest(
     funding_rate_per_8h: float = 0.0,
     bar_hours: float = 1.0,
     max_hold_bars: int = DEFAULT_MAX_HOLD_BARS,
+    funding_events: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Signals use closed candles; entry is next candle open; same-bar stop/target resolves to stop."""
     equity = _finite(initial_equity_usdt, "initial_equity_usdt")
@@ -139,6 +140,21 @@ def run_backtest(
             side, raw_entry, raw_exit, quantity, fee_rate, slippage,
             funding_rate_per_8h, held_hours,
         )
+        if side == "SHORT" and funding_events is not None:
+            try:
+                entry_ts = int(candles[entry_index]["timestamp"])
+                exit_ts = int(candles[exit_index]["timestamp"])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("timestamp is required on every candle when funding_events are supplied") from None
+            event_rate_sum = 0.0
+            for event in funding_events:
+                event_ts = int(event["timestamp"])
+                event_rate = _finite(event["rate"], "funding event rate")
+                if entry_ts < event_ts <= exit_ts:
+                    event_rate_sum += event_rate
+            event_funding = event_rate_sum * settled["effective_entry"] * quantity
+            settled["funding_pnl_usdt"] = event_funding
+            settled["net_pnl_usdt"] = settled["gross_pnl_usdt"] - settled["fees_usdt"] + event_funding
         equity_before = equity
         equity += settled["net_pnl_usdt"]
         peak = max(peak, equity)
@@ -187,6 +203,8 @@ def run_backtest(
             "funding_rate_per_8h": funding_rate_per_8h,
             "bar_hours": bar_hours,
             "max_hold_bars": max_hold_bars,
+            "funding_mode": "historical_settlement_events" if funding_events is not None else "constant_scenario_rate",
+            "funding_event_count": len(funding_events) if funding_events is not None else 0,
             "risk_per_trade": 0.0025,
             "max_notional_fraction": 0.10,
             "leverage": 1,
