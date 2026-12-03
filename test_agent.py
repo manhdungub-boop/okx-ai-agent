@@ -16,5 +16,20 @@ class IndicatorTests(unittest.TestCase):
     def test_analyze_history_guard(self):
         self.assertIsNone(analyze("BTC-USDT", [candle(100.0)] * 30))
 
+    def test_paper_buy_and_sell_are_virtual_only(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        result = apply_paper_trade(buy, ledger)
+        self.assertTrue(result.startswith("PAPER BUY"))
+        self.assertIn("BTC-USDT", ledger["positions"])
+        cash_after_buy = ledger["cash_usdt"]
+        sell = Signal("BTC-USDT", "SELL", 110.0, 40.0, 98.0, 99.0, -0.2, 2.0, "test")
+        result = apply_paper_trade(sell, ledger)
+        self.assertTrue(result.startswith("PAPER SELL"))
+        self.assertNotIn("BTC-USDT", ledger["positions"])
+        self.assertGreater(ledger["cash_usdt"], cash_after_buy)
+        self.assertEqual(len(ledger["closed_trades"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
