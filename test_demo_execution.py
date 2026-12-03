@@ -32,8 +32,12 @@ class DemoClientTests(unittest.TestCase):
         self.assertEqual(req.get_header("X-simulated-trading"),"1")
     def test_symbol_allowlist_shape(self):
         self.assertTrue(_is_allowed_instrument_id("BTC-USDT"))
-        for symbol in ("BTC-USDC","BTC-USDT-SWAP","XNVDA-USDT","USDC-USDT","BTC3L-USDT"):
+        for symbol in ("BTC-USDC","BTC-USDT-SWAP","USDC-USDT","BTC3L-USDT"):
             self.assertFalse(_is_allowed_instrument_id(symbol),symbol)
+    def test_instrument_rejects_non_crypto_category(self):
+        payload={"code":"0","data":[{"instType":"SPOT","quoteCcy":"USDT","state":"live","instCategory":"3"}]}
+        with self.assertRaisesRegex(DemoAPIError,"active USDT Spot"):
+            self.make_client(payload).get_spot_instrument("XNVDA-USDT")
     def test_order_writes_disabled_by_default(self):
         with patch.dict(os.environ,{},clear=True):
             with self.assertRaisesRegex(DemoAPIError,"disabled"):
