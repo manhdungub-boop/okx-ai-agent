@@ -342,8 +342,8 @@ def run_once() -> int:
     except (json.JSONDecodeError,OSError): state = {}
     offset = int(state.get("offset",0)) % len(universe)
     batch = [universe[(offset+i)%len(universe)] for i in range(min(batch_size,len(universe)))]
+    next_offset = (offset + len(batch)) % len(universe)
     state_path.parent.mkdir(parents=True,exist_ok=True)
-    state_path.write_text(json.dumps({"offset":(offset+len(batch))%len(universe)}))
     ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
     # Mark open virtual positions from the latest public ticker snapshot.
@@ -404,6 +404,12 @@ def run_once() -> int:
         signal_count=signals_recorded,
     )
     save_ledger(ledger_path,ledger)
+    # Advance the scan cursor only after the ledger commit succeeds. If this
+    # checkpoint fails, the batch is safely replayed and candle deduplication
+    # prevents duplicate paper processing.
+    state_tmp = state_path.with_suffix(state_path.suffix + ".tmp")
+    state_tmp.write_text(json.dumps({"offset": next_offset}), encoding="utf-8")
+    state_tmp.replace(state_path)
     session_gate = paper_session_gate(ledger)
     print(
         f"Paper sessions: {session_gate['completed_sessions']}/"
