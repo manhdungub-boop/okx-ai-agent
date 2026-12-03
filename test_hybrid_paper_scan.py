@@ -37,6 +37,20 @@ class HybridPaperScanTests(unittest.TestCase):
             return self.candles if calls["n"] == 1 else rising
         report = scan_markets(self.universe, {"BTC-USDT-SWAP"}, fetch, lambda _: 0.0001)
         self.assertEqual(report["signals"][0]["action"], "NO_TRADE")
+    def test_misaligned_spot_swap_candles_block_short(self):
+        calls = {"n": 0}
+        def fetch(inst_id, limit):
+            calls["n"] += 1
+            rows = [row[:] for row in self.candles]
+            if calls["n"] == 2:
+                rows[-1][0] = "different-hour"
+            return rows
+        report = scan_markets(self.universe, {"BTC-USDT-SWAP"}, fetch, lambda _: 0.0001)
+        self.assertEqual(report["signals"][0]["action"], "NO_TRADE")
+    def test_non_finite_funding_blocks_short(self):
+        report = scan_markets(self.universe, {"BTC-USDT-SWAP"}, self.fetch, lambda _: float("nan"))
+        self.assertEqual(report["signals"][0]["action"], "NO_TRADE")
+        self.assertIsNone(report["signals"][0]["current_funding_rate"])
     def test_bad_instrument_rejected(self):
         report = scan_markets([{"instId": "BTC-USDC"}], set(), self.fetch, lambda _: None)
         self.assertEqual(report["markets_evaluated"], 0)
