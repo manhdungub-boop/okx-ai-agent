@@ -89,8 +89,13 @@ def open_position(
     opened = _timestamp(opened_at, "opened_at")
     spot_ask = _positive(candidate.get("spotAsk"), "spotAsk")
     swap_bid = _positive(candidate.get("swapBid"), "swapBid")
-    if _positive(candidate.get("contractNotionalPerContractUSDT"), "contractNotionalPerContractUSDT") * contracts <= 0:
-        raise LedgerError("invalid contract notional")
+    contract_notional = _positive(candidate.get("contractNotionalPerContractUSDT"), "contractNotionalPerContractUSDT")
+    mark_reference = _positive(candidate.get("swapMarkReference"), "swapMarkReference")
+    expected_base_quantity = contracts * contract_notional / mark_reference
+    if abs(expected_base_quantity - base_quantity) / expected_base_quantity > 0.01:
+        raise LedgerError("base quantity does not reconcile to linear contract metadata")
+    if abs(contracts * contract_notional - notional_usdt) / notional_usdt > 0.02:
+        raise LedgerError("contract notional does not reconcile to target paper notional")
     spot_fill = spot_ask * (1.0 + slippage_rate)
     swap_fill = swap_bid * (1.0 - slippage_rate)
     if swap_fill <= 0:
