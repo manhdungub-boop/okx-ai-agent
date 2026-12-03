@@ -96,6 +96,9 @@ def build_candidate(
     max_spread_bps: float = 15.0,
     min_net_funding_bps: float = 2.0,
     basis_buffer_bps: float = 5.0,
+    max_basis_bps: float = 30.0,
+    min_quote_volume_usdt: float = 1_000_000.0,
+    mark_price: float | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Evaluate positive-funding Spot-long/Swap-short pair; fail closed on unknown data."""
     inst_id = swap.get("instId", "")
@@ -112,7 +115,7 @@ def build_candidate(
         return None, "no_eligible_spot_pair"
 
     rate = _finite(funding.get("fundingRate"))
-    mark = _finite(swap_ticker.get("last"))
+    mark = _finite(mark_price if mark_price is not None else swap_ticker.get("last"))
     spot_bid, spot_ask = _finite(spot_ticker.get("bidPx")), _finite(spot_ticker.get("askPx"))
     swap_bid, swap_ask = _finite(swap_ticker.get("bidPx")), _finite(swap_ticker.get("askPx"))
     if None in (rate, mark, spot_bid, spot_ask, swap_bid, swap_ask):
