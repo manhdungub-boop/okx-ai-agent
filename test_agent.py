@@ -38,10 +38,18 @@ class PublicMarketDataTests(unittest.TestCase):
             with self.assertRaisesRegex(MarketDataError, "top-level JSON"):
                 okx_get("/api/v5/market/tickers")
 
+    def test_okx_public_get_accepts_candle_array_rows(self):
+        from agent import okx_get
+        body = '{"code":"0","msg":"","data":[["1700000000000","1","2","0.5","1.5","10","15","0","1"]]}'
+        with patch("agent.urllib.request.urlopen", return_value=self._response(body)):
+            rows = okx_get("/api/v5/market/candles", {"instId":"BTC-USDT"})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][4], "1.5")
+
     def test_okx_public_get_rejects_malformed_data_rows(self):
         from agent import okx_get, MarketDataError
         with patch("agent.urllib.request.urlopen", return_value=self._response('{"code":"0","data":[null]}')):
-            with self.assertRaisesRegex(MarketDataError, "list of objects"):
+            with self.assertRaisesRegex(MarketDataError, "list of non-empty objects or rows"):
                 okx_get("/api/v5/market/tickers")
 
     def test_okx_public_get_rejects_invalid_json(self):
