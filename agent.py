@@ -236,8 +236,11 @@ def run_once() -> int:
         except (MarketDataError,ValueError,IndexError) as exc:
             failed_markets += 1
             print(f"Skipped {market['instId']}: {exc}"); continue
+        if s is None:
+            failed_markets += 1
+            print(f"Skipped {market['instId']}: insufficient or invalid completed candle history")
+            continue
         completed_markets += 1
-        if s is None: continue
         signals_recorded += 1
         record_signal(s,ledger)
         paper_result = apply_paper_trade(s, ledger)
