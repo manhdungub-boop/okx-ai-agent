@@ -11,7 +11,7 @@ class PublicCollectorTests(unittest.TestCase):
             if endpoint.endswith("/instruments"):
                 return [{"instId":"BTC-USDT-SWAP","state":"live"}]
             if endpoint.endswith("/funding-rate-history"):
-                return [{"fundingTime":str(66*3600000),"fundingRate":"0.0001"}]
+                return [{"fundingTime":str(1066*3600000),"fundingRate":"0.0001"}]
             raise AssertionError(endpoint)
         result=collect_public_dataset(1,universe,lambda inst,limit:candles(),get)
         self.assertEqual(set(result["candles"]),{"BTC-USDT","BTC-USDT-SWAP"})
