@@ -22,8 +22,8 @@ def fixtures():
         "fundingTime": str(now_ms),
         "nextFundingTime": str(now_ms + 8 * 60 * 60 * 1000),
     }
-    swap_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001"}
-    spot_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001"}
+    swap_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000"}
+    spot_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000"}
     return swap, spot, funding, swap_ticker, spot_ticker
 
 
