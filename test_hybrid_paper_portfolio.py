@@ -97,12 +97,12 @@ class PaperPortfolioTests(unittest.TestCase):
 
     def test_daily_stop_resets_from_prior_close_marked_equity(self):
         start = 1767304800000  # 2026-01-01 22:00 UTC
-        def narrow(prices):
-            return [{"timestamp":start+i*3600_000,"open":p,"high":max(p,op)*1.001,
-                     "low":min(p,op)*0.999,"close":p,"volume":100}
-                    for i,(op,p) in enumerate(zip(prices,prices))]
-        btc = narrow([100,100,90,90])
-        eth = narrow([100,100,100,100])
+        def narrow(bars):
+            return [{"timestamp":start+i*3600_000,"open":op,"high":max(op,close)*1.001,
+                     "low":min(op,close)*0.999,"close":close,"volume":100}
+                    for i,(op,close) in enumerate(bars)]
+        btc = narrow([(100,100),(100,90),(90,90),(90,90)])
+        eth = narrow([(100,100)]*4)
         signals = {
             "BTC-USDT": {0:{"side":"LONG","stop_distance":100}},
             "ETH-USDT": {2:{"side":"LONG","stop_distance":10}},
