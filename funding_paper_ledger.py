@@ -178,6 +178,12 @@ def close_position(
     opened = _timestamp(position["openedAt"], "openedAt")
     if closed <= opened:
         raise LedgerError("closed_at must be after opened_at")
+    # A settlement timestamp after the position exit cannot belong to this trade.
+    # Fail closed rather than silently overstating funding PnL.
+    for event in position.get("fundingEvents", []):
+        settled = _timestamp(event.get("fundingTime"), "fundingTime")
+        if settled > closed:
+            raise LedgerError("funding settlement occurs after position close")
     spot_bid = _positive(spot_exit_bid, "spot_exit_bid")
     swap_ask = _positive(swap_exit_ask, "swap_exit_ask")
     slip = position["slippageRate"]
