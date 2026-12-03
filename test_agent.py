@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from io import BytesIO
-from agent import analyze, ema, rsi
+from agent import analyze, ema, rsi, is_new_closed_candle
 
 def candle(close):
     return ["0", "0", str(close * 1.01), str(close * 0.99), str(close), "0", "0", "0", "1"]
@@ -295,6 +295,27 @@ class IndicatorTests(unittest.TestCase):
         item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"","instId":"BTC-USDT"}
         ticker = {"last":"60000","volCcy24h":"5000000"}
         self.assertFalse(is_eligible_crypto_spot(item,ticker,1000000))
+
+    def test_completed_candle_is_processed_only_once(self):
+        ledger = {}
+        self.assertTrue(is_new_closed_candle("BTC-USDT", "1796300000000", ledger))
+        self.assertFalse(is_new_closed_candle("BTC-USDT", "1796300000000", ledger))
+        self.assertFalse(is_new_closed_candle("BTC-USDT", "1796296400000", ledger))
+        self.assertEqual(ledger["last_processed_candles"]["BTC-USDT"], 1796300000000)
+
+    def test_new_completed_candle_advances_per_instrument(self):
+        ledger = {}
+        self.assertTrue(is_new_closed_candle("BTC-USDT", 1796300000000, ledger))
+        self.assertTrue(is_new_closed_candle("ETH-USDT", 1796300000000, ledger))
+        self.assertTrue(is_new_closed_candle("BTC-USDT", 1796303600000, ledger))
+        self.assertEqual(ledger["last_processed_candles"]["BTC-USDT"], 1796303600000)
+
+    def test_completed_candle_rejects_invalid_timestamp(self):
+        ledger = {}
+        for value in ("bad", 0, -1, 1.5, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "finite integer"):
+                    is_new_closed_candle("BTC-USDT", value, ledger)
 
 if __name__ == "__main__":
     unittest.main()
