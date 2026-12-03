@@ -49,7 +49,7 @@ def _settle_trade(
     fees = (entry_notional + exit_notional) * fee_rate
     gross = (exit_price - entry) * quantity if side == "LONG" else (entry - exit_price) * quantity
     funding = (
-        -funding_rate_per_8h * (held_hours / 8.0) * entry_notional
+        funding_rate_per_8h * (held_hours / 8.0) * entry_notional
         if side == "SHORT" else 0.0
     )
     net = gross - fees + funding
