@@ -56,3 +56,16 @@ The daily controller stores the paper state using a dedicated GitHub Actions Cac
 
 ## Release gates
 Before considering any release: evaluate multiple assets and market regimes, out-of-sample periods, at least 30 distinct completed UTC-day paper sessions, drawdown/expectancy/profit factor, duplicate-alert handling, persistence recovery, and rollback. Historical results alone do not qualify a strategy for live trading. No live-trading capability is implemented.
+
+
+## Hybrid regime paper scanner (research only)
+
+The isolated hybrid router evaluates uptrend, downtrend, range, and high-volatility regimes. Downtrend short candidates require confirmation from both Spot and the matching live USDT-M perpetual market plus a current public funding rate. The scanner uses public endpoints only and writes a `PAPER_SIGNAL_ONLY` report; it never accesses account endpoints or submits orders.
+
+Run a bounded scan locally:
+```bash
+python hybrid_paper_scan.py --max-markets 30 --output data/hybrid_paper_scan.json
+python -m unittest -v test_strategy_router test_hybrid_regime_router test_hybrid_paper_scan
+```
+
+A scanner signal is not a completed Paper trade, a backtest result, or permission to enable live execution. Spread, order-book depth, basis, fees, slippage, portfolio exposure, and protective-order behavior still require separate evaluation before any promotion.
