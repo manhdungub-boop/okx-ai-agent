@@ -174,6 +174,34 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     if s.action == "BUY" and not allow_buys:
         return f"PAPER BUY BLOCKED {s.inst_id}: PAPER_ALLOW_BUYS is disabled; signal recorded only"
 
+    # Enforce the position's initial ATR stop on every fresh closed-candle signal,
+    # not only when the strategy independently emits SELL. Legacy positions without
+    # stored ATR metadata remain unchanged rather than receiving a guessed stop.
+    if s.inst_id in positions:
+        pos = positions[s.inst_id]
+        entry_price = float(pos.get("entry_price", 0.0))
+        stored_stop = float(pos.get("stop_price", 0.0) or 0.0)
+        if stored_stop <= 0 and entry_price > 0 and float(pos.get("atr_at_entry", 0.0) or 0.0) > 0:
+            stored_stop = entry_price - 2.0 * float(pos["atr_at_entry"])
+        if stored_stop > 0 and math.isfinite(stored_stop) and s.price <= stored_stop:
+            # If price gaps through the stop, simulate at the worse observed price.
+            exit_reference = min(s.price, stored_stop)
+            fill = exit_reference * (1.0 - slippage)
+            proceeds = float(pos["quantity"]) * fill
+            fee = proceeds * fee_rate
+            net = proceeds - fee
+            invested = float(pos["quantity"]) * entry_price + float(pos.get("entry_fee", 0.0))
+            pnl = net - invested
+            ledger["cash_usdt"] = cash + net
+            positions.pop(s.inst_id)
+            ledger["closed_trades"].append({
+                "instId": s.inst_id, "closed_at": datetime.now(timezone.utc).isoformat(),
+                "quantity": pos["quantity"], "entry_price": entry_price,
+                "exit_price": fill, "pnl_usdt": pnl, "exit_fee": fee,
+                "exit_reason": "ATR_INITIAL_STOP",
+            })
+            return f"PAPER ATR STOP {s.inst_id}: qty={pos['quantity']:.8g}, fill={fill:.8g}, realized PnL={pnl:.6g} USDT"
+
     if s.action == "BUY" and s.inst_id not in positions and cash > 0:
         fill = s.price * (1.0 + slippage)
         if not math.isfinite(fill) or fill <= 0 or not math.isfinite(s.atr) or s.atr <= 0:
@@ -186,7 +214,9 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
         equity = cash + gross_exposure + sum(float(pos.get("entry_fee", 0.0)) for pos in positions.values())
         risk_budget = equity * risk_pct / 100.0
         stop_distance = 2.0 * s.atr
-        risk_limited_notional = risk_budget * fill / stop_distance if stop_distance > 0 else 0.0
+        if not math.isfinite(stop_distance) or stop_distance <= 0 or stop_distance >= fill:
+            return f"PAPER BUY BLOCKED {s.inst_id}: ATR stop distance is invalid or exceeds entry price"
+        risk_limited_notional = risk_budget * fill / stop_distance
         position_cap = equity * min(allocation_pct, max_position_pct) / 100.0
         exposure_room = max(0.0, equity * max_gross_pct / 100.0 - gross_exposure)
         notional_budget = min(cash, position_cap, exposure_room, risk_limited_notional)
@@ -195,7 +225,7 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
         fee = cost * fee_rate
         if qty > 0 and cost + fee <= cash:
             ledger["cash_usdt"] = cash - cost - fee
-            positions[s.inst_id] = {"quantity": qty, "entry_price": fill, "entry_fee": fee, "atr_at_entry": s.atr, "risk_budget_usdt": risk_budget, "stop_distance": stop_distance, "opened_at": datetime.now(timezone.utc).isoformat()}
+            positions[s.inst_id] = {"quantity": qty, "entry_price": fill, "entry_fee": fee, "atr_at_entry": s.atr, "risk_budget_usdt": risk_budget, "stop_distance": stop_distance, "stop_price": fill - stop_distance, "opened_at": datetime.now(timezone.utc).isoformat()}
             return f"PAPER BUY {s.inst_id}: qty={qty:.8g}, fill={fill:.8g}, fee={fee:.6g}, risk_budget={risk_budget:.6g}, gross_cap={max_gross_pct:.3g}%"
         return f"PAPER BUY BLOCKED {s.inst_id}: risk or exposure limits leave no position budget"
 
