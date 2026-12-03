@@ -69,7 +69,7 @@ def evaluate_records(records: list[dict[str, Any]], *, ewma_alpha: float = DEFAU
         ewma: float | None = None
         for row in clean:
             actual = _number(row.get("realizedFundingRate"))
-            archived = _number(row.get("forecastFundingRate")) if row.get("method") == "next_period" else None
+            archived = _number(row.get("forecastFundingRate"))
             if actual is None:
                 continue
             if previous_realized is not None and ewma is not None:

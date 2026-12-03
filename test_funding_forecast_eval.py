@@ -31,11 +31,11 @@ class FundingForecastEvaluationTests(unittest.TestCase):
         self.assertEqual(a["ewma"], b["ewma"])
         self.assertNotEqual(a["okxArchivedForecast"], b["okxArchivedForecast"])
 
-    def test_current_period_rate_is_not_scored_as_archived_forecast(self):
+    def test_historical_reported_rate_without_forecast_timestamp_is_not_scored(self):
         rows = [{
             "instId": "BTC-USDT-SWAP", "fundingTimeMs": 1,
             "realizedFundingRate": 0.001, "forecastFundingRate": None,
-            "reportedFundingRate": 0.001, "method": "current_period",
+            "reportedFundingRate": 0.001, "method": "next_period",
         }]
         result = evaluate_records(rows)
         metrics = result["instruments"]["BTC-USDT-SWAP"]["okxArchivedForecast"]

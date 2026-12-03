@@ -36,10 +36,9 @@ def normalize_history_rows(inst_id: str, rows: list[dict[str, Any]], collected_a
         reported_rate = _finite(row.get("fundingRate"))
         realized = _finite(row.get("realizedRate"))
         method = row.get("method")
-        # Only next_period is an archived forward estimate. current_period is
-        # the rate associated with the settlement cycle and must not be scored
-        # as a forecast against realizedRate.
-        forecast = reported_rate if method == "next_period" else None
+        # The history endpoint does not expose the original publication time.
+        # Preserve the reported rate, but never use it as a point-in-time forecast.
+        forecast = None
         if reported_rate is None and realized is None:
             continue
         normalized.append({

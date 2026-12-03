@@ -16,16 +16,16 @@ class FundingHistoryTests(unittest.TestCase):
         result = normalize_history_rows("BTC-USDT-SWAP", rows, "2026-12-03T09:00:00+00:00")
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["reportedFundingRate"], 0.00012)
-        self.assertEqual(result[0]["forecastFundingRate"], 0.00012)
+        self.assertIsNone(result[0]["forecastFundingRate"])
         self.assertEqual(result[0]["realizedFundingRate"], 0.00010)
         self.assertEqual(result[0]["mode"], "RESEARCH_PAPER_ONLY")
         self.assertFalse(result[0]["ordersEnabled"])
 
-    def test_current_period_rate_is_not_mislabeled_as_forecast(self):
+    def test_history_rate_is_never_scored_without_original_publication_timestamp(self):
         rows = [{
             "instId": "BTC-USDT-SWAP", "fundingTime": "1796284800000",
             "fundingRate": "0.00012", "realizedRate": "0.00012",
-            "method": "current_period",
+            "method": "next_period",
         }]
         result = normalize_history_rows("BTC-USDT-SWAP", rows, "2026-12-03T09:00:00+00:00")
         self.assertEqual(result[0]["reportedFundingRate"], 0.00012)
