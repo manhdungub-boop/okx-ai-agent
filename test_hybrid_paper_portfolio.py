@@ -95,6 +95,24 @@ class PaperPortfolioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no matching candle series"):
             run_paper_portfolio(data, {}, {"ETH-USDT":[{"timestamp":7200000,"rate":0.001}]})
 
+    def test_daily_stop_resets_from_prior_close_marked_equity(self):
+        start = 1767304800000  # 2026-01-01 22:00 UTC
+        def narrow(prices):
+            return [{"timestamp":start+i*3600_000,"open":p,"high":max(p,op)*1.001,
+                     "low":min(p,op)*0.999,"close":p,"volume":100}
+                    for i,(op,p) in enumerate(zip(prices,prices))]
+        btc = narrow([100,100,90,90])
+        eth = narrow([100,100,100,100])
+        signals = {
+            "BTC-USDT": {0:{"side":"LONG","stop_distance":100}},
+            "ETH-USDT": {2:{"side":"LONG","stop_distance":10}},
+        }
+        result = run_paper_portfolio({"BTC-USDT":btc,"ETH-USDT":eth},signals)
+        entries = [x for x in result["ledger"] if x["type"]=="ENTRY"]
+        # The BTC loss occurred before midnight. A flat new UTC day must not
+        # charge that already-existing unrealized loss to the new day's limit.
+        self.assertIn("ETH-USDT",[x["instrument"] for x in entries])
+
     def test_rejects_fractional_candle_timestamp(self):
         data={"BTC-USDT":rows([100,100,100])}
         data["BTC-USDT"][1]["timestamp"] += 0.5
