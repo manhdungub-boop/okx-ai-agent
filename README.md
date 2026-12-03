@@ -32,9 +32,11 @@ The program reads simple `.env` key/value entries without third-party packages. 
 - `MIN_QUOTE_VOLUME_USDT`: minimum 24h quote volume (default 1000000).
 - `PAPER_INITIAL_USDT`: paper ledger reference balance (default 1000).
 - `PAPER_LEDGER_PATH`: local ledger path (default `data/paper_ledger.json`).
+- `PAPER_ALLOCATION_PCT`: maximum cash allocation per new paper position (default 10%).
+- `PAPER_FEE_RATE` / `PAPER_SLIPPAGE_RATE`: simulated costs (defaults 0.10% / 0.05%).
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: optional Telegram delivery.
 
 ## Limitations / release gates
-This first increment is a research prototype, not a validated strategy. Before relying on signals, add historical backtesting with fees/slippage, out-of-sample evaluation, drawdown/expectancy/profit-factor reporting, and at least 30 paper-trading sessions. The current paper ledger records signals only; it does not simulate fills or place exchange orders.
+This first increment is a research prototype, not a validated strategy. Before relying on signals, add historical backtesting with fees/slippage, out-of-sample evaluation, drawdown/expectancy/profit-factor reporting, and at least 30 paper-trading sessions. The paper ledger simulates long-only Spot BUY/SELL fills, deducts configurable fees and slippage, and tracks cash, open positions, and realized PnL. SELL closes an existing paper position only. It never places exchange orders.
 
 Public API availability, response schema, and rate limits can change. Handle failures conservatively and do not interpret missing data as a signal.
