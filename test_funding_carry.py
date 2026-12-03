@@ -116,15 +116,19 @@ class FundingCarryTests(unittest.TestCase):
         }
         meta = {
             "instId": "BTC-USDT-SWAP", "state": "live", "ctType": "linear",
-            "settleCcy": "USDT", "ctValCcy": "BTC", "ctVal": "0.001", "ctMult": "1"
+            "settleCcy": "USDT", "ctValCcy": "BTC", "ctVal": "0.001", "ctMult": "1",
+            "lotSz": "0.01", "minSz": "0.01"
         }
-        return spot, swap, meta
+        spot_meta = {
+            "instId": "BTC-USDT", "state": "live", "lotSz": "0.00001", "minSz": "0.00001"
+        }
+        return spot, swap, meta, spot_meta
 
     def test_market_depth_and_basis_stress_can_confirm_only_positive_net(self):
-        spot, swap, meta = self.market_fixture()
+        spot, swap, meta, spot_meta = self.market_fixture()
         result = evaluate_market_microstructure(
             "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
-            funding_income_pct=2.0, now_ms=self.now_ms,
+            funding_income_pct=2.0, spot_instrument=spot_meta, now_ms=self.now_ms,
         )
         self.assertTrue(result["confirmed"])
         self.assertEqual(result["status"], "PAPER_WATCH_CANDIDATE")
@@ -132,33 +136,52 @@ class FundingCarryTests(unittest.TestCase):
         self.assertFalse(result["execution_enabled"])
 
     def test_stale_order_books_fail_closed(self):
-        spot, swap, meta = self.market_fixture(self.now_ms - 10_000)
+        spot, swap, meta, spot_meta = self.market_fixture(self.now_ms - 10_000)
         result = evaluate_market_microstructure(
             "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
-            funding_income_pct=2.0, now_ms=self.now_ms,
+            funding_income_pct=2.0, spot_instrument=spot_meta, now_ms=self.now_ms,
         )
         self.assertFalse(result["confirmed"])
         self.assertFalse(result["checks"]["order_books_fresh"])
 
     def test_wrong_contract_metadata_fails_closed(self):
-        spot, swap, meta = self.market_fixture()
+        spot, swap, meta, spot_meta = self.market_fixture()
         meta["ctType"] = "inverse"
         result = evaluate_market_microstructure(
             "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
-            funding_income_pct=2.0, now_ms=self.now_ms,
+            funding_income_pct=2.0, spot_instrument=spot_meta, now_ms=self.now_ms,
         )
         self.assertFalse(result["confirmed"])
         self.assertFalse(result["checks"]["linear_usdt_contract_metadata_valid"])
 
     def test_insufficient_order_book_depth_fails_closed(self):
-        spot, swap, meta = self.market_fixture()
+        spot, swap, meta, spot_meta = self.market_fixture()
         spot["asks"] = [["100.1", "0.001"]]
+        result = evaluate_market_microstructure(
+            "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
+            funding_income_pct=2.0, spot_instrument=spot_meta, now_ms=self.now_ms,
+        )
+        self.assertFalse(result["confirmed"])
+        self.assertFalse(result["checks"]["sufficient_depth_for_target_notional"])
+
+    def test_exchange_lot_steps_round_quantities_and_preserve_delta_hedge(self):
+        spot, swap, meta, spot_meta = self.market_fixture()
+        result = evaluate_market_microstructure(
+            "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
+            funding_income_pct=2.0, spot_instrument=spot_meta, now_ms=self.now_ms,
+        )
+        self.assertTrue(result["checks"]["order_sizes_meet_exchange_steps"])
+        self.assertTrue(result["checks"]["delta_hedge_mismatch_within_tolerance"])
+        self.assertLessEqual(result["hedge_mismatch_pct"], 0.1)
+
+    def test_missing_spot_lot_metadata_fails_closed(self):
+        spot, swap, meta, _ = self.market_fixture()
         result = evaluate_market_microstructure(
             "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
             funding_income_pct=2.0, now_ms=self.now_ms,
         )
         self.assertFalse(result["confirmed"])
-        self.assertFalse(result["checks"]["sufficient_depth_for_target_notional"])
+        self.assertFalse(result["checks"]["spot_and_swap_lot_metadata_valid"])
 
 
 if __name__ == "__main__":

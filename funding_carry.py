@@ -216,6 +216,16 @@ def fetch_swap_instrument(inst_id: str) -> dict[str, Any]:
     return payload["data"][0]
 
 
+
+def fetch_spot_instrument(inst_id: str) -> dict[str, Any]:
+    payload = _get_json(
+        "/api/v5/public/instruments", {"instType": "SPOT", "instId": inst_id}
+    )
+    if not payload.get("data"):
+        raise RuntimeError(f"No spot instrument metadata for {inst_id}")
+    return payload["data"][0]
+
+
 def evaluate_market_microstructure(
     spot_inst_id: str,
     swap_inst_id: str,
@@ -223,10 +233,12 @@ def evaluate_market_microstructure(
     swap_book: dict[str, Any],
     instrument: dict[str, Any],
     funding_income_pct: float,
+    spot_instrument: dict[str, Any] | None = None,
     fee_rate_per_fill: float = 0.001,
     target_notional_usdt: float = 1000.0,
     max_book_age_ms: int = 5000,
     basis_stress_bps: float = 25.0,
+    max_hedge_mismatch_pct: float = 0.1,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
     """Estimate executable long-spot/short-swap carry from both books, fail-closed."""
@@ -263,8 +275,9 @@ def evaluate_market_microstructure(
 
     if (not math.isfinite(target_notional_usdt) or target_notional_usdt <= 0
             or not math.isfinite(fee_rate_per_fill) or fee_rate_per_fill < 0
-            or not math.isfinite(basis_stress_bps) or basis_stress_bps < 0):
-        raise ValueError("Notional, fee and basis stress assumptions must be finite and valid")
+            or not math.isfinite(basis_stress_bps) or basis_stress_bps < 0
+            or not math.isfinite(max_hedge_mismatch_pct) or max_hedge_mismatch_pct < 0):
+        raise ValueError("Notional, fee, basis stress and hedge tolerance must be finite and valid")
 
     spot_ts, swap_ts = number(spot_book.get("ts")), number(swap_book.get("ts"))
     spot_age = now_ms - int(spot_ts) if spot_ts is not None else None
@@ -278,6 +291,10 @@ def evaluate_market_microstructure(
     base_ccy = spot_inst_id.split("-")[0]
     contract_value = number(instrument.get("ctVal"))
     contract_multiplier = number(instrument.get("ctMult") or "1")
+    swap_lot = number(instrument.get("lotSz"))
+    swap_min = number(instrument.get("minSz"))
+    spot_lot = number((spot_instrument or {}).get("lotSz"))
+    spot_min = number((spot_instrument or {}).get("minSz"))
     metadata_ok = (
         instrument.get("instId") == swap_inst_id
         and instrument.get("state") == "live"
@@ -286,6 +303,13 @@ def evaluate_market_microstructure(
         and instrument.get("ctValCcy") == base_ccy
         and contract_value is not None and contract_value > 0
         and contract_multiplier is not None and contract_multiplier > 0
+        and swap_lot is not None and swap_lot > 0
+        and swap_min is not None and swap_min >= 0
+        and spot_instrument is not None
+        and spot_instrument.get("instId") == spot_inst_id
+        and spot_instrument.get("state") == "live"
+        and spot_lot is not None and spot_lot > 0
+        and spot_min is not None and spot_min >= 0
     )
 
     spot_bids, spot_asks = levels(spot_book, "bids"), levels(spot_book, "asks")
@@ -297,19 +321,48 @@ def evaluate_market_microstructure(
             "checks": {
                 "order_books_fresh": freshness_ok,
                 "linear_usdt_contract_metadata_valid": metadata_ok,
+                "spot_and_swap_lot_metadata_valid": metadata_ok,
                 "both_books_have_two_sided_depth": book_shape_ok,
             },
-            "errors": ["Stale/missing books or unsupported contract metadata; fail closed."],
+            "errors": ["Stale/missing books or unsupported instrument metadata; fail closed."],
             "execution_enabled": False,
         }
 
     spot_mid = (spot_bids[0][0] + spot_asks[0][0]) / 2
-    base_quantity = target_notional_usdt / spot_mid
+    requested_base_quantity = target_notional_usdt / spot_mid
     contract_base_quantity = contract_value * contract_multiplier
-    contracts = base_quantity / contract_base_quantity
+    raw_contracts = requested_base_quantity / contract_base_quantity
+    contracts = math.floor((raw_contracts + 1e-12) / swap_lot) * swap_lot
+    swap_base_quantity = contracts * contract_base_quantity
+    base_quantity = math.floor((swap_base_quantity + 1e-12) / spot_lot) * spot_lot
+    hedge_mismatch_pct = (
+        abs(swap_base_quantity - base_quantity) / max(swap_base_quantity, base_quantity) * 100
+        if max(swap_base_quantity, base_quantity) > 0 else math.inf
+    )
+    size_ok = (
+        contracts >= swap_min and base_quantity >= spot_min
+        and base_quantity > 0 and contracts > 0
+        and hedge_mismatch_pct <= max_hedge_mismatch_pct
+    )
+    if not size_ok:
+        return {
+            "confirmed": False, "status": "NO_TRADE",
+            "checks": {
+                "order_books_fresh": True,
+                "linear_usdt_contract_metadata_valid": True,
+                "spot_and_swap_lot_metadata_valid": True,
+                "order_sizes_meet_exchange_steps": contracts >= swap_min and base_quantity >= spot_min,
+                "delta_hedge_mismatch_within_tolerance": hedge_mismatch_pct <= max_hedge_mismatch_pct,
+            },
+            "estimated_base_quantity": base_quantity,
+            "estimated_swap_contracts": contracts,
+            "hedge_mismatch_pct": hedge_mismatch_pct,
+            "errors": ["Rounded spot/swap quantities violate exchange minimums or hedge tolerance; fail closed."],
+            "execution_enabled": False,
+        }
 
     # Entry: buy spot at asks, sell swap at bids. Exit: sell spot at bids,
-    # buy swap at asks. Swap book sizes are contracts, not base-asset units.
+    # buy swap at asks. Respect both exchanges' quantity increments.
     spot_entry = vwap(spot_asks, base_quantity)
     spot_exit = vwap(spot_bids, base_quantity)
     swap_entry_contracts = vwap(swap_bids, contracts)
@@ -320,22 +373,31 @@ def evaluate_market_microstructure(
             "checks": {
                 "order_books_fresh": True,
                 "linear_usdt_contract_metadata_valid": True,
-                "both_books_have_two_sided_depth": True,
+                "spot_and_swap_lot_metadata_valid": True,
                 "sufficient_depth_for_target_notional": False,
             },
-            "errors": ["Insufficient executable depth for the target notional; fail closed."],
+            "errors": ["Insufficient executable depth for rounded order sizes; fail closed."],
             "execution_enabled": False,
         }
 
+    spot_notional = base_quantity * spot_entry
+    swap_notional = swap_base_quantity * swap_entry_contracts
     entry_basis_bps = (swap_entry_contracts - spot_entry) / spot_entry * 10000
     exit_basis_bps = (swap_exit_contracts - spot_exit) / spot_exit * 10000
-    price_pnl_usdt = base_quantity * (
-        (spot_exit - spot_entry) + (swap_entry_contracts - swap_exit_contracts)
+    price_pnl_usdt = (
+        base_quantity * (spot_exit - spot_entry)
+        + swap_base_quantity * (swap_entry_contracts - swap_exit_contracts)
     )
     price_pnl_pct = price_pnl_usdt / target_notional_usdt * 100
-    fee_cost_pct = 4 * fee_rate_per_fill * 100
+    # Two fills per leg: entry and exit on spot and swap, charged on each leg's notional.
+    fee_cost_pct = (
+        2 * fee_rate_per_fill * (spot_notional + swap_notional)
+        / target_notional_usdt * 100
+    )
+    funding_income_usdt = funding_income_pct / 100 * swap_notional
+    funding_income_on_target_pct = funding_income_usdt / target_notional_usdt * 100
     basis_stress_pct = basis_stress_bps / 100
-    net_after_basis_pct = funding_income_pct + price_pnl_pct - fee_cost_pct
+    net_after_basis_pct = funding_income_on_target_pct + price_pnl_pct - fee_cost_pct
     stress_adjusted_net_pct = net_after_basis_pct - basis_stress_pct
     confirmed = stress_adjusted_net_pct > 0
 
@@ -345,6 +407,9 @@ def evaluate_market_microstructure(
         "target_notional_usdt": target_notional_usdt,
         "estimated_base_quantity": base_quantity,
         "estimated_swap_contracts": contracts,
+        "hedge_mismatch_pct": hedge_mismatch_pct,
+        "spot_notional_usdt": spot_notional,
+        "swap_notional_usdt": swap_notional,
         "spot_entry_vwap": spot_entry,
         "spot_exit_vwap": spot_exit,
         "swap_entry_vwap": swap_entry_contracts,
@@ -353,7 +418,7 @@ def evaluate_market_microstructure(
         "exit_basis_bps": exit_basis_bps,
         "estimated_price_pnl_pct_before_fees": price_pnl_pct,
         "estimated_fee_cost_pct": fee_cost_pct,
-        "projected_funding_income_pct": funding_income_pct,
+        "projected_funding_income_pct": funding_income_on_target_pct,
         "estimated_net_after_book_execution_and_fees_pct": net_after_basis_pct,
         "basis_widening_stress_bps": basis_stress_bps,
         "stress_adjusted_net_pct": stress_adjusted_net_pct,
@@ -361,6 +426,9 @@ def evaluate_market_microstructure(
         "checks": {
             "order_books_fresh": True,
             "linear_usdt_contract_metadata_valid": True,
+            "spot_and_swap_lot_metadata_valid": True,
+            "order_sizes_meet_exchange_steps": True,
+            "delta_hedge_mismatch_within_tolerance": True,
             "both_books_have_two_sided_depth": True,
             "sufficient_depth_for_target_notional": True,
             "net_positive_after_basis_and_fees": net_after_basis_pct > 0,
@@ -394,9 +462,11 @@ def build_report(
             spot_book = fetch_order_book(spot_inst_id)
             swap_book = fetch_order_book(inst_id)
             instrument = fetch_swap_instrument(inst_id)
+            spot_instrument = fetch_spot_instrument(spot_inst_id)
             market_result = evaluate_market_microstructure(
                 spot_inst_id, inst_id, spot_book, swap_book, instrument,
                 funding_result["projected_funding_income_pct"],
+                spot_instrument=spot_instrument,
                 fee_rate_per_fill=fee_rate_per_fill,
             )
             funding_result["market_microstructure"] = market_result
