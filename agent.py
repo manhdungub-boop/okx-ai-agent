@@ -119,7 +119,7 @@ def analyze(inst_id: str, candles: list[list[str]]) -> Signal | None:
     return Signal(inst_id, action, price, rv, fast, slow, hist, av, reason)
 
 def load_ledger(path: Path, initial: float) -> dict[str, Any]:
-    if not path.exists(): return {"paper_reference_balance_usdt": initial, "signals": []}
+    if not path.exists(): return {"cash_usdt": initial, "initial_balance_usdt": initial, "positions": {}, "signals": [], "closed_trades": []}
     try: return json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc: raise RuntimeError(f"Paper ledger unreadable: {path}") from exc
 
@@ -130,6 +130,39 @@ def record_signal(s: Signal, ledger: dict[str, Any]) -> None:
         "ema20": s.ema_fast, "ema50": s.ema_slow, "macd_histogram": s.macd,
         "atr14": s.atr, "reason": s.reason, "execution": "PAPER_SIGNAL_ONLY"
     })
+
+def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
+    """Simulate long-only Spot fills with conservative fee/slippage; never contacts exchange."""
+    positions = ledger.setdefault("positions", {})
+    ledger.setdefault("closed_trades", [])
+    cash = float(ledger.get("cash_usdt", ledger.get("paper_reference_balance_usdt", 1000.0)))
+    fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
+    slippage = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
+    allocation_pct = min(max(float(os.getenv("PAPER_ALLOCATION_PCT", "10")), 0.0), 100.0)
+
+    if s.action == "BUY" and s.inst_id not in positions and cash > 0:
+        budget = cash * allocation_pct / 100.0
+        fill = s.price * (1.0 + slippage)
+        qty = budget / (fill * (1.0 + fee_rate)) if fill > 0 else 0.0
+        cost = qty * fill
+        fee = cost * fee_rate
+        if qty > 0 and cost + fee <= cash:
+            ledger["cash_usdt"] = cash - cost - fee
+            positions[s.inst_id] = {"quantity": qty, "entry_price": fill, "entry_fee": fee, "opened_at": datetime.now(timezone.utc).isoformat()}
+            return f"PAPER BUY {s.inst_id}: qty={qty:.8g}, fill={fill:.8g}, fee={fee:.6g}"
+
+    if s.action == "SELL" and s.inst_id in positions:
+        pos = positions.pop(s.inst_id)
+        fill = s.price * (1.0 - slippage)
+        proceeds = float(pos["quantity"]) * fill
+        fee = proceeds * fee_rate
+        net = proceeds - fee
+        invested = float(pos["quantity"]) * float(pos["entry_price"]) + float(pos.get("entry_fee", 0.0))
+        pnl = net - invested
+        ledger["cash_usdt"] = cash + net
+        ledger["closed_trades"].append({"instId": s.inst_id, "closed_at": datetime.now(timezone.utc).isoformat(), "quantity": pos["quantity"], "entry_price": pos["entry_price"], "exit_price": fill, "pnl_usdt": pnl, "exit_fee": fee})
+        return f"PAPER SELL {s.inst_id}: qty={pos['quantity']:.8g}, fill={fill:.8g}, realized PnL={pnl:.6g} USDT"
+    return None
 
 def save_ledger(path: Path, ledger: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +207,8 @@ def run_once() -> int:
             print(f"Skipped {market['instId']}: {exc}"); continue
         if s is None: continue
         record_signal(s,ledger)
+        paper_result = apply_paper_trade(s, ledger)
+        if paper_result: print(paper_result)
         if s.action in ("BUY","SELL","NO_TRADE"): alerts.append(s)
         print(f"{s.inst_id}: {s.action} | price={s.price:g} | RSI={s.rsi:.1f} | {s.reason}")
         time.sleep(0.12)
