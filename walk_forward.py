@@ -19,13 +19,13 @@ def chronological_windows(
 ) -> list[tuple[int, int, list[list[str]]]]:
     if window_size <= warmup or warmup < 1 or windows < 1:
         raise ValueError("window_size must exceed warmup; warmup and windows must be positive")
-    required = window_size + (windows - 1) * (window_size - warmup)
+    required = windows * window_size + warmup
     if len(candles) < required:
         raise ValueError(f"need at least {required} candles for {windows} chronological windows")
     result = []
     for index in range(windows):
-        start = index * (window_size - warmup)
-        end = start + window_size
+        start = index * window_size
+        end = start + window_size + warmup
         result.append((start + warmup, end, candles[start:end]))
     return result
 
@@ -37,9 +37,7 @@ def evaluate_asset(
     windows = chronological_windows(candles)
     period_results = []
     for number, (start, end, window) in enumerate(windows, start=1):
-        report = run_backtest(
-            window, inst_id, initial_balance, fee_rate, slippage_rate, allocation_pct
-        )
+        report = run_backtest(window, inst_id, initial_balance, fee_rate, slippage_rate, allocation_pct)
         period_results.append({
             "period": number,
             "evaluation_candle_start_index": start,
@@ -52,9 +50,7 @@ def evaluate_asset(
             "expectancy_usdt": report["expectancy_usdt"],
             "max_drawdown_pct": report["max_drawdown_pct"],
         })
-    full = run_backtest(
-        candles, inst_id, initial_balance, fee_rate, slippage_rate, allocation_pct
-    )
+    full = run_backtest(candles, inst_id, initial_balance, fee_rate, slippage_rate, allocation_pct)
     return {
         "instId": inst_id,
         "timeframe": "1H",
@@ -77,7 +73,7 @@ def evaluate_asset(
             "slippage_rate_per_side": slippage_rate,
             "allocation_pct_per_entry": allocation_pct,
         },
-        "methodology": "Three consecutive 30-day windows with 60 prior candles for indicator warm-up; signals at close, fills at next candle open; no parameter optimization.",
+        "methodology": "Three consecutive 30-day evaluation windows; each has 60 immediately preceding candles for indicator warm-up; signals at close, fills at next candle open; no parameter optimization.",
         "limitations": "Single-asset simulation; excludes market impact, variable spread, taxes, survivorship bias and execution latency. Adjacent windows share warm-up candles only.",
     }
 
@@ -85,23 +81,19 @@ def evaluate_asset(
 def main() -> int:
     parser = argparse.ArgumentParser(description="OKX Spot chronological stability evaluation")
     parser.add_argument("--inst-id", default="BTC-USDT")
-    parser.add_argument("--candles", type=int, default=2160)
+    parser.add_argument("--candles", type=int, default=2220)
     parser.add_argument("--initial-usdt", type=float, default=1000.0)
     parser.add_argument("--fee-rate", type=float, default=0.001)
     parser.add_argument("--slippage-rate", type=float, default=0.0005)
     parser.add_argument("--allocation-pct", type=float, default=10.0)
     parser.add_argument("--output", default="data/walkforward_report.json")
     args = parser.parse_args()
-    if args.candles < 2160:
-        parser.error("--candles must be at least 2160 for three 30-day windows")
-
+    if args.candles < 2220:
+        parser.error("--candles must be at least 2220 for three 30-day windows and warm-up")
     candles = fetch_history_candles(args.inst_id, args.candles)
     if len(candles) < args.candles:
         raise RuntimeError(f"Requested {args.candles} completed candles but OKX returned {len(candles)}")
-    report = evaluate_asset(
-        args.inst_id, candles, args.initial_usdt, args.fee_rate,
-        args.slippage_rate, args.allocation_pct
-    )
+    report = evaluate_asset(args.inst_id, candles, args.initial_usdt, args.fee_rate, args.slippage_rate, args.allocation_pct)
     report["generated_at"] = datetime.now(timezone.utc).isoformat()
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
