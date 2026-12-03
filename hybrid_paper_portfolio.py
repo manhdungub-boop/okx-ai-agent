@@ -21,18 +21,54 @@ def _num(value: Any, name: str) -> float:
         raise ValueError(f"{name} must be finite")
     return result
 
+def _timestamp(value: Any, name: str) -> int:
+    number = _num(value, name)
+    if not number.is_integer():
+        raise ValueError(f"{name} must be an integer timestamp in milliseconds")
+    return int(number)
+
 def _validate_candles(rows: list[dict[str, Any]], inst: str) -> None:
-    if len(rows) < 2:
+    if not isinstance(rows, list) or len(rows) < 2:
         raise ValueError(f"{inst}: at least two candles required")
     previous = None
     for row in rows:
-        ts = int(row["timestamp"])
+        if not isinstance(row, dict):
+            raise ValueError(f"{inst}: each candle must be an object")
+        required = ("timestamp", "open", "high", "low", "close", "volume")
+        if any(key not in row for key in required):
+            raise ValueError(f"{inst}: candle is missing a required field")
+        ts = _timestamp(row["timestamp"], f"{inst}.timestamp")
         if previous is not None and ts <= previous:
             raise ValueError(f"{inst}: timestamps must be strictly increasing")
         previous = ts
         o,h,l,c,v = (_num(row[k], f"{inst}.{k}") for k in ("open","high","low","close","volume"))
         if min(o,h,l,c) <= 0 or v < 0 or h < max(o,c,l) or l > min(o,c,h):
             raise ValueError(f"{inst}: malformed OHLCV candle")
+
+def _validate_funding_events(events_by_instrument: Any, instruments: set[str]) -> dict[str, list[dict[str, Any]]]:
+    if events_by_instrument is None:
+        return {}
+    if not isinstance(events_by_instrument, dict):
+        raise ValueError("funding_events must be an object keyed by instrument")
+    validated: dict[str, list[dict[str, Any]]] = {}
+    for inst, events in events_by_instrument.items():
+        if inst not in instruments:
+            raise ValueError(f"{inst}: funding instrument has no matching candle series")
+        if not isinstance(events, list):
+            raise ValueError(f"{inst}: funding events must be a list")
+        seen: set[int] = set()
+        clean = []
+        for event in events:
+            if not isinstance(event, dict) or "timestamp" not in event or "rate" not in event:
+                raise ValueError(f"{inst}: each funding event needs timestamp and rate")
+            ts = _timestamp(event["timestamp"], f"{inst}.funding.timestamp")
+            rate = _num(event["rate"], f"{inst}.funding.rate")
+            if ts in seen:
+                raise ValueError(f"{inst}: duplicate funding timestamp")
+            seen.add(ts)
+            clean.append({"timestamp": ts, "rate": rate})
+        validated[inst] = sorted(clean, key=lambda event: event["timestamp"])
+    return validated
 
 def run_paper_portfolio(
     candles_by_instrument: dict[str, list[dict[str, Any]]],
@@ -51,11 +87,14 @@ def run_paper_portfolio(
         raise ValueError("at least one instrument is required")
     for inst, rows in candles_by_instrument.items():
         _validate_candles(rows, inst)
+    funding_events_by_instrument = _validate_funding_events(
+        funding_events_by_instrument, set(candles_by_instrument)
+    )
     # Shared portfolio clock: reject asynchronous data rather than inventing cross-market state.
-    clocks = [ [int(r["timestamp"]) for r in rows] for rows in candles_by_instrument.values() ]
+    clocks = [[_timestamp(r["timestamp"], f"{inst}.timestamp") for r in rows]
+              for inst, rows in candles_by_instrument.items()]
     if any(clock != clocks[0] for clock in clocks[1:]):
         raise ValueError("all instruments must have identical candle timestamps")
-    funding_events_by_instrument = funding_events_by_instrument or {}
     insts = list(candles_by_instrument)
     clock = clocks[0]
     equity = equity0
