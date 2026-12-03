@@ -196,6 +196,186 @@ def evaluate_funding_carry(
         ],
     }
 
+
+def fetch_order_book(inst_id: str, depth: int = 20) -> dict[str, Any]:
+    """Fetch a public L2 order book snapshot; no account credentials required."""
+    payload = _get_json(
+        "/api/v5/market/books", {"instId": inst_id, "sz": str(min(max(depth, 5), 400))}
+    )
+    if not payload.get("data"):
+        raise RuntimeError(f"No order book data for {inst_id}")
+    return payload["data"][0]
+
+
+def fetch_swap_instrument(inst_id: str) -> dict[str, Any]:
+    payload = _get_json(
+        "/api/v5/public/instruments", {"instType": "SWAP", "instId": inst_id}
+    )
+    if not payload.get("data"):
+        raise RuntimeError(f"No instrument metadata for {inst_id}")
+    return payload["data"][0]
+
+
+def evaluate_market_microstructure(
+    spot_inst_id: str,
+    swap_inst_id: str,
+    spot_book: dict[str, Any],
+    swap_book: dict[str, Any],
+    instrument: dict[str, Any],
+    funding_income_pct: float,
+    fee_rate_per_fill: float = 0.001,
+    target_notional_usdt: float = 1000.0,
+    max_book_age_ms: int = 5000,
+    basis_stress_bps: float = 25.0,
+    now_ms: int | None = None,
+) -> dict[str, Any]:
+    """Estimate executable long-spot/short-swap carry from both books, fail-closed."""
+    import math
+
+    now_ms = int(now_ms if now_ms is not None else datetime.now(timezone.utc).timestamp() * 1000)
+
+    def number(value: Any) -> float | None:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if math.isfinite(parsed) else None
+
+    def levels(book: dict[str, Any], side: str) -> list[tuple[float, float]]:
+        parsed = []
+        for level in book.get(side, []):
+            if not isinstance(level, (list, tuple)) or len(level) < 2:
+                continue
+            price, size = number(level[0]), number(level[1])
+            if price is not None and size is not None and price > 0 and size > 0:
+                parsed.append((price, size))
+        return parsed
+
+    def vwap(rows: list[tuple[float, float]], quantity: float) -> float | None:
+        remaining, value = quantity, 0.0
+        for price, available in rows:
+            taken = min(remaining, available)
+            value += taken * price
+            remaining -= taken
+            if remaining <= max(quantity * 1e-10, 1e-12):
+                return value / quantity
+        return None
+
+    if (not math.isfinite(target_notional_usdt) or target_notional_usdt <= 0
+            or not math.isfinite(fee_rate_per_fill) or fee_rate_per_fill < 0
+            or not math.isfinite(basis_stress_bps) or basis_stress_bps < 0):
+        raise ValueError("Notional, fee and basis stress assumptions must be finite and valid")
+
+    spot_ts, swap_ts = number(spot_book.get("ts")), number(swap_book.get("ts"))
+    spot_age = now_ms - int(spot_ts) if spot_ts is not None else None
+    swap_age = now_ms - int(swap_ts) if swap_ts is not None else None
+    freshness_ok = (
+        spot_age is not None and swap_age is not None
+        and 0 <= spot_age <= max_book_age_ms
+        and 0 <= swap_age <= max_book_age_ms
+    )
+
+    base_ccy = spot_inst_id.split("-")[0]
+    contract_value = number(instrument.get("ctVal"))
+    contract_multiplier = number(instrument.get("ctMult") or "1")
+    metadata_ok = (
+        instrument.get("instId") == swap_inst_id
+        and instrument.get("state") == "live"
+        and instrument.get("ctType") == "linear"
+        and instrument.get("settleCcy") == "USDT"
+        and instrument.get("ctValCcy") == base_ccy
+        and contract_value is not None and contract_value > 0
+        and contract_multiplier is not None and contract_multiplier > 0
+    )
+
+    spot_bids, spot_asks = levels(spot_book, "bids"), levels(spot_book, "asks")
+    swap_bids, swap_asks = levels(swap_book, "bids"), levels(swap_book, "asks")
+    book_shape_ok = bool(spot_bids and spot_asks and swap_bids and swap_asks)
+    if not (freshness_ok and metadata_ok and book_shape_ok):
+        return {
+            "confirmed": False, "status": "NO_TRADE",
+            "checks": {
+                "order_books_fresh": freshness_ok,
+                "linear_usdt_contract_metadata_valid": metadata_ok,
+                "both_books_have_two_sided_depth": book_shape_ok,
+            },
+            "errors": ["Stale/missing books or unsupported contract metadata; fail closed."],
+            "execution_enabled": False,
+        }
+
+    spot_mid = (spot_bids[0][0] + spot_asks[0][0]) / 2
+    base_quantity = target_notional_usdt / spot_mid
+    contract_base_quantity = contract_value * contract_multiplier
+    contracts = base_quantity / contract_base_quantity
+
+    # Entry: buy spot at asks, sell swap at bids. Exit: sell spot at bids,
+    # buy swap at asks. Swap book sizes are contracts, not base-asset units.
+    spot_entry = vwap(spot_asks, base_quantity)
+    spot_exit = vwap(spot_bids, base_quantity)
+    swap_entry_contracts = vwap(swap_bids, contracts)
+    swap_exit_contracts = vwap(swap_asks, contracts)
+    if any(value is None for value in (spot_entry, spot_exit, swap_entry_contracts, swap_exit_contracts)):
+        return {
+            "confirmed": False, "status": "NO_TRADE",
+            "checks": {
+                "order_books_fresh": True,
+                "linear_usdt_contract_metadata_valid": True,
+                "both_books_have_two_sided_depth": True,
+                "sufficient_depth_for_target_notional": False,
+            },
+            "errors": ["Insufficient executable depth for the target notional; fail closed."],
+            "execution_enabled": False,
+        }
+
+    entry_basis_bps = (swap_entry_contracts - spot_entry) / spot_entry * 10000
+    exit_basis_bps = (swap_exit_contracts - spot_exit) / spot_exit * 10000
+    price_pnl_usdt = base_quantity * (
+        (spot_exit - spot_entry) + (swap_entry_contracts - swap_exit_contracts)
+    )
+    price_pnl_pct = price_pnl_usdt / target_notional_usdt * 100
+    fee_cost_pct = 4 * fee_rate_per_fill * 100
+    basis_stress_pct = basis_stress_bps / 100
+    net_after_basis_pct = funding_income_pct + price_pnl_pct - fee_cost_pct
+    stress_adjusted_net_pct = net_after_basis_pct - basis_stress_pct
+    confirmed = stress_adjusted_net_pct > 0
+
+    return {
+        "confirmed": confirmed,
+        "status": "PAPER_WATCH_CANDIDATE" if confirmed else "NO_TRADE",
+        "target_notional_usdt": target_notional_usdt,
+        "estimated_base_quantity": base_quantity,
+        "estimated_swap_contracts": contracts,
+        "spot_entry_vwap": spot_entry,
+        "spot_exit_vwap": spot_exit,
+        "swap_entry_vwap": swap_entry_contracts,
+        "swap_exit_vwap": swap_exit_contracts,
+        "entry_basis_bps": entry_basis_bps,
+        "exit_basis_bps": exit_basis_bps,
+        "estimated_price_pnl_pct_before_fees": price_pnl_pct,
+        "estimated_fee_cost_pct": fee_cost_pct,
+        "projected_funding_income_pct": funding_income_pct,
+        "estimated_net_after_book_execution_and_fees_pct": net_after_basis_pct,
+        "basis_widening_stress_bps": basis_stress_bps,
+        "stress_adjusted_net_pct": stress_adjusted_net_pct,
+        "book_age_ms": {"spot": spot_age, "swap": swap_age},
+        "checks": {
+            "order_books_fresh": True,
+            "linear_usdt_contract_metadata_valid": True,
+            "both_books_have_two_sided_depth": True,
+            "sufficient_depth_for_target_notional": True,
+            "net_positive_after_basis_and_fees": net_after_basis_pct > 0,
+            "net_positive_after_basis_stress": confirmed,
+        },
+        "execution_enabled": False,
+        "limitations": [
+            "This is a snapshot estimate, not a fill simulation or guaranteed exit price.",
+            "The 25 bps basis-widening stress is a configurable scenario, not a forecast.",
+            "Order books can change before execution; latency, impact, margin and liquidation risk remain.",
+            "No authenticated account API or order placement is used.",
+        ],
+    }
+
+
 def build_report(
     instruments: tuple[str, ...] = DEFAULT_INSTRUMENTS,
     fee_rate_per_fill: float = 0.001,
@@ -207,9 +387,22 @@ def build_report(
         try:
             current = fetch_current_funding(inst_id)
             history = fetch_funding_history(inst_id, 30)
-            results.append(evaluate_funding_carry(
+            funding_result = evaluate_funding_carry(
                 inst_id, current, history, fee_rate_per_fill, slippage_per_fill
-            ))
+            )
+            spot_inst_id = inst_id.removesuffix("-SWAP")
+            spot_book = fetch_order_book(spot_inst_id)
+            swap_book = fetch_order_book(inst_id)
+            instrument = fetch_swap_instrument(inst_id)
+            market_result = evaluate_market_microstructure(
+                spot_inst_id, inst_id, spot_book, swap_book, instrument,
+                funding_result["projected_funding_income_pct"],
+                fee_rate_per_fill=fee_rate_per_fill,
+            )
+            funding_result["market_microstructure"] = market_result
+            if funding_result["status"] != "PAPER_WATCH_CANDIDATE" or not market_result["confirmed"]:
+                funding_result["status"] = "NO_TRADE"
+            results.append(funding_result)
         except Exception as exc:
             errors.append({"instId": inst_id, "error": str(exc)})
     results.sort(

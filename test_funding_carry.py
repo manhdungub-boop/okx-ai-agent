@@ -1,6 +1,6 @@
 import unittest
 
-from funding_carry import evaluate_funding_carry
+from funding_carry import evaluate_funding_carry, evaluate_market_microstructure
 
 
 def history(rate, count=12, interval_ms=8 * 60 * 60 * 1000):
@@ -104,6 +104,61 @@ class FundingCarryTests(unittest.TestCase):
                 "BTC-USDT-SWAP", scheduled_current(self.now_ms), history(0.003),
                 holding_hours=0, now_ms=self.now_ms,
             )
+
+
+    def market_fixture(self, now_ms=None):
+        now_ms = now_ms or self.now_ms
+        spot = {
+            "ts": str(now_ms), "bids": [["99.9", "100"]], "asks": [["100.1", "100"]]
+        }
+        swap = {
+            "ts": str(now_ms), "bids": [["100.2", "20000"]], "asks": [["100.4", "20000"]]
+        }
+        meta = {
+            "instId": "BTC-USDT-SWAP", "state": "live", "ctType": "linear",
+            "settleCcy": "USDT", "ctValCcy": "BTC", "ctVal": "0.001", "ctMult": "1"
+        }
+        return spot, swap, meta
+
+    def test_market_depth_and_basis_stress_can_confirm_only_positive_net(self):
+        spot, swap, meta = self.market_fixture()
+        result = evaluate_market_microstructure(
+            "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
+            funding_income_pct=2.0, now_ms=self.now_ms,
+        )
+        self.assertTrue(result["confirmed"])
+        self.assertEqual(result["status"], "PAPER_WATCH_CANDIDATE")
+        self.assertTrue(result["checks"]["net_positive_after_basis_stress"])
+        self.assertFalse(result["execution_enabled"])
+
+    def test_stale_order_books_fail_closed(self):
+        spot, swap, meta = self.market_fixture(self.now_ms - 10_000)
+        result = evaluate_market_microstructure(
+            "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
+            funding_income_pct=2.0, now_ms=self.now_ms,
+        )
+        self.assertFalse(result["confirmed"])
+        self.assertFalse(result["checks"]["order_books_fresh"])
+
+    def test_wrong_contract_metadata_fails_closed(self):
+        spot, swap, meta = self.market_fixture()
+        meta["ctType"] = "inverse"
+        result = evaluate_market_microstructure(
+            "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
+            funding_income_pct=2.0, now_ms=self.now_ms,
+        )
+        self.assertFalse(result["confirmed"])
+        self.assertFalse(result["checks"]["linear_usdt_contract_metadata_valid"])
+
+    def test_insufficient_order_book_depth_fails_closed(self):
+        spot, swap, meta = self.market_fixture()
+        spot["asks"] = [["100.1", "0.001"]]
+        result = evaluate_market_microstructure(
+            "BTC-USDT", "BTC-USDT-SWAP", spot, swap, meta,
+            funding_income_pct=2.0, now_ms=self.now_ms,
+        )
+        self.assertFalse(result["confirmed"])
+        self.assertFalse(result["checks"]["sufficient_depth_for_target_notional"])
 
 
 if __name__ == "__main__":
