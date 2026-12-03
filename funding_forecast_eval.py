@@ -69,15 +69,12 @@ def evaluate_records(records: list[dict[str, Any]], *, ewma_alpha: float = DEFAU
         ewma: float | None = None
         for row in clean:
             actual = _number(row.get("realizedFundingRate"))
-            archived = _number(row.get("forecastFundingRate"))
+            archived = _number(row.get("forecastFundingRate")) if row.get("method") == "next_period" else None
             if actual is None:
                 continue
-            # Predictions for this settlement are made only from prior realized settlements.
             if previous_realized is not None and ewma is not None:
                 persistence_pairs.append((previous_realized, actual))
                 ewma_pairs.append((ewma, actual))
-            # Archived OKX forecast is evaluated separately; its original publication timestamp
-            # is not returned by this history endpoint, so it is not a deployability proof.
             if archived is not None:
                 archived_pairs.append((archived, actual))
             if ewma is None:

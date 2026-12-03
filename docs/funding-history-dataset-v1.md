@@ -8,12 +8,13 @@ Collect OKX public funding-rate history for a small, liquid pilot universe (BTC,
 
 The collector uses `GET /api/v5/public/funding-rate-history` with `instId` and `limit=400`. OKX documents a maximum of three months of history, a maximum page size of 400, and a rate limit of 10 requests per 2 seconds per IP + instrument ID. Each history record can contain:
 
-- `fundingRate`: OKX's predicted funding rate for the settlement record
+- `fundingRate`: exchange-reported rate; its interpretation depends on `method`
 - `realizedRate`: actual funding rate applied at settlement
 - `fundingTime`: settlement timestamp in milliseconds
-- `formulaType` and `method`: exchange-reported calculation metadata
+- `method`: `next_period` is treated as a forward estimate; `current_period` is not
+- `formulaType`: exchange-reported calculation metadata
 
-The collector preserves forecast and realized values in separate fields. It does not substitute a forecast for a realized settlement. Records are keyed by `(instId, fundingTimeMs)` and appended to JSONL without rewriting existing records.
+The collector preserves the reported rate and realized rate separately. It only treats the reported rate as a forward forecast when the exchange marks the record `next_period`. Records marked `current_period` are not eligible for archived-forecast accuracy scoring, even when the two rates happen to match. Records are keyed by `(instId, fundingTimeMs)` and appended to JSONL without rewriting existing records.
 
 ## Important timing limitation
 
@@ -36,4 +37,4 @@ The next research stage must:
 
 ## Baseline evaluation
 
-`funding_forecast_eval.py` compares two fixed one-step-ahead baselines—last realized funding (persistence) and EWMA with a predeclared alpha of 0.20—using only prior realized settlements as model inputs. It also reports the exchange's archived forecast against the realized settlement as a separate reference. Metrics include MAE, RMSE, mean error and sign accuracy. Alpha is not optimized on the evaluation sample. Forecast error is not a measure of net trading profitability; a later economic test must include execution costs, basis PnL, funding timing and fill uncertainty.
+`funding_forecast_eval.py` compares two fixed one-step-ahead baselines—last realized funding (persistence) and EWMA with a predeclared alpha of 0.20—using only prior realized settlements as model inputs. It also reports the exchange's archived forecast against the realized settlement as a separate reference, but only for records explicitly marked `next_period`. Metrics include MAE, RMSE, mean error and sign accuracy. Alpha is not optimized on the evaluation sample. Forecast error is not a measure of net trading profitability; a later economic test must include execution costs, basis PnL, funding timing and fill uncertainty.

@@ -33,19 +33,25 @@ def normalize_history_rows(inst_id: str, rows: list[dict[str, Any]], collected_a
             funding_time_ms = int(row.get("fundingTime"))
         except (TypeError, ValueError):
             continue
-        forecast = _finite(row.get("fundingRate"))
+        reported_rate = _finite(row.get("fundingRate"))
         realized = _finite(row.get("realizedRate"))
-        if forecast is None and realized is None:
+        method = row.get("method")
+        # Only next_period is an archived forward estimate. current_period is
+        # the rate associated with the settlement cycle and must not be scored
+        # as a forecast against realizedRate.
+        forecast = reported_rate if method == "next_period" else None
+        if reported_rate is None and realized is None:
             continue
         normalized.append({
             "schemaVersion": 1,
             "instId": inst_id,
             "fundingTimeMs": funding_time_ms,
             "fundingTime": datetime.fromtimestamp(funding_time_ms / 1000, timezone.utc).isoformat(),
+            "reportedFundingRate": reported_rate,
             "forecastFundingRate": forecast,
             "realizedFundingRate": realized,
             "formulaType": row.get("formulaType"),
-            "method": row.get("method"),
+            "method": method,
             "collectedAt": collected_at,
             "source": "OKX_PUBLIC_FUNDING_RATE_HISTORY",
             "mode": "RESEARCH_PAPER_ONLY",

@@ -6,9 +6,9 @@ from funding_forecast_eval import evaluate_records
 class FundingForecastEvaluationTests(unittest.TestCase):
     def test_persistence_and_ewma_use_only_prior_realized_rates(self):
         rows = [
-            {"instId": "BTC-USDT-SWAP", "fundingTimeMs": 3, "realizedFundingRate": -0.001, "forecastFundingRate": -0.0008},
-            {"instId": "BTC-USDT-SWAP", "fundingTimeMs": 1, "realizedFundingRate": 0.001, "forecastFundingRate": 0.0009},
-            {"instId": "BTC-USDT-SWAP", "fundingTimeMs": 2, "realizedFundingRate": 0.003, "forecastFundingRate": 0.0028},
+            {"instId": "BTC-USDT-SWAP", "fundingTimeMs": 3, "realizedFundingRate": -0.001, "forecastFundingRate": -0.0008, "method": "next_period"},
+            {"instId": "BTC-USDT-SWAP", "fundingTimeMs": 1, "realizedFundingRate": 0.001, "forecastFundingRate": 0.0009, "method": "next_period"},
+            {"instId": "BTC-USDT-SWAP", "fundingTimeMs": 2, "realizedFundingRate": 0.003, "forecastFundingRate": 0.0028, "method": "next_period"},
         ]
         result = evaluate_records(rows, ewma_alpha=0.2)
         item = result["instruments"]["BTC-USDT-SWAP"]
@@ -20,9 +20,9 @@ class FundingForecastEvaluationTests(unittest.TestCase):
 
     def test_baselines_do_not_use_same_row_archived_forecast_as_input(self):
         base = [
-            {"instId": "ETH-USDT-SWAP", "fundingTimeMs": 1, "realizedFundingRate": 0.001, "forecastFundingRate": 0.001},
-            {"instId": "ETH-USDT-SWAP", "fundingTimeMs": 2, "realizedFundingRate": 0.002, "forecastFundingRate": 0.002},
-            {"instId": "ETH-USDT-SWAP", "fundingTimeMs": 3, "realizedFundingRate": 0.003, "forecastFundingRate": 0.003},
+            {"instId": "ETH-USDT-SWAP", "fundingTimeMs": 1, "realizedFundingRate": 0.001, "forecastFundingRate": 0.001, "method": "next_period"},
+            {"instId": "ETH-USDT-SWAP", "fundingTimeMs": 2, "realizedFundingRate": 0.002, "forecastFundingRate": 0.002, "method": "next_period"},
+            {"instId": "ETH-USDT-SWAP", "fundingTimeMs": 3, "realizedFundingRate": 0.003, "forecastFundingRate": 0.003, "method": "next_period"},
         ]
         changed = [dict(row, forecastFundingRate=0.9) for row in base]
         a = evaluate_records(base)["instruments"]["ETH-USDT-SWAP"]
@@ -30,6 +30,17 @@ class FundingForecastEvaluationTests(unittest.TestCase):
         self.assertEqual(a["persistence"], b["persistence"])
         self.assertEqual(a["ewma"], b["ewma"])
         self.assertNotEqual(a["okxArchivedForecast"], b["okxArchivedForecast"])
+
+    def test_current_period_rate_is_not_scored_as_archived_forecast(self):
+        rows = [{
+            "instId": "BTC-USDT-SWAP", "fundingTimeMs": 1,
+            "realizedFundingRate": 0.001, "forecastFundingRate": None,
+            "reportedFundingRate": 0.001, "method": "current_period",
+        }]
+        result = evaluate_records(rows)
+        metrics = result["instruments"]["BTC-USDT-SWAP"]["okxArchivedForecast"]
+        self.assertEqual(metrics["sampleCount"], 0)
+        self.assertIsNone(metrics["mae"])
 
     def test_deduplicates_settlement_timestamps(self):
         rows = [
