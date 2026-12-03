@@ -28,7 +28,11 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(report["windows_evaluated"], 3)
         self.assertEqual(report["positive_windows"], 0)
         self.assertEqual(report["full_period"]["closed_trades"], 0)
-        self.assertIn("no parameter optimization", report["methodology"])\n        self.assertIn("buy_and_hold", report["full_period"])\n        self.assertIn("excess_return_vs_buy_and_hold_pct", report["full_period"])\n        self.assertEqual(len(report["chronological_windows"]), 3)\n        self.assertTrue(all("buy_and_hold" in item for item in report["chronological_windows"]))
+        self.assertIn("no parameter optimization", report["methodology"])
+        self.assertIn("buy_and_hold", report["full_period"])
+        self.assertIn("excess_return_vs_buy_and_hold_pct", report["full_period"])
+        self.assertEqual(len(report["chronological_windows"]), 3)
+        self.assertTrue(all("buy_and_hold" in item for item in report["chronological_windows"]))
 
 
 if __name__ == "__main__":
