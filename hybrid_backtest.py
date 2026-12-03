@@ -90,6 +90,7 @@ def run_backtest(
     bar_hours: float = 1.0,
     max_hold_bars: int = DEFAULT_MAX_HOLD_BARS,
     funding_events: list[dict[str, Any]] | None = None,
+    allowed_sides: set[str] | None = None,
 ) -> dict[str, Any]:
     """Signals use closed candles; entry is next candle open; same-bar stop/target resolves to stop."""
     equity = _finite(initial_equity_usdt, "initial_equity_usdt")
@@ -101,6 +102,8 @@ def run_backtest(
         raise ValueError("equity/bar_hours must be positive; fees non-negative; slippage in [0, 0.1)")
     if not isinstance(max_hold_bars, int) or max_hold_bars < 1:
         raise ValueError("max_hold_bars must be a positive integer")
+    if allowed_sides is not None and (not allowed_sides or not allowed_sides <= {"LONG", "SHORT"}):
+        raise ValueError("allowed_sides must be a non-empty subset of {'LONG', 'SHORT'}")
     if len(candles) < 202:
         raise ValueError("at least 202 OHLCV candles are required")
     for candle in candles:
@@ -119,7 +122,7 @@ def run_backtest(
     while next_signal_index < len(candles) - 1:
         signal = evaluate_hybrid_signal(candles[: next_signal_index + 1], equity)
         side = signal["side"]
-        if side == "FLAT":
+        if side == "FLAT" or (allowed_sides is not None and side not in allowed_sides):
             next_signal_index += 1
             continue
 
@@ -226,6 +229,7 @@ def run_backtest(
         "trades": trades,
         "equity_curve": equity_curve,
         "execution_enabled": False,
+        "allowed_sides": sorted(allowed_sides) if allowed_sides is not None else ["LONG", "SHORT"],
         "limitations": [
             "Uses supplied OHLCV only; no live exchange account or order endpoints.",
             "Funding is a constant scenario input, not historical realized funding unless supplied by the analyst.",
