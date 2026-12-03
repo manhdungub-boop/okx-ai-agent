@@ -33,9 +33,14 @@ def okx_get(endpoint: str, params: dict[str, str] | None = None) -> list[dict[st
             payload = json.loads(response.read().decode("utf-8"))
     except Exception as exc:
         raise MarketDataError(f"Public market-data request failed: {exc}") from exc
-    if payload.get("code") != "0" or not isinstance(payload.get("data"), list):
-        raise MarketDataError(f"Unexpected OKX response: {payload.get('code')} {payload.get('msg', '')}")
-    return payload["data"]
+    if not isinstance(payload, dict):
+        raise MarketDataError("Unexpected OKX response: top-level JSON value must be an object")
+    if payload.get("code") != "0":
+        raise MarketDataError(f"OKX public API rejected request: code={payload.get('code')} msg={payload.get('msg', '')}")
+    data = payload.get("data")
+    if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+        raise MarketDataError("Unexpected OKX response: data must be a list of objects")
+    return data
 
 DEFAULT_EXCLUDED_BASES = {
     "USDC", "USDE", "USDP", "DAI", "FDUSD", "TUSD", "PYUSD", "USDG",
