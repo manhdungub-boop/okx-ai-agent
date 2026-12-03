@@ -23,6 +23,18 @@ class PaperPortfolioTests(unittest.TestCase):
         self.assertFalse(a["execution_enabled"])
         self.assertEqual(a["orders_submitted"],0)
 
+    def test_equity_curve_marks_open_position_and_drawdown_uses_adverse_mark(self):
+        data={"BTC-USDT":rows([100,100,80,80])}
+        signals={"BTC-USDT":{0:{"side":"LONG","stop_distance":50}}}
+        result=run_paper_portfolio(data,signals)
+        curve=result["equity_curve"]
+        open_bar=curve[2]
+        self.assertLess(open_bar["marked_equity_usdt"],open_bar["equity_usdt"])
+        self.assertLess(open_bar["unrealized_pnl_usdt"],0)
+        self.assertLess(open_bar["adverse_equity_usdt"],open_bar["marked_equity_usdt"])
+        self.assertGreater(result["max_drawdown_pct"],0)
+        self.assertEqual(result["open_positions_at_end"],0)
+
     def test_stop_first_when_stop_and_target_both_hit(self):
         data={"BTC-USDT":rows([100,100,100,100])}
         data["BTC-USDT"][1]["high"]=105
