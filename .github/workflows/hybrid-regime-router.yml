@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile regime router
-        run: python -m py_compile hybrid_regime_router.py test_hybrid_regime_router.py
-      - name: Run focused regime router tests
-        run: python -m unittest -v test_strategy_router test_hybrid_regime_router
+      - name: Compile hybrid research modules
+        run: python -m py_compile hybrid_regime_router.py hybrid_paper_scan.py test_hybrid_regime_router.py test_hybrid_paper_scan.py
+      - name: Run focused regime and paper scanner tests
+        run: python -m unittest -v test_strategy_router test_hybrid_regime_router test_hybrid_paper_scan
