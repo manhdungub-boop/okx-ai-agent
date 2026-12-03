@@ -1,6 +1,9 @@
 name: OKX Funding Paper Scanner
 
 on:
+  push:
+    branches:
+      - feature/funding-rate-paper-v1
   workflow_dispatch:
 
 permissions:
