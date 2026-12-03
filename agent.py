@@ -406,7 +406,7 @@ def run_once() -> int:
             print(f"Skipped {market['instId']}: insufficient or invalid completed candle history")
             continue
         candle_timestamp = candles[-1][0]
-        max_candle_age = float(os.getenv("PAPER_MAX_CANDLE_AGE_MINUTES", "120"))
+        max_candle_age = os.getenv("PAPER_MAX_CANDLE_AGE_MINUTES", "120")
         if not is_fresh_closed_candle(candle_timestamp, max_candle_age):
             failed_markets += 1
             print(f"Skipped {market['instId']}: completed 1H candle is stale or timestamp is invalid")
