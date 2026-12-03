@@ -80,9 +80,81 @@ def fetch_completed_candles(inst_id: str, bar: str = "4H", limit: int = 900) -> 
     return candles
 
 
+def fetch_funding_events(inst_id: str, limit: int = 600) -> list[dict[str, Any]]:
+    """Fetch realized OKX perpetual funding settlements using public endpoints only."""
+    swap_id = inst_id.replace("-USDT", "-USDT-SWAP")
+    events: dict[int, dict[str, Any]] = {}
+    cursor = None
+    previous_oldest = None
+    for _ in range((limit + 99) // 100 + 1):
+        params = {"instId": swap_id, "limit": str(min(100, limit - len(events)))}
+        if cursor is not None:
+            params["after"] = cursor
+        query = urllib.parse.urlencode(params)
+        request = urllib.request.Request(
+            f"{BASE_URL}/api/v5/public/funding-rate-history?{query}",
+            headers={"User-Agent": "okx-hybrid-paper-research/1.0"},
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if payload.get("code") != "0":
+            raise RuntimeError(f"OKX public funding history error: code={payload.get('code')}")
+        rows = payload.get("data", [])
+        if not rows:
+            break
+        parsed = []
+        for row in rows:
+            stamp = int(row["fundingTime"])
+            raw_rate = row.get("realizedRate") or row.get("fundingRate")
+            if raw_rate in (None, ""):
+                continue
+            parsed.append({"timestamp": stamp, "rate": float(raw_rate)})
+        for event in parsed:
+            events[event["timestamp"]] = event
+        oldest = min(int(row["fundingTime"]) for row in rows)
+        if previous_oldest is not None and oldest >= previous_oldest:
+            break
+        previous_oldest = oldest
+        cursor = str(oldest)
+        if len(rows) < 2 or len(events) >= limit:
+            break
+        time.sleep(0.12)
+    return [events[key] for key in sorted(events)]
+
+
 def build_market_report(inst_id: str, bar: str, limit: int, equity: float) -> dict[str, Any]:
     candles = fetch_completed_candles(inst_id, bar, limit)
-    backtest = run_backtest(candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar])
+    funding_events = fetch_funding_events(inst_id, min(600, limit))
+    backtest = run_backtest(
+        candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar],
+        funding_events=funding_events,
+    )
+    warmup = 200
+    test_count = len(candles) - warmup
+    chunk = test_count // 3
+    walk_forward = []
+    for window in range(3):
+        start = warmup + window * chunk
+        end = len(candles) if window == 2 else warmup + (window + 1) * chunk
+        window_candles = candles[start - warmup:end]
+        start_ts, end_ts = window_candles[0]["timestamp"], window_candles[-1]["timestamp"]
+        window_funding = [event for event in funding_events if start_ts < event["timestamp"] <= end_ts]
+        evaluation = run_backtest(
+            window_candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar],
+            funding_events=window_funding,
+        )
+        walk_forward.append({
+            "window": window + 1,
+            "test_start_utc": datetime.fromtimestamp(candles[start]["timestamp"] / 1000, timezone.utc).isoformat(),
+            "test_end_utc": datetime.fromtimestamp(candles[end - 1]["timestamp"] / 1000, timezone.utc).isoformat(),
+            "test_candles": end - start,
+            "funding_events": len(window_funding),
+            "net_pnl_usdt": evaluation["net_pnl_usdt"],
+            "net_return_pct": evaluation["net_return_pct"],
+            "trade_count": evaluation["trade_count"],
+            "profit_factor": evaluation["profit_factor"],
+            "max_drawdown_pct": evaluation["max_drawdown_pct"],
+        })
     gate = (
         backtest["trade_count"] >= 30
         and backtest["net_pnl_usdt"] > 0
@@ -99,17 +171,19 @@ def build_market_report(inst_id: str, bar: str, limit: int, equity: float) -> di
         "last_candle_utc": datetime.fromtimestamp(candles[-1]["timestamp"] / 1000, timezone.utc).isoformat(),
         "source": "OKX public market/history-candles only",
         "backtest": backtest,
+        "walk_forward_no_tuning": walk_forward,
         "research_gate": {
             "minimum_30_trades": backtest["trade_count"] >= 30,
             "positive_net_after_costs": backtest["net_pnl_usdt"] > 0,
             "profit_factor_above_1": isinstance(backtest["profit_factor"], (int, float)) and backtest["profit_factor"] > 1.0,
             "max_drawdown_at_most_5_pct": backtest["max_drawdown_pct"] <= 5.0,
-            "promotion_candidate": gate,
+            "all_walk_forward_windows_positive": all(row["net_pnl_usdt"] > 0 for row in walk_forward),
+            "promotion_candidate": gate and all(row["net_pnl_usdt"] > 0 for row in walk_forward),
         },
         "execution_enabled": False,
         "limitations": [
             "Historical simulation only; does not place orders or access account data.",
-            "Funding rate is set to zero unless explicitly supplied, so this report does not certify Futures net profitability under realized funding.",
+            "Short Futures funding is calculated from public realized settlement events; settlements outside fetched history or exact intrabar ordering can still be missed.",
             "Uses OHLC bars and conservative stop-first handling when both stop and target are touched.",
             "Does not include variable spread, market impact, partial fills, latency, taxes or liquidation mechanics.",
             "Passing the research gate is not a guarantee of future profits or authorization for live trading.",
