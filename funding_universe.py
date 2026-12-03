@@ -28,8 +28,10 @@ def discover_funding_universe(min_turnover_usdt: float = DEFAULT_MIN_TURNOVER_US
     Turnover and instrument metadata are public market data. This function never
     reads account state, signs requests, or submits orders. Fail closed on bad inputs.
     """
-    if not math.isfinite(min_turnover_usdt) or min_turnover_usdt < 0:
-        raise ValueError("min_turnover_usdt must be finite and non-negative")
+    if (isinstance(min_turnover_usdt, bool)
+            or not isinstance(min_turnover_usdt, (int, float))
+            or not math.isfinite(min_turnover_usdt) or min_turnover_usdt < 0):
+        raise ValueError("min_turnover_usdt must be a finite non-negative number")
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer between 1 and 100")
     swaps = _get_json("/api/v5/public/instruments", {"instType": "SWAP"}).get("data", [])

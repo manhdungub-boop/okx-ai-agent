@@ -36,7 +36,7 @@ jobs:
           restore-keys: |
             okx-paper-state-${{ github.ref_name }}-
       - name: Compile
-        run: python -m compileall -q agent.py paper_sessions.py paper_risk.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py multi_strategy_experiment.py strategy_router.py test_strategy_router.py strategies/time_series_momentum.py strategies/mean_reversion.py strategies/donchian_breakout.py test_multi_strategy.py test_funding_carry.py test_agent.py test_paper_risk.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
+        run: python -m compileall -q agent.py paper_sessions.py paper_risk.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py funding_universe.py test_funding_universe.py multi_strategy_experiment.py strategy_router.py test_strategy_router.py strategies/time_series_momentum.py strategies/mean_reversion.py strategies/donchian_breakout.py test_multi_strategy.py test_funding_carry.py test_agent.py test_paper_risk.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
       - name: Unit tests
         run: python -m unittest -v
       - name: Telegram connectivity smoke test
@@ -108,6 +108,9 @@ jobs:
       - name: Funding carry monitor (public data, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         run: python funding_carry.py --output data/funding_carry.json
+      - name: Funding universe scanner (public data, research only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python funding_universe.py --limit 20 --output data/funding_universe_report.json
       - name: Save paper state
         if: success() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/cache/save@v4
@@ -126,6 +129,7 @@ jobs:
             data/walkforward_*.json
             data/momentum_*.json
             data/funding_carry.json
+            data/funding_universe_report.json
             data/multistrategy_*.json
           if-no-files-found: error
           retention-days: 7

@@ -36,6 +36,8 @@ class FundingUniverseTests(unittest.TestCase):
 
     def test_rejects_invalid_parameters(self):
         with self.assertRaises(ValueError): discover_funding_universe(float("nan"), 10)
+        with self.assertRaises(ValueError): discover_funding_universe("5000000", 10)
+        with self.assertRaises(ValueError): discover_funding_universe(True, 10)
         with self.assertRaises(ValueError): discover_funding_universe(0, 101)
 
 if __name__ == "__main__":
