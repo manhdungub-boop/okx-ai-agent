@@ -39,7 +39,7 @@ def okx_get(endpoint: str, params: dict[str, str] | None = None) -> list[dict[st
 
 DEFAULT_EXCLUDED_BASES = {
     "USDC", "USDE", "USDP", "DAI", "FDUSD", "TUSD", "PYUSD", "USDG",
-    "USDD", "USDS", "USD1", "BUSD", "USTC", "EURT", "EURS", "USDK"
+    "USDD", "USDS", "USD1", "BUSD", "USTC", "EURT", "EURS", "USDK", "RLUSD"
 }
 
 def is_eligible_crypto_spot(item: dict[str, Any], ticker: dict[str, Any], min_volume: float) -> bool:
