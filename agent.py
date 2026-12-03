@@ -215,7 +215,7 @@ def run_once() -> int:
     if not universe:
         print("No eligible USDT Spot markets; no signal generated.")
         return 0
-    batch_size = max(1,int(os.getenv("BATCH_SIZE","40")))
+    batch_size = max(1,int(os.getenv("BATCH_SIZE","100")))
     state_path = Path("data/scan_state.json")
     try: state = json.loads(state_path.read_text()) if state_path.exists() else {}
     except (json.JSONDecodeError,OSError): state = {}
