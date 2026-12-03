@@ -16,8 +16,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile historical runner
-        run: python -m py_compile hybrid_paper_portfolio_runner.py test_hybrid_paper_portfolio_runner.py
+        run: python -m py_compile hybrid_paper_portfolio_runner.py test_hybrid_paper_portfolio_runner.py hybrid_public_portfolio_research.py test_hybrid_public_portfolio_research.py
       - name: Run signal-to-portfolio integration tests
-        run: python -m unittest -v test_hybrid_paper_portfolio_runner
+        run: python -m unittest -v test_hybrid_paper_portfolio_runner test_hybrid_public_portfolio_research
       - name: Run portfolio accounting regression
         run: python -m unittest -v test_hybrid_paper_portfolio
