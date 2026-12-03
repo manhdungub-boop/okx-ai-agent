@@ -38,8 +38,12 @@ def okx_get(endpoint: str, params: dict[str, str] | None = None) -> list[dict[st
     if payload.get("code") != "0":
         raise MarketDataError(f"OKX public API rejected request: code={payload.get('code')} msg={payload.get('msg', '')}")
     data = payload.get("data")
-    if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
-        raise MarketDataError("Unexpected OKX response: data must be a list of objects")
+    # OKX endpoints return object rows for instruments/tickers and array rows for candles.
+    if not isinstance(data, list) or any(
+        not isinstance(row, (dict, list)) or isinstance(row, list) and not row
+        for row in data
+    ):
+        raise MarketDataError("Unexpected OKX response: data must be a list of non-empty objects or rows")
     return data
 
 DEFAULT_EXCLUDED_BASES = {
