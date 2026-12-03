@@ -34,6 +34,31 @@ def okx_get(endpoint: str, params: dict[str, str] | None = None) -> list[dict[st
         raise MarketDataError(f"Unexpected OKX response: {payload.get('code')} {payload.get('msg', '')}")
     return payload["data"]
 
+DEFAULT_EXCLUDED_BASES = {
+    "USDC", "USDE", "USDP", "DAI", "FDUSD", "TUSD", "PYUSD", "USDG",
+    "USDD", "USDS", "USD1", "BUSD", "USTC", "EURT", "EURS", "USDK"
+}
+
+def is_eligible_crypto_spot(item: dict[str, Any], ticker: dict[str, Any], min_volume: float) -> bool:
+    """Keep live USDT-quoted crypto Spot markets; exclude non-crypto categories and stablecoin bases."""
+    if item.get("state") != "live" or item.get("quoteCcy") != "USDT":
+        return False
+    # OKX instCategory: 1=Crypto, 3=Stocks, 4=Commodities, 5=Forex, 6=Bonds.
+    # Fail closed when category is unavailable rather than mixing asset classes.
+    if str(item.get("instCategory", "")) != "1":
+        return False
+    base = str(item.get("baseCcy") or item.get("instId", "").split("-")[0]).upper()
+    excluded = DEFAULT_EXCLUDED_BASES | {
+        x.strip().upper() for x in os.getenv("EXCLUDED_BASE_ASSETS", "").split(",") if x.strip()
+    }
+    if base in excluded or base.endswith(("3L", "3S", "5L", "5S")):
+        return False
+    try:
+        volume, last = float(ticker.get("volCcy24h") or 0), float(ticker.get("last") or 0)
+    except (TypeError, ValueError):
+        return False
+    return last > 0 and volume >= min_volume
+
 def get_spot_universe() -> list[dict[str, Any]]:
     instruments = okx_get("/api/v5/public/instruments", {"instType": "SPOT"})
     tickers = okx_get("/api/v5/market/tickers", {"instType": "SPOT"})
@@ -43,12 +68,12 @@ def get_spot_universe() -> list[dict[str, Any]]:
     for item in instruments:
         inst_id = item.get("instId", "")
         ticker = ticker_by_id.get(inst_id, {})
-        if item.get("state") != "live" or item.get("quoteCcy") != "USDT": continue
-        try:
-            volume, last = float(ticker.get("volCcy24h") or 0), float(ticker.get("last") or 0)
-        except (TypeError, ValueError): continue
-        if last > 0 and volume >= min_volume:
-            result.append({"instId": inst_id, "last": last, "quote_volume": volume})
+        if is_eligible_crypto_spot(item, ticker, min_volume):
+            result.append({
+                "instId": inst_id,
+                "last": float(ticker["last"]),
+                "quote_volume": float(ticker["volCcy24h"]),
+            })
     return sorted(result, key=lambda x: x["quote_volume"], reverse=True)
 
 def fetch_candles(inst_id: str, limit: int = 120) -> list[list[str]]:
