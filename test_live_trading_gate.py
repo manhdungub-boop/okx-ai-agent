@@ -68,6 +68,11 @@ class LiveGateTests(unittest.TestCase):
     def test_unknown_policy_key_rejected(self):
         r=evaluate_live_gate(evidence_ok(), runtime_ok(), {"skip_checks": True})
         self.assertFalse(r["authorized"]); self.assertIn("UNKNOWN_POLICY_KEYS", r["failures"])
+    def test_unknown_risk_limit_key_rejected(self):
+        e=evidence_ok(); e["risk_limits"]["unbounded_notional_pct"]=1000
+        r=evaluate_live_gate(e, runtime_ok())
+        self.assertFalse(r["authorized"])
+        self.assertIn("UNKNOWN_RISK_LIMIT_KEYS", r["failures"])
 
 if __name__ == "__main__":
     unittest.main()
