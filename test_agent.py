@@ -1,6 +1,9 @@
+import json
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from agent import analyze, ema, rsi
 
 def candle(close):
@@ -17,6 +20,21 @@ class IndicatorTests(unittest.TestCase):
         self.assertEqual(rsi([float(i) for i in range(20)]), 100.0)
     def test_analyze_history_guard(self):
         self.assertIsNone(analyze("BTC-USDT", [candle(100.0)] * 30))
+
+    def test_scan_does_not_count_market_with_unusable_candle_history(self):
+        from agent import run_once
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch("agent.get_spot_universe", return_value=[
+                    {"instId": "BTC-USDT", "last": 60000.0, "quote_volume": 5000000.0}
+                ]), patch("agent.fetch_candles", return_value=[]), patch("agent.time.sleep"), patch("agent.send_telegram"):
+                    self.assertEqual(run_once(), 0)
+                ledger = json.loads(Path("data/paper_ledger.json").read_text(encoding="utf-8"))
+                self.assertEqual(ledger.get("paper_sessions", []), [])
+            finally:
+                os.chdir(previous_directory)
 
     def test_paper_buy_and_sell_are_virtual_only(self):
         from agent import Signal, apply_paper_trade
