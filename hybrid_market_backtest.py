@@ -14,7 +14,8 @@ from typing import Any
 from hybrid_backtest import run_backtest
 
 BASE_URL = "https://www.okx.com"
-BAR_HOURS = {"1H": 1.0, "2H": 2.0, "4H": 4.0, "6H": 6.0, "12H": 12.0, "1D": 24.0, "1Dutc": 24.0, "1W": 168.0}\nALLOWED_BARS = set(BAR_HOURS)
+BAR_HOURS = {"1H": 1.0, "2H": 2.0, "4H": 4.0, "6H": 6.0, "12H": 12.0, "1D": 24.0, "1Dutc": 24.0, "1W": 168.0}
+ALLOWED_BARS = set(BAR_HOURS)
 
 
 def parse_candle(row: list[Any]) -> dict[str, Any]:
