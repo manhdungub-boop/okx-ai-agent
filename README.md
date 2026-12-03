@@ -17,14 +17,17 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 - Signal labels: BUY / SELL / HOLD / NO_TRADE. SELL is an exit/watch signal only; it never submits an order.
 - Telegram alerts require `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 
-## Historical backtest
+## Historical backtest and chronological stability checks
 `backtest.py` downloads completed 1H candles from OKX public historical market data, calculates signals using data available at each candle close, and fills at the next candle open. It includes configurable fees and slippage, 10% cash allocation by default, and reports total return, realized/unrealized PnL, win rate, profit factor, expectancy, and maximum drawdown.
+
+`walk_forward.py` evaluates a fixed strategy over 2,160 completed hourly candles (about 90 days), reporting one continuous result plus three consecutive 30-day chronological windows. Each window receives 60 earlier candles for indicator warm-up. No strategy thresholds are tuned on these windows. CI runs BTC-USDT, ETH-USDT, and SOL-USDT independently.
 
 Run locally:
 ```bash
 python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_BTC-USDT.json
+python walk_forward.py --inst-id BTC-USDT --candles 2160 --output data/walkforward_BTC-USDT.json
 ```
-The CI workflow evaluates BTC-USDT, ETH-USDT, and SOL-USDT independently over 720 completed hourly candles each (about 30 days per asset). These are separate single-symbol simulations, not a pooled portfolio. They do not include market impact, survivorship-bias correction, spread variability, or tax. Results are sensitive to the selected period and are not evidence of future performance. Do not optimize parameters on the same period used for evaluation.
+These are single-symbol simulations, not a pooled portfolio. They do not include market impact, survivorship-bias correction, spread variability, taxes, or execution latency. Results are sensitive to the selected period and are not evidence of future performance. Chronological windows are stability checks, not proof of predictive edge. Do not optimize parameters on the same periods used for evaluation.
 
 ## Run locally (Python 3.11+)
 ```bash
