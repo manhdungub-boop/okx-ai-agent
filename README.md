@@ -3,8 +3,10 @@
 Private, isolated signal-only project. It reads public OKX Spot market data, calculates technical indicators, records paper-trading signals, and can send alerts to Telegram.
 
 ## Safety boundaries
-- **No authenticated exchange client and no order-placement functionality.**
-- Public market-data endpoints only; no account access, deposits, withdrawals, or trading.
+- The existing signal scanner and Paper ledger remain public-data / local-simulation only.
+- A separate `demo_execution.py` module is isolated to OKX Demo credentials and hard-codes the `x-simulated-trading: 1` header; it cannot route requests to live trading.
+- The Demo CLI exposes read-only authentication and USDT balance validation only. Its capped market-BUY method is disabled unless an explicit Demo-only environment toggle is set, and is not called by CI.
+- No live-account credentials, withdrawals, transfers, margin, or futures functionality are implemented.
 - Paper signal journal and historical simulation only. Signals are informational, not investment advice.
 - No Cloudflare deployment or production changes are part of this branch.
 - Telegram credentials are environment variables and must never be committed.
@@ -56,3 +58,11 @@ The feature-branch workflow restores/saves `data/` with GitHub Actions Cache and
 
 ## Release gates
 Before considering any release: evaluate multiple assets and market regimes, out-of-sample periods, at least 30 paper-trading sessions, drawdown/expectancy/profit factor, duplicate-alert handling, and rollback. Historical results alone do not qualify a strategy for live trading. No live-trading capability is implemented.
+
+## Isolated OKX Demo validation branch
+
+The `feature/okx-demo-execution-v1` branch adds a separate authenticated OKX Demo client. Configure repository Actions secrets `OKX_DEMO_API_KEY`, `OKX_DEMO_SECRET_KEY`, and `OKX_DEMO_PASSPHRASE` using credentials created in Demo Trading only. Never paste credentials into chat or commit them.
+
+Every authenticated request includes `x-simulated-trading: 1`. The branch-push workflow runs unit tests and, only when all three secrets are present, performs a read-only USDT balance check. It does not submit orders. The guarded BUY method has a 25 USDT per-order cap and remains disabled unless `OKX_DEMO_ORDER_WRITES_ENABLED=true`; no workflow currently enables that flag or invokes the method. A successful balance check is not proof that an order has been placed or filled.
+
+This module is experimental and must remain isolated from `main`, Production Workers, DNS, and live trading credentials.
