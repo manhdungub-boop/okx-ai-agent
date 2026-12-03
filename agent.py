@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""OKX public-market Spot signal scanner. No authenticated API or order execution."""
+from __future__ import annotations
+import argparse, json, math, os, time, urllib.parse, urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+BASE_URL = "https://www.okx.com"
+
+class MarketDataError(RuntimeError):
+    pass
+
+def load_dotenv(path: str = ".env") -> None:
+    p = Path(path)
+    if not p.exists(): return
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line: continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+def okx_get(endpoint: str, params: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    query = urllib.parse.urlencode(params or {})
+    url = f"{BASE_URL}{endpoint}" + (f"?{query}" if query else "")
+    req = urllib.request.Request(url, headers={"User-Agent": "okx-spot-signal-agent/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        raise MarketDataError(f"Public market-data request failed: {exc}") from exc
+    if payload.get("code") != "0" or not isinstance(payload.get("data"), list):
+        raise MarketDataError(f"Unexpected OKX response: {payload.get('code')} {payload.get('msg', '')}")
+    return payload["data"]
+
+def get_spot_universe() -> list[dict[str, Any]]:
+    instruments = okx_get("/api/v5/public/instruments", {"instType": "SPOT"})
+    tickers = okx_get("/api/v5/market/tickers", {"instType": "SPOT"})
+    ticker_by_id = {x.get("instId"): x for x in tickers}
+    min_volume = float(os.getenv("MIN_QUOTE_VOLUME_USDT", "1000000"))
+    result = []
+    for item in instruments:
+        inst_id = item.get("instId", "")
+        ticker = ticker_by_id.get(inst_id, {})
+        if item.get("state") != "live" or item.get("quoteCcy") != "USDT": continue
+        try:
+            volume, last = float(ticker.get("volCcy24h") or 0), float(ticker.get("last") or 0)
+        except (TypeError, ValueError): continue
+        if last > 0 and volume >= min_volume:
+            result.append({"instId": inst_id, "last": last, "quote_volume": volume})
+    return sorted(result, key=lambda x: x["quote_volume"], reverse=True)
+
+def fetch_candles(inst_id: str, limit: int = 120) -> list[list[str]]:
+    rows = okx_get("/api/v5/market/candles", {"instId": inst_id, "bar": "1H", "limit": str(limit)})
+    return list(reversed(rows))
+
+def ema(values: list[float], period: int) -> list[float]:
+    if len(values) < period: return []
+    alpha = 2.0 / (period + 1)
+    out = [sum(values[:period]) / period]
+    for value in values[period:]: out.append(value * alpha + out[-1] * (1 - alpha))
+    return out
+
+def rsi(values: list[float], period: int = 14) -> float | None:
+    if len(values) <= period: return None
+    changes = [values[i] - values[i-1] for i in range(1, len(values))]
+    gains, losses = [max(x, 0.0) for x in changes], [max(-x, 0.0) for x in changes]
+    avg_gain, avg_loss = sum(gains[:period])/period, sum(losses[:period])/period
+    for i in range(period, len(gains)):
+        avg_gain = (avg_gain*(period-1)+gains[i])/period
+        avg_loss = (avg_loss*(period-1)+losses[i])/period
+    if avg_loss == 0: return 100.0 if avg_gain > 0 else 50.0
+    rs = avg_gain / avg_loss
+    return 100.0 - 100.0/(1.0+rs)
+
+def calculate_atr(candles: list[list[str]], period: int = 14) -> float | None:
+    if len(candles) <= period: return None
+    ranges = []
+    for i in range(1, len(candles)):
+        high, low, prev = float(candles[i][2]), float(candles[i][3]), float(candles[i-1][4])
+        ranges.append(max(high-low, abs(high-prev), abs(low-prev)))
+    return sum(ranges[-period:])/period
+
+@dataclass
+class Signal:
+    inst_id: str
+    action: str
+    price: float
+    rsi: float
+    ema_fast: float
+    ema_slow: float
+    macd: float
+    atr: float
+    reason: str
+
+def analyze(inst_id: str, candles: list[list[str]]) -> Signal | None:
+    if len(candles) < 60: return None
+    closes = [float(row[4]) for row in candles]
+    e20, e50, rv, av = ema(closes,20), ema(closes,50), rsi(closes), calculate_atr(candles)
+    if not e20 or not e50 or rv is None or av is None: return None
+    e12, e26 = ema(closes,12), ema(closes,26)
+    offset = len(e12)-len(e26)
+    macd_line = [e12[offset+i]-e26[i] for i in range(len(e26))]
+    e9 = ema(macd_line,9)
+    hist = macd_line[-1]-e9[-1] if e9 else 0.0
+    price, fast, slow = closes[-1], e20[-1], e50[-1]
+    if not all(math.isfinite(x) for x in (price,fast,slow,rv,hist,av)): return None
+    if fast > slow and price > fast and 50 <= rv <= 68 and hist > 0:
+        action, reason = "BUY", "Uptrend and positive momentum; RSI not overbought"
+    elif price < fast and fast < slow and rv < 48 and hist < 0:
+        action, reason = "SELL", "Downtrend / momentum deterioration; exit-watch only"
+    elif rv > 75 or rv < 25:
+        action, reason = "NO_TRADE", "Momentum extreme; avoid chasing"
+    else:
+        action, reason = "HOLD", "No complete setup"
+    return Signal(inst_id, action, price, rv, fast, slow, hist, av, reason)
+
+def load_ledger(path: Path, initial: float) -> dict[str, Any]:
+    if not path.exists(): return {"paper_reference_balance_usdt": initial, "signals": []}
+    try: return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc: raise RuntimeError(f"Paper ledger unreadable: {path}") from exc
+
+def record_signal(s: Signal, ledger: dict[str, Any]) -> None:
+    ledger["signals"].append({
+        "time": datetime.now(timezone.utc).isoformat(), "instId": s.inst_id,
+        "action": s.action, "reference_price": s.price, "rsi14": round(s.rsi,2),
+        "ema20": s.ema_fast, "ema50": s.ema_slow, "macd_histogram": s.macd,
+        "atr14": s.atr, "reason": s.reason, "execution": "PAPER_SIGNAL_ONLY"
+    })
+
+def save_ledger(path: Path, ledger: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix+".tmp")
+    tmp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+def send_telegram(message: str) -> bool:
+    token, chat = os.getenv("TELEGRAM_BOT_TOKEN","").strip(), os.getenv("TELEGRAM_CHAT_ID","").strip()
+    if not token or not chat:
+        print("Telegram not configured; alert skipped.")
+        return False
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    body = urllib.parse.urlencode({"chat_id":chat,"text":message}).encode()
+    try:
+        req = urllib.request.Request(url,data=body,method="POST")
+        with urllib.request.urlopen(req,timeout=15) as response:
+            return bool(json.loads(response.read().decode("utf-8")).get("ok"))
+    except Exception as exc:
+        print(f"Telegram delivery failed: {exc}")
+        return False
+
+def run_once() -> int:
+    universe = get_spot_universe()
+    if not universe:
+        print("No eligible USDT Spot markets; no signal generated.")
+        return 0
+    batch_size = max(1,int(os.getenv("BATCH_SIZE","40")))
+    state_path = Path("data/scan_state.json")
+    try: state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    except (json.JSONDecodeError,OSError): state = {}
+    offset = int(state.get("offset",0)) % len(universe)
+    batch = [universe[(offset+i)%len(universe)] for i in range(min(batch_size,len(universe)))]
+    state_path.parent.mkdir(parents=True,exist_ok=True)
+    state_path.write_text(json.dumps({"offset":(offset+len(batch))%len(universe)}))
+    ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
+    ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
+    alerts = []
+    for market in batch:
+        try: s = analyze(market["instId"],fetch_candles(market["instId"]))
+        except (MarketDataError,ValueError,IndexError) as exc:
+            print(f"Skipped {market['instId']}: {exc}"); continue
+        if s is None: continue
+        record_signal(s,ledger)
+        if s.action in ("BUY","SELL","NO_TRADE"): alerts.append(s)
+        print(f"{s.inst_id}: {s.action} | price={s.price:g} | RSI={s.rsi:.1f} | {s.reason}")
+        time.sleep(0.12)
+    save_ledger(ledger_path,ledger)
+    if alerts:
+        lines = ["OKX SPOT SIGNALS — 1H (PAPER ONLY)"]
+        lines += [f"{s.action} {s.inst_id} | ref={s.price:g} | RSI={s.rsi:.1f} | ATR={s.atr:.6g}\n{s.reason}" for s in alerts[:20]]
+        send_telegram("\n".join(lines))
+    print(f"Universe={len(universe)} | scanned={len(batch)} | alerts={len(alerts)}")
+    return 0
+
+def main() -> int:
+    load_dotenv()
+    argparse.ArgumentParser(description="OKX Spot signal-only / paper journal").parse_args()
+    return run_once()
+
+if __name__ == "__main__":
+    raise SystemExit(main())
