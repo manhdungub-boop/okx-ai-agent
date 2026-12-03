@@ -30,10 +30,10 @@ jobs:
           python-version: "3.12"
 
       - name: Compile
-        run: python -m compileall -q funding_agent.py test_funding_agent.py
+        run: python -m compileall -q funding_agent.py funding_paper_ledger.py test_funding_agent.py test_funding_paper_ledger.py
 
-      - name: Funding scanner unit tests
-        run: python -m unittest -v test_funding_agent.py
+      - name: Funding scanner and paper-ledger unit tests
+        run: python -m unittest -v test_funding_agent.py test_funding_paper_ledger.py
 
       - name: Public OKX Funding scan (read-only, paper candidates only)
         run: python funding_agent.py --once --output data/funding_scan.json
