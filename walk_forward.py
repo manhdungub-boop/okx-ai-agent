@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from backtest import fetch_history_candles, run_backtest
+from benchmark import buy_and_hold_benchmark
 
 
 def chronological_windows(
@@ -38,6 +39,9 @@ def evaluate_asset(
     period_results = []
     for number, (start, end, window) in enumerate(windows, start=1):
         report = run_backtest(window, inst_id, initial_balance, fee_rate, slippage_rate, allocation_pct)
+        benchmark = buy_and_hold_benchmark(
+            window, initial_balance, fee_rate, slippage_rate, allocation_pct, start_index=60
+        )
         period_results.append({
             "period": number,
             "evaluation_candle_start_index": start,
@@ -49,8 +53,13 @@ def evaluate_asset(
             "profit_factor": report["profit_factor"],
             "expectancy_usdt": report["expectancy_usdt"],
             "max_drawdown_pct": report["max_drawdown_pct"],
+            "buy_and_hold": benchmark,
+            "excess_return_vs_buy_and_hold_pct": report["total_return_pct"] - benchmark["return_pct"],
         })
     full = run_backtest(candles, inst_id, initial_balance, fee_rate, slippage_rate, allocation_pct)
+    full_benchmark = buy_and_hold_benchmark(
+        candles, initial_balance, fee_rate, slippage_rate, allocation_pct, start_index=60
+    )
     return {
         "instId": inst_id,
         "timeframe": "1H",
@@ -64,6 +73,8 @@ def evaluate_asset(
             "profit_factor": full["profit_factor"],
             "expectancy_usdt": full["expectancy_usdt"],
             "max_drawdown_pct": full["max_drawdown_pct"],
+            "buy_and_hold": full_benchmark,
+            "excess_return_vs_buy_and_hold_pct": full["total_return_pct"] - full_benchmark["return_pct"],
         },
         "chronological_windows": period_results,
         "positive_windows": sum(1 for item in period_results if item["return_pct"] > 0),
@@ -73,8 +84,8 @@ def evaluate_asset(
             "slippage_rate_per_side": slippage_rate,
             "allocation_pct_per_entry": allocation_pct,
         },
-        "methodology": "Three consecutive 30-day evaluation windows; each has 60 immediately preceding candles for indicator warm-up; signals at close, fills at next candle open; no parameter optimization.",
-        "limitations": "Single-asset simulation; excludes market impact, variable spread, taxes, survivorship bias and execution latency. Adjacent windows share warm-up candles only.",
+        "methodology": "Three consecutive 30-day evaluation windows; each has 60 immediately preceding candles for indicator warm-up; signals at close, fills at next candle open; no parameter optimization. Buy-and-hold benchmark uses the same 10% allocation and fee/slippage assumptions, entering at the first evaluation candle open and liquidating at the final close.",
+        "limitations": "Single-asset simulation; excludes market impact, variable spread, taxes, survivorship bias and execution latency. Adjacent windows share warm-up candles only. Buy-and-hold is a simple baseline, not a risk-matched portfolio.",
     }
 
 
