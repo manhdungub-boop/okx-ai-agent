@@ -167,6 +167,10 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     slippage = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
     allocation_pct = min(max(float(os.getenv("PAPER_ALLOCATION_PCT", "10")), 0.0), 100.0)
 
+    allow_buys = os.getenv("PAPER_ALLOW_BUYS", "false").strip().lower() in {"1", "true", "yes", "on"}
+    if s.action == "BUY" and not allow_buys:
+        return f"PAPER BUY BLOCKED {s.inst_id}: PAPER_ALLOW_BUYS is disabled; signal recorded only"
+
     if s.action == "BUY" and s.inst_id not in positions and cash > 0:
         budget = cash * allocation_pct / 100.0
         fill = s.price * (1.0 + slippage)
