@@ -137,6 +137,24 @@ class PaperPortfolioTests(unittest.TestCase):
         # charge that already-existing unrealized loss to the new day's limit.
         self.assertIn("ETH-USDT",[x["instrument"] for x in entries])
 
+    def test_weekly_stop_resets_from_prior_close_marked_equity(self):
+        start = 1767564000000  # 2026-01-04 22:00 UTC (Sunday)
+        def narrow(bars):
+            return [{"timestamp":start+i*3600_000,"open":op,"high":max(op,close)*1.001,
+                     "low":min(op,close)*0.999,"close":close,"volume":100}
+                    for i,(op,close) in enumerate(bars)]
+        btc = narrow([(100,100),(100,94),(94,94),(94,94)])
+        eth = narrow([(100,100)]*4)
+        signals = {
+            "BTC-USDT": {0:{"side":"LONG","stop_distance":100}},
+            "ETH-USDT": {2:{"side":"LONG","stop_distance":10}},
+        }
+        result = run_paper_portfolio({"BTC-USDT":btc,"ETH-USDT":eth},signals)
+        entries = [x for x in result["ledger"] if x["type"]=="ENTRY"]
+        # The BTC unrealized loss belongs to the prior ISO week; it must not
+        # consume the new week's loss allowance after the Monday boundary.
+        self.assertIn("ETH-USDT",[x["instrument"] for x in entries])
+
     def test_rejects_fractional_candle_timestamp(self):
         data={"BTC-USDT":rows([100,100,100])}
         data["BTC-USDT"][1]["timestamp"] += 0.5
