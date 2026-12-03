@@ -41,9 +41,9 @@ The program reads simple `.env` key/value entries without third-party packages. 
 2. Start a private chat with the bot and obtain the destination chat ID using Telegram's bot API update flow.
 3. In this private GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**.
 4. Add exactly `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never paste either secret into source files, issues, or chat messages.
-5. Open **Actions → Python checks → Run workflow**. The manual run sends a harmless Telegram connectivity test only when both secrets exist. A normal push run never sends a Telegram message.
+5. After saving both secrets, the next push to this feature branch runs one market scan. Telegram receives only generated BUY / SELL / NO_TRADE alerts; it is not a guaranteed test ping.
 
-If the secrets are absent, the connectivity check is skipped safely. This repository branch does not create or configure GitHub secrets through source code.
+The workflow also contains an optional manual connectivity test, but GitHub only enables `workflow_dispatch` when the workflow file exists on the repository's default branch. This feature branch is intentionally kept separate, so that manual trigger is not yet available. If the secrets are absent, the scanner logs that Telegram is not configured and safely skips delivery.
 
 ## Limitations / release gates
 This first increment is a research prototype, not a validated strategy. Before relying on signals, add historical backtesting with fees/slippage, out-of-sample evaluation, drawdown/expectancy/profit-factor reporting, and at least 30 paper-trading sessions. The paper ledger simulates long-only Spot BUY/SELL fills, deducts configurable fees and slippage, and tracks cash, open positions, and realized PnL. SELL closes an existing paper position only. It never places exchange orders.
