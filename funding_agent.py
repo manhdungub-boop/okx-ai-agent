@@ -114,27 +114,28 @@ def build_candidate(
     if base in STABLE_BASES or spot.get("instId") != f"{base}-USDT":
         return None, "no_eligible_spot_pair"
 
-    # Pair each rate with the settlement timestamp it actually describes.
-    # OKX distinguishes the current-cycle rate (fundingRate/fundingTime)
-    # from the next-cycle estimate (nextFundingRate/nextFundingTime).
+    # OKX's method field identifies which period fundingRate describes.
+    # Never infer the period from which timestamps happen to be in the future:
+    # current_period maps fundingRate -> fundingTime; next_period maps
+    # nextFundingRate -> nextFundingTime. Unknown methods fail closed.
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    next_rate = _finite(funding.get("nextFundingRate"))
-    try:
-        next_ms = int(funding.get("nextFundingTime"))
-    except (TypeError, ValueError):
-        next_ms = 0
-    current_rate = _finite(funding.get("fundingRate"))
-    try:
-        current_ms = int(funding.get("fundingTime"))
-    except (TypeError, ValueError):
-        current_ms = 0
-
-    if next_rate is not None and next_ms > now_ms:
-        rate, settlement_ms, rate_field = next_rate, next_ms, "nextFundingRate"
-    elif current_rate is not None and current_ms > now_ms:
-        rate, settlement_ms, rate_field = current_rate, current_ms, "fundingRate"
+    method = funding.get("method")
+    if method == "current_period":
+        rate_field, time_field = "fundingRate", "fundingTime"
+    elif method == "next_period":
+        rate_field, time_field = "nextFundingRate", "nextFundingTime"
     else:
-        return None, "no_fresh_rate_for_future_settlement"
+        return None, "unknown_funding_method"
+
+    rate = _finite(funding.get(rate_field))
+    try:
+        settlement_ms = int(funding.get(time_field))
+    except (TypeError, ValueError):
+        settlement_ms = 0
+    if rate is None or settlement_ms <= 0:
+        return None, "missing_period_rate_or_timestamp"
+    if settlement_ms <= now_ms:
+        return None, "stale_funding_timestamp"
 
     mark = _finite(mark_price if mark_price is not None else swap_ticker.get("last"))
     spot_bid, spot_ask = _finite(spot_ticker.get("bidPx")), _finite(spot_ticker.get("askPx"))
@@ -194,6 +195,7 @@ def build_candidate(
         "strategy": "LONG_SPOT_SHORT_LINEAR_USDT_SWAP",
         "fundingRate": rate,
         "fundingRateField": rate_field,
+        "fundingMethod": method,
         "fundingBps": gross_funding_bps,
         "fundingIntervalHours": interval,
         "settlementTime": str(settlement_ms), 
