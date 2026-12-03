@@ -36,6 +36,15 @@ The program reads simple `.env` key/value entries without third-party packages. 
 - `PAPER_FEE_RATE` / `PAPER_SLIPPAGE_RATE`: simulated costs (defaults 0.10% / 0.05%).
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: optional Telegram delivery.
 
+## Telegram setup (one-time)
+1. Create a bot with Telegram's official BotFather and obtain its bot token.
+2. Start a private chat with the bot and obtain the destination chat ID using Telegram's bot API update flow.
+3. In this private GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**.
+4. Add exactly `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never paste either secret into source files, issues, or chat messages.
+5. Open **Actions → Python checks → Run workflow**. The manual run sends a harmless Telegram connectivity test only when both secrets exist. A normal push run never sends a Telegram message.
+
+If the secrets are absent, the connectivity check is skipped safely. This repository branch does not create or configure GitHub secrets through source code.
+
 ## Limitations / release gates
 This first increment is a research prototype, not a validated strategy. Before relying on signals, add historical backtesting with fees/slippage, out-of-sample evaluation, drawdown/expectancy/profit-factor reporting, and at least 30 paper-trading sessions. The paper ledger simulates long-only Spot BUY/SELL fills, deducts configurable fees and slippage, and tracks cash, open positions, and realized PnL. SELL closes an existing paper position only. It never places exchange orders.
 
