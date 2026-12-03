@@ -245,12 +245,83 @@ def save_state_atomic(state: dict[str, Any], path: str | Path) -> None:
 
 
 def load_state(path: str | Path) -> dict[str, Any]:
+    """Load only a structurally consistent, explicitly paper-only ledger."""
     source = Path(path)
     if not source.exists():
         return empty_state()
-    state = json.loads(source.read_text(encoding="utf-8"))
+    try:
+        state = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise LedgerError("ledger file is unreadable or invalid JSON") from exc
+    if not isinstance(state, dict):
+        raise LedgerError("ledger root must be an object")
     if state.get("schemaVersion") != 1 or state.get("mode") != "PAPER_ONLY" or state.get("ordersEnabled") is not False:
         raise LedgerError("ledger schema or safety mode invalid")
-    if not isinstance(state.get("positions"), dict) or not isinstance(state.get("settlementEventIds"), list):
+
+    positions = state.get("positions")
+    settlement_ids = state.get("settlementEventIds")
+    closed_trades = state.get("closedTrades")
+    if not isinstance(positions, dict) or not isinstance(settlement_ids, list) or not isinstance(closed_trades, list):
         raise LedgerError("ledger structure invalid")
+    if any(not isinstance(event_id, str) or not event_id for event_id in settlement_ids):
+        raise LedgerError("settlement event IDs must be non-empty strings")
+    if len(set(settlement_ids)) != len(settlement_ids):
+        raise LedgerError("duplicate settlement event IDs in ledger")
+
+    observed_event_ids: list[str] = []
+    closed_position_ids: set[str] = set()
+    for position_id, position in positions.items():
+        if not isinstance(position_id, str) or not position_id or not isinstance(position, dict):
+            raise LedgerError("position entry invalid")
+        if position.get("positionId") != position_id:
+            raise LedgerError("position key does not match positionId")
+        if position.get("mode") != "PAPER_ONLY" or position.get("ordersEnabled") is not False:
+            raise LedgerError("position is not explicitly paper-only")
+        if position.get("status") not in {"OPEN", "CLOSED"}:
+            raise LedgerError("position status invalid")
+        events = position.get("fundingEvents")
+        if not isinstance(events, list):
+            raise LedgerError("position fundingEvents must be a list")
+        event_total = 0.0
+        for event in events:
+            if not isinstance(event, dict):
+                raise LedgerError("funding event entry invalid")
+            event_id = event.get("eventId")
+            if not isinstance(event_id, str) or not event_id:
+                raise LedgerError("funding event ID invalid")
+            observed_event_ids.append(event_id)
+            event_total += _number(event.get("amountUSDT"), "funding event amount")
+            _timestamp(event.get("fundingTime"), "fundingTime")
+        received = _number(position.get("fundingReceivedUSDT"), "fundingReceivedUSDT")
+        if not math.isclose(event_total, received, rel_tol=1e-9, abs_tol=1e-8):
+            raise LedgerError("funding event total does not reconcile to position")
+        if position["status"] == "CLOSED":
+            closed_position_ids.add(position_id)
+            _timestamp(position.get("closedAt"), "closedAt")
+            _number(position.get("netPnlUSDT"), "netPnlUSDT")
+
+    if len(set(observed_event_ids)) != len(observed_event_ids):
+        raise LedgerError("duplicate funding event attached to positions")
+    if set(observed_event_ids) != set(settlement_ids):
+        raise LedgerError("settlement event index does not match position events")
+
+    closed_trade_ids: set[str] = set()
+    for trade in closed_trades:
+        if not isinstance(trade, dict):
+            raise LedgerError("closed trade entry invalid")
+        trade_id = trade.get("positionId")
+        if not isinstance(trade_id, str) or trade_id in closed_trade_ids:
+            raise LedgerError("closed trade position ID missing or duplicated")
+        closed_trade_ids.add(trade_id)
+        position = positions.get(trade_id)
+        if not position or position.get("status") != "CLOSED":
+            raise LedgerError("closed trade has no matching closed position")
+        trade_pnl = _number(trade.get("netPnlUSDT"), "closed trade netPnlUSDT")
+        if not math.isclose(trade_pnl, _number(position.get("netPnlUSDT"), "position netPnlUSDT"), rel_tol=1e-9, abs_tol=1e-8):
+            raise LedgerError("closed trade PnL does not reconcile to position")
+        if _timestamp(trade.get("closedAt"), "closed trade closedAt") != _timestamp(position.get("closedAt"), "position closedAt"):
+            raise LedgerError("closed trade close time does not reconcile to position")
+
+    if closed_trade_ids != closed_position_ids:
+        raise LedgerError("closed positions and closed trade records do not reconcile")
     return state
