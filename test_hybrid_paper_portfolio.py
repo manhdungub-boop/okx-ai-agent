@@ -54,6 +54,30 @@ class PaperPortfolioTests(unittest.TestCase):
         self.assertLess(lf,0)
         self.assertGreater(sf,0)
 
+    def test_funding_is_applied_once_and_reconciles_to_final_equity(self):
+        data={"BTC-USDT":rows([100,100,100,100,100])}
+        events={"BTC-USDT":[
+            {"timestamp":data["BTC-USDT"][2]["timestamp"],"rate":0.001},
+            {"timestamp":data["BTC-USDT"][3]["timestamp"],"rate":0.001},
+        ]}
+        result=run_paper_portfolio(
+            data,{"BTC-USDT":{0:{"side":"LONG","stop_distance":20}}},events
+        )
+        funding_rows=[x for x in result["ledger"] if x["type"]=="FUNDING"]
+        exits=[x for x in result["ledger"] if x["type"]=="EXIT"]
+        self.assertEqual(len(funding_rows),2)
+        self.assertEqual(len(exits),1)
+        self.assertAlmostEqual(
+            result["final_equity_usdt"]-result["initial_equity_usdt"],
+            sum(x["net_pnl_usdt"] for x in exits),
+            places=8,
+        )
+        self.assertAlmostEqual(
+            result["funding_pnl_usdt"],
+            sum(x["cashflow_usdt"] for x in funding_rows),
+            places=8,
+        )
+
     def test_position_and_risk_caps(self):
         data={"BTC-USDT":rows([100]*5),"ETH-USDT":rows([100]*5),"SOL-USDT":rows([100]*5)}
         signals={k:{0:{"side":"LONG","stop_distance":0.01}} for k in data}
