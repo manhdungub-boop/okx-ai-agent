@@ -1,0 +1,42 @@
+name: Funding horizon sensitivity (research only)
+
+on:
+  push:
+    branches:
+      - "feature/spot-signal-paper-telegram-v1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-funding-horizon-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sensitivity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile research modules
+        run: python -m compileall -q funding_carry.py funding_universe.py funding_horizon_sensitivity.py test_funding_horizon_sensitivity.py
+      - name: Run focused horizon tests
+        run: python -m unittest -v test_funding_horizon_sensitivity
+      - name: Run full unit test suite
+        run: python -m unittest -v
+      - name: Build 24h, 72h and 168h public-market sensitivity
+        run: python funding_horizon_sensitivity.py --limit 20 --output data/funding_horizon_sensitivity.json
+      - name: Save sensitivity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: okx-funding-horizon-sensitivity
+          path: data/funding_horizon_sensitivity.json
+          if-no-files-found: warn
+          retention-days: 7
