@@ -11,7 +11,7 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 
 ## Scope
 - Universe: active OKX Spot-USDT instruments whose OKX `instCategory` is `1` (Crypto); stock, commodity, forex, bond, unknown-category, stablecoin-base, and leveraged-token pairs are excluded.
-- To bound API usage, each scan ranks the full instrument universe by 24-hour quote volume and processes a rotating batch of the highest-liquidity eligible markets. This is a broad-universe scan, not a promise that every symbol is recalculated on every cycle.
+- Each scan ranks the eligible universe by 24-hour quote volume and processes up to 100 markets per cycle (default). The current live universe is smaller than this, so all eligible markets are scanned each cycle; if the exchange grows beyond the batch size, the scanner rotates through the ranked list.
 - Timeframe: 1H.
 - Indicators: EMA(20/50), RSI(14), MACD(12/26/9), ATR(14).
 - Signal labels: BUY / SELL / HOLD / NO_TRADE. SELL is an exit/watch signal only; it never submits an order.
@@ -28,7 +28,7 @@ python -m unittest -v
 The program reads simple `.env` key/value entries without third-party packages. Do not commit your real `.env`.
 
 ## Configuration
-- `BATCH_SIZE`: symbols analyzed per run (default 40).
+- `BATCH_SIZE`: symbols analyzed per run (default 100).
 - `MIN_QUOTE_VOLUME_USDT`: minimum 24h quote volume (default 1000000).
 - `PAPER_INITIAL_USDT`: paper ledger reference balance (default 1000).
 - `PAPER_LEDGER_PATH`: local ledger path (default `data/paper_ledger.json`).
