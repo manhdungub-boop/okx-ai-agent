@@ -80,13 +80,13 @@ jobs:
         run: python backtest.py --inst-id SOL-USDT --candles 720 --output data/backtest_SOL-USDT.json
       - name: Chronological evaluation BTC (90 days, no tuning)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python walk_forward.py --inst-id BTC-USDT --candles 2160 --output data/walkforward_BTC-USDT.json
+        run: python walk_forward.py --inst-id BTC-USDT --candles 2220 --output data/walkforward_BTC-USDT.json
       - name: Chronological evaluation ETH (90 days, no tuning)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python walk_forward.py --inst-id ETH-USDT --candles 2160 --output data/walkforward_ETH-USDT.json
+        run: python walk_forward.py --inst-id ETH-USDT --candles 2220 --output data/walkforward_ETH-USDT.json
       - name: Chronological evaluation SOL (90 days, no tuning)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python walk_forward.py --inst-id SOL-USDT --candles 2160 --output data/walkforward_SOL-USDT.json
+        run: python walk_forward.py --inst-id SOL-USDT --candles 2220 --output data/walkforward_SOL-USDT.json
       - name: Save paper state
         if: success() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/cache/save@v4
