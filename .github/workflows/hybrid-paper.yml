@@ -1,0 +1,30 @@
+name: Hybrid Spot Futures signal checks (paper only)
+
+on:
+  push:
+    branches:
+      - "feature/spot-signal-paper-telegram-v1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-hybrid-paper-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  hybrid-paper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile hybrid module
+        run: python -m compileall -q hybrid_strategy.py test_hybrid_strategy.py
+      - name: Run focused hybrid tests
+        run: python -m unittest -v test_hybrid_strategy
