@@ -130,6 +130,8 @@ def evaluate_live_gate(evidence: dict[str, Any], runtime: dict[str, Any] | None 
         "daily_loss_stop_pct": limits["maximum_daily_loss_pct"],
         "weekly_loss_stop_pct": limits["maximum_weekly_loss_pct"],
     }
+    if set(risk) - set(ceilings):
+        failures.append("UNKNOWN_RISK_LIMIT_KEYS")
     for key, maximum in ceilings.items():
         try:
             if key == "max_open_positions":
