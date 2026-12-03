@@ -62,5 +62,32 @@ class PaperPortfolioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_paper_portfolio(data,{})
 
+    def test_rejects_funding_event_missing_required_field(self):
+        data={"BTC-USDT":rows([100,100,100])}
+        with self.assertRaisesRegex(ValueError, "timestamp and rate"):
+            run_paper_portfolio(data, {}, {"BTC-USDT":[{"timestamp":7200000}]})
+
+    def test_rejects_non_finite_funding_rate(self):
+        data={"BTC-USDT":rows([100,100,100])}
+        with self.assertRaisesRegex(ValueError, "must be finite"):
+            run_paper_portfolio(data, {}, {"BTC-USDT":[{"timestamp":7200000,"rate":float("nan")}]})
+
+    def test_rejects_duplicate_funding_timestamps(self):
+        data={"BTC-USDT":rows([100,100,100])}
+        events=[{"timestamp":7200000,"rate":0.001},{"timestamp":7200000,"rate":0.002}]
+        with self.assertRaisesRegex(ValueError, "duplicate funding timestamp"):
+            run_paper_portfolio(data, {}, {"BTC-USDT":events})
+
+    def test_rejects_funding_for_unknown_instrument(self):
+        data={"BTC-USDT":rows([100,100,100])}
+        with self.assertRaisesRegex(ValueError, "no matching candle series"):
+            run_paper_portfolio(data, {}, {"ETH-USDT":[{"timestamp":7200000,"rate":0.001}]})
+
+    def test_rejects_fractional_candle_timestamp(self):
+        data={"BTC-USDT":rows([100,100,100])}
+        data["BTC-USDT"][1]["timestamp"] += 0.5
+        with self.assertRaisesRegex(ValueError, "integer timestamp"):
+            run_paper_portfolio(data, {})
+
 if __name__ == "__main__":
     unittest.main()
