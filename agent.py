@@ -160,9 +160,33 @@ def load_ledger(path: Path, initial: float) -> dict[str, Any]:
     try: return json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc: raise RuntimeError(f"Paper ledger unreadable: {path}") from exc
 
-def record_signal(s: Signal, ledger: dict[str, Any]) -> None:
+def is_new_closed_candle(inst_id: str, candle_timestamp: Any, ledger: dict[str, Any]) -> bool:
+    """Return True once per strictly newer completed candle for each instrument."""
+    try:
+        value = float(candle_timestamp)
+    except (TypeError, ValueError):
+        raise ValueError("candle timestamp must be a finite integer in milliseconds") from None
+    if not math.isfinite(value) or not value.is_integer() or value <= 0:
+        raise ValueError("candle timestamp must be a finite integer in milliseconds")
+    processed = ledger.setdefault("last_processed_candles", {})
+    previous = processed.get(inst_id)
+    if previous is not None:
+        try:
+            previous_value = float(previous)
+        except (TypeError, ValueError):
+            raise ValueError(f"stored candle timestamp for {inst_id} is invalid") from None
+        if not math.isfinite(previous_value) or not previous_value.is_integer():
+            raise ValueError(f"stored candle timestamp for {inst_id} is invalid")
+        if value <= previous_value:
+            return False
+    processed[inst_id] = int(value)
+    return True
+
+
+def record_signal(s: Signal, ledger: dict[str, Any], candle_timestamp: int | None = None) -> None:
     ledger["signals"].append({
         "time": datetime.now(timezone.utc).isoformat(), "instId": s.inst_id,
+        "candle_timestamp": candle_timestamp,
         "action": s.action, "reference_price": s.price, "rsi14": round(s.rsi,2),
         "ema20": s.ema_fast, "ema50": s.ema_slow, "macd_histogram": s.macd,
         "atr14": s.atr, "reason": s.reason, "execution": "PAPER_SIGNAL_ONLY"
@@ -341,7 +365,9 @@ def run_once() -> int:
     failed_markets = 0
     signals_recorded = 0
     for market in batch:
-        try: s = analyze(market["instId"],fetch_candles(market["instId"]))
+        try:
+            candles = fetch_candles(market["instId"])
+            s = analyze(market["instId"], candles)
         except (MarketDataError,ValueError,IndexError) as exc:
             failed_markets += 1
             print(f"Skipped {market['instId']}: {exc}"); continue
@@ -349,9 +375,13 @@ def run_once() -> int:
             failed_markets += 1
             print(f"Skipped {market['instId']}: insufficient or invalid completed candle history")
             continue
+        candle_timestamp = candles[-1][0]
+        if not is_new_closed_candle(market["instId"], candle_timestamp, ledger):
+            print(f"Skipped {market['instId']}: completed candle already processed ({candle_timestamp})")
+            continue
         completed_markets += 1
         signals_recorded += 1
-        record_signal(s,ledger)
+        record_signal(s,ledger,int(float(candle_timestamp)))
         paper_result = apply_paper_trade(s, ledger)
         if paper_result: print(paper_result)
         if s.action in ("BUY","SELL","NO_TRADE"): alerts.append(s)
