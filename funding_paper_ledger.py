@@ -282,6 +282,17 @@ def load_state(path: str | Path) -> dict[str, Any]:
         events = position.get("fundingEvents")
         if not isinstance(events, list):
             raise LedgerError("position fundingEvents must be a list")
+        opened = _timestamp(position.get("openedAt"), "openedAt")
+        quantity = _positive(position.get("baseQuantity"), "baseQuantity")
+        swap_inst_id = position.get("swapInstId")
+        if not isinstance(swap_inst_id, str) or not swap_inst_id:
+            raise LedgerError("position swapInstId invalid")
+        closed = None
+        if position["status"] == "CLOSED":
+            closed_position_ids.add(position_id)
+            closed = _timestamp(position.get("closedAt"), "closedAt")
+            if closed <= opened:
+                raise LedgerError("closedAt must be after openedAt")
         event_total = 0.0
         for event in events:
             if not isinstance(event, dict):
@@ -290,14 +301,26 @@ def load_state(path: str | Path) -> dict[str, Any]:
             if not isinstance(event_id, str) or not event_id:
                 raise LedgerError("funding event ID invalid")
             observed_event_ids.append(event_id)
-            event_total += _number(event.get("amountUSDT"), "funding event amount")
-            _timestamp(event.get("fundingTime"), "fundingTime")
+            settled = _timestamp(event.get("fundingTime"), "fundingTime")
+            if settled <= opened or (closed is not None and settled > closed):
+                raise LedgerError("funding settlement timestamp outside position lifetime")
+            expected_id = f"{position_id}:{swap_inst_id}:{int(settled.timestamp() * 1000)}"
+            if event_id != expected_id:
+                raise LedgerError("funding event ID does not match position and settlement")
+            rate = _number(event.get("fundingRate"), "fundingRate")
+            mark = _positive(event.get("markPrice"), "markPrice")
+            reported_notional = _positive(event.get("swapNotionalUSDT"), "swapNotionalUSDT")
+            expected_notional = quantity * mark
+            if not math.isclose(reported_notional, expected_notional, rel_tol=1e-9, abs_tol=1e-8):
+                raise LedgerError("funding notional does not reconcile to position quantity")
+            amount = _number(event.get("amountUSDT"), "funding event amount")
+            if not math.isclose(amount, reported_notional * rate, rel_tol=1e-9, abs_tol=1e-8):
+                raise LedgerError("funding amount does not reconcile to rate and notional")
+            event_total += amount
         received = _number(position.get("fundingReceivedUSDT"), "fundingReceivedUSDT")
         if not math.isclose(event_total, received, rel_tol=1e-9, abs_tol=1e-8):
             raise LedgerError("funding event total does not reconcile to position")
         if position["status"] == "CLOSED":
-            closed_position_ids.add(position_id)
-            _timestamp(position.get("closedAt"), "closedAt")
             _number(position.get("netPnlUSDT"), "netPnlUSDT")
 
     if len(set(observed_event_ids)) != len(observed_event_ids):
@@ -317,8 +340,36 @@ def load_state(path: str | Path) -> dict[str, Any]:
         if not position or position.get("status") != "CLOSED":
             raise LedgerError("closed trade has no matching closed position")
         trade_pnl = _number(trade.get("netPnlUSDT"), "closed trade netPnlUSDT")
-        if not math.isclose(trade_pnl, _number(position.get("netPnlUSDT"), "position netPnlUSDT"), rel_tol=1e-9, abs_tol=1e-8):
+        position_pnl = _number(position.get("netPnlUSDT"), "position netPnlUSDT")
+        if not math.isclose(trade_pnl, position_pnl, rel_tol=1e-9, abs_tol=1e-8):
             raise LedgerError("closed trade PnL does not reconcile to position")
+        trade_quantity = _positive(trade.get("baseQuantity"), "closed trade baseQuantity")
+        if not math.isclose(trade_quantity, _positive(position.get("baseQuantity"), "position baseQuantity"), rel_tol=1e-9, abs_tol=1e-8):
+            raise LedgerError("closed trade quantity does not reconcile to position")
+        if trade.get("fundingEvents") != position.get("fundingEvents"):
+            raise LedgerError("closed trade funding events do not reconcile to position")
+        trade_funding = _number(trade.get("fundingReceivedUSDT"), "closed trade fundingReceivedUSDT")
+        position_funding = _number(position.get("fundingReceivedUSDT"), "position fundingReceivedUSDT")
+        if not math.isclose(trade_funding, position_funding, rel_tol=1e-9, abs_tol=1e-8):
+            raise LedgerError("closed trade funding does not reconcile to position")
+        spot_entry = _positive(trade.get("spotEntryFill"), "spotEntryFill")
+        swap_entry = _positive(trade.get("swapEntryFill"), "swapEntryFill")
+        spot_exit = _positive(trade.get("spotExitFill"), "spotExitFill")
+        swap_exit = _positive(trade.get("swapExitFill"), "swapExitFill")
+        fee_rate = _number(position.get("feeRate"), "feeRate")
+        if fee_rate < 0:
+            raise LedgerError("feeRate cannot be negative")
+        expected_fees = trade_quantity * (spot_entry + swap_entry + spot_exit + swap_exit) * fee_rate
+        reported_fees = _number(trade.get("feesUSDT"), "closed trade feesUSDT")
+        if not math.isclose(reported_fees, expected_fees, rel_tol=1e-9, abs_tol=1e-8):
+            raise LedgerError("closed trade fees do not reconcile to fills and fee rate")
+        expected_pnl = (
+            trade_quantity * (spot_exit - spot_entry)
+            + trade_quantity * (swap_entry - swap_exit)
+            + trade_funding - reported_fees
+        )
+        if not math.isclose(trade_pnl, expected_pnl, rel_tol=1e-9, abs_tol=1e-8):
+            raise LedgerError("closed trade PnL does not reconcile to fills, funding and fees")
         if _timestamp(trade.get("closedAt"), "closed trade closedAt") != _timestamp(position.get("closedAt"), "position closedAt"):
             raise LedgerError("closed trade close time does not reconcile to position")
 
