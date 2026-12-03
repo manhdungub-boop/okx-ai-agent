@@ -18,6 +18,7 @@ def fixtures():
     }
     spot = {"instId": "BTC-USDT", "state": "live"}
     funding = {
+        "method": "current_period",
         "fundingRate": "0.002",
         "fundingTime": str(now_ms + 8 * 60 * 60 * 1000),
         "nextFundingTime": str(now_ms + 16 * 60 * 60 * 1000),
@@ -65,6 +66,7 @@ class FundingAgentTests(unittest.TestCase):
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         args[2] = dict(
             args[2],
+            method="next_period",
             fundingRate="0.0001",
             nextFundingRate="0.0008",
             fundingTime=str(now_ms + 4 * 60 * 60 * 1000),
@@ -77,6 +79,7 @@ class FundingAgentTests(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(candidate["fundingRateField"], "nextFundingRate")
         self.assertEqual(candidate["fundingRate"], 0.0008)
+        self.assertEqual(candidate["fundingMethod"], "next_period")
         self.assertEqual(candidate["settlementTime"], args[2]["nextFundingTime"])
 
     def test_current_rate_uses_current_funding_time_when_next_estimate_missing(self):
@@ -101,7 +104,14 @@ class FundingAgentTests(unittest.TestCase):
         )
         candidate, reason = build_candidate(*args)
         self.assertIsNone(candidate)
-        self.assertEqual(reason, "no_fresh_rate_for_future_settlement")
+        self.assertEqual(reason, "stale_funding_timestamp")
+
+    def test_unknown_funding_method_fails_closed(self):
+        args = list(fixtures())
+        args[2]["method"] = "unexpected"
+        candidate, reason = build_candidate(*args)
+        self.assertIsNone(candidate)
+        self.assertEqual(reason, "unknown_funding_method")
 
     def test_negative_funding_rejected_for_v1(self):
         args = list(fixtures())
@@ -112,10 +122,10 @@ class FundingAgentTests(unittest.TestCase):
 
     def test_missing_funding_data_rejected(self):
         args = list(fixtures())
-        args[2] = {"fundingRate": "0.0005"}
+        args[2] = {"method": "current_period", "fundingRate": "0.0005"}
         candidate, reason = build_candidate(*args)
         self.assertIsNone(candidate)
-        self.assertEqual(reason, "no_fresh_rate_for_future_settlement")
+        self.assertEqual(reason, "missing_period_rate_or_timestamp")
 
     def test_wide_spread_rejected(self):
         args = list(fixtures())
