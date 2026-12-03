@@ -1,0 +1,35 @@
+name: Manual public hybrid portfolio research (no account access)
+on:
+  workflow_dispatch:
+    inputs:
+      max_markets:
+        description: "Maximum Spot markets to evaluate (1-20)"
+        required: true
+        default: "10"
+        type: string
+permissions:
+  contents: read
+jobs:
+  public-paper-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and run focused research tests
+        run: |
+          python -m py_compile hybrid_public_portfolio_research.py test_hybrid_public_portfolio_research.py
+          python -m unittest -v test_hybrid_public_portfolio_research test_hybrid_paper_portfolio_runner test_hybrid_paper_portfolio
+      - name: Collect public history and run paper portfolio
+        run: python hybrid_public_portfolio_research.py --max-markets "${{ inputs.max_markets }}"
+      - name: Upload historical dataset and paper report
+        uses: actions/upload-artifact@v4
+        with:
+          name: hybrid-public-paper-portfolio-research
+          path: |
+            data/hybrid_public_history.json
+            data/hybrid_public_portfolio_report.json
+          if-no-files-found: error
+          retention-days: 7
