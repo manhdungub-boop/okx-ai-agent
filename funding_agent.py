@@ -153,7 +153,7 @@ def build_candidate(
     # Four fills: open/close Spot and open/close Swap.
     gross_funding_bps = rate * 10_000.0
     round_trip_cost_bps = 4.0 * (fee_rate + slippage_rate) * 10_000.0
-    spread_cost_bps = spot_spread / 2.0 + swap_spread / 2.0
+    spread_cost_bps = spot_spread + swap_spread
     estimated_net_bps = gross_funding_bps - round_trip_cost_bps - spread_cost_bps - basis_buffer_bps
     if estimated_net_bps < min_net_funding_bps:
         return None, "estimated_net_below_threshold"
