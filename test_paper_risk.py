@@ -81,6 +81,88 @@ class PaperRiskTests(unittest.TestCase):
         self.assertAlmostEqual(state["day_start_equity"], 990.0)
         self.assertAlmostEqual(state["peak_equity"], 1000.0)
 
+    def test_missing_mark_does_not_initialize_equity_anchors(self):
+        ledger = {"cash_usdt": 900.0, "positions": {"ETH-USDT": {"quantity": 1.0}}}
+        state = update_paper_risk_state(
+            ledger, {}, now=datetime(2026, 12, 3, tzinfo=timezone.utc))
+        self.assertFalse(state["entries_allowed"])
+        self.assertEqual(state["halt_reason"], "MISSING_POSITION_MARK")
+        for key in ("utc_date", "day_start_equity", "peak_equity", "last_equity"):
+            self.assertNotIn(key, state)
+
+    def test_missing_mark_preserves_existing_anchors(self):
+        anchors = {
+            "utc_date": "2026-12-03",
+            "day_start_equity": 1000.0,
+            "peak_equity": 1100.0,
+            "last_equity": 950.0,
+            "daily_loss_halt": True,
+            "daily_pnl_pct": -5.0,
+            "peak_drawdown_pct": 13.6363636364,
+        }
+        ledger = {
+            "cash_usdt": 900.0,
+            "positions": {"ETH-USDT": {"quantity": 1.0}},
+            "risk_state": dict(anchors),
+        }
+        state = update_paper_risk_state(
+            ledger, {}, now=datetime(2026, 12, 3, 18, tzinfo=timezone.utc))
+        for key, value in anchors.items():
+            self.assertEqual(state[key], value)
+
+    def test_missing_mark_at_utc_rollover_does_not_reset_daily_halt(self):
+        ledger = {
+            "cash_usdt": 900.0,
+            "positions": {"ETH-USDT": {"quantity": 1.0}},
+            "risk_state": {
+                "utc_date": "2026-12-03",
+                "day_start_equity": 1000.0,
+                "peak_equity": 1100.0,
+                "last_equity": 950.0,
+                "daily_loss_halt": True,
+            },
+        }
+        state = update_paper_risk_state(
+            ledger, {}, now=datetime(2026, 12, 4, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual(state["utc_date"], "2026-12-03")
+        self.assertEqual(state["day_start_equity"], 1000.0)
+        self.assertEqual(state["peak_equity"], 1100.0)
+        self.assertEqual(state["last_equity"], 950.0)
+        self.assertTrue(state["daily_loss_halt"])
+
+    def test_partial_marks_do_not_update_portfolio_equity(self):
+        ledger = {
+            "cash_usdt": 500.0,
+            "positions": {
+                "BTC-USDT": {"quantity": 1.0},
+                "ETH-USDT": {"quantity": 2.0},
+            },
+            "risk_state": {
+                "utc_date": "2026-12-03",
+                "day_start_equity": 1500.0,
+                "peak_equity": 1600.0,
+                "last_equity": 1400.0,
+            },
+        }
+        state = update_paper_risk_state(
+            ledger, {"BTC-USDT": 1000.0},
+            now=datetime(2026, 12, 3, 12, tzinfo=timezone.utc))
+        self.assertEqual(state["missing_marks"], ["ETH-USDT"])
+        self.assertEqual(state["day_start_equity"], 1500.0)
+        self.assertEqual(state["peak_equity"], 1600.0)
+        self.assertEqual(state["last_equity"], 1400.0)
+        self.assertEqual(state["utc_date"], "2026-12-03")
+
+    def test_invalid_mark_prices_type_fails_closed(self):
+        for marks in (None, [], "not-a-dict"):
+            with self.subTest(marks=marks):
+                ledger = {"cash_usdt": 900.0, "positions": {}}
+                state = update_paper_risk_state(
+                    ledger, marks,
+                    now=datetime(2026, 12, 3, tzinfo=timezone.utc))
+                self.assertFalse(state["entries_allowed"])
+                self.assertEqual(state["halt_reason"], "INVALID_MARK_DATA")
+
     def test_naive_timestamp_rejected(self):
         with self.assertRaises(ValueError):
             update_paper_risk_state({}, {}, now=datetime(2026, 12, 3))
