@@ -23,7 +23,7 @@ class StrategyCandidateTests(unittest.TestCase):
         rows=[candle(100+i*0.01) for i in range(2220)]
         result=evaluate_all("BTC-USDT",rows)
         self.assertFalse(result["execution_enabled"])
-        self.assertEqual(set(result["strategies"]),{"baseline","time_series_momentum","mean_reversion","donchian_breakout"})
+        self.assertEqual(set(result["strategies"]),{"baseline","time_series_momentum","mean_reversion","donchian_breakout","regime_router"})
         self.assertEqual(result["windows_evaluated"],3)
 
 if __name__=="__main__":
