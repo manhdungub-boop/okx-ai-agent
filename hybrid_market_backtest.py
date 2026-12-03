@@ -123,30 +123,58 @@ def fetch_funding_events(inst_id: str, limit: int = 600) -> list[dict[str, Any]]
 
 
 def build_market_report(inst_id: str, bar: str, limit: int, equity: float) -> dict[str, Any]:
-    candles = fetch_completed_candles(inst_id, bar, limit)
+    raw_candles = fetch_completed_candles(inst_id, bar, limit)
     funding_events = fetch_funding_events(inst_id, min(600, limit))
+    if not funding_events:
+        raise RuntimeError(f"{inst_id}: no realized funding events returned; refusing an uncosted Futures backtest")
+
+    # OKX funding-history retention can be shorter than the OHLCV history.
+    # Restrict the evaluated interval to the overlap, retaining 200 warm-up bars.
+    funding_start = funding_events[0]["timestamp"]
+    funding_end = funding_events[-1]["timestamp"]
+    first_covered = next(
+        (i for i, candle in enumerate(raw_candles) if candle["timestamp"] >= funding_start),
+        None,
+    )
+    last_covered = max(
+        (i for i, candle in enumerate(raw_candles) if candle["timestamp"] <= funding_end),
+        default=-1,
+    )
+    if first_covered is None or last_covered < first_covered or first_covered < 200:
+        raise RuntimeError(f"{inst_id}: insufficient OHLCV/funding-history overlap for a valid backtest")
+    evaluation_candles = raw_candles[first_covered - 200:last_covered + 1]
+    if len(evaluation_candles) < 202:
+        raise RuntimeError(f"{inst_id}: insufficient candles inside realized-funding coverage")
+    evaluation_funding = [
+        event for event in funding_events
+        if evaluation_candles[200]["timestamp"] < event["timestamp"] <= evaluation_candles[-1]["timestamp"]
+    ]
+
     backtest = run_backtest(
-        candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar],
-        funding_events=funding_events,
+        evaluation_candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar],
+        funding_events=evaluation_funding,
     )
     warmup = 200
-    test_count = len(candles) - warmup
+    test_count = len(evaluation_candles) - warmup
     chunk = test_count // 3
     walk_forward = []
     for window in range(3):
         start = warmup + window * chunk
-        end = len(candles) if window == 2 else warmup + (window + 1) * chunk
-        window_candles = candles[start - warmup:end]
+        end = len(evaluation_candles) if window == 2 else warmup + (window + 1) * chunk
+        window_candles = evaluation_candles[start - warmup:end]
         start_ts, end_ts = window_candles[0]["timestamp"], window_candles[-1]["timestamp"]
-        window_funding = [event for event in funding_events if start_ts < event["timestamp"] <= end_ts]
+        window_funding = [
+            event for event in evaluation_funding
+            if window_candles[warmup]["timestamp"] < event["timestamp"] <= end_ts
+        ]
         evaluation = run_backtest(
             window_candles, initial_equity_usdt=equity, bar_hours=BAR_HOURS[bar],
             funding_events=window_funding,
         )
         walk_forward.append({
             "window": window + 1,
-            "test_start_utc": datetime.fromtimestamp(candles[start]["timestamp"] / 1000, timezone.utc).isoformat(),
-            "test_end_utc": datetime.fromtimestamp(candles[end - 1]["timestamp"] / 1000, timezone.utc).isoformat(),
+            "test_start_utc": datetime.fromtimestamp(evaluation_candles[start]["timestamp"] / 1000, timezone.utc).isoformat(),
+            "test_end_utc": datetime.fromtimestamp(evaluation_candles[end - 1]["timestamp"] / 1000, timezone.utc).isoformat(),
             "test_candles": end - start,
             "funding_events": len(window_funding),
             "net_pnl_usdt": evaluation["net_pnl_usdt"],
@@ -166,15 +194,20 @@ def build_market_report(inst_id: str, bar: str, limit: int, equity: float) -> di
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "instrument": inst_id,
         "bar": bar,
-        "completed_candles": len(candles),
-        "first_candle_utc": datetime.fromtimestamp(candles[0]["timestamp"] / 1000, timezone.utc).isoformat(),
-        "last_candle_utc": datetime.fromtimestamp(candles[-1]["timestamp"] / 1000, timezone.utc).isoformat(),
-        "source": "OKX public market/history-candles only",
+        "raw_completed_candles": len(raw_candles),
+        "evaluated_candles_in_funding_overlap": len(evaluation_candles),
+        "warmup_candles": warmup,
+        "funding_history_events_available": len(funding_events),
+        "funding_coverage_start_utc": datetime.fromtimestamp(funding_start / 1000, timezone.utc).isoformat(),
+        "funding_coverage_end_utc": datetime.fromtimestamp(funding_end / 1000, timezone.utc).isoformat(),
+        "first_candle_utc": datetime.fromtimestamp(evaluation_candles[0]["timestamp"] / 1000, timezone.utc).isoformat(),
+        "last_candle_utc": datetime.fromtimestamp(evaluation_candles[-1]["timestamp"] / 1000, timezone.utc).isoformat(),
+        "source": "OKX public market/history-candles and public funding-rate-history endpoints only",
         "backtest": backtest,
         "walk_forward_no_tuning": walk_forward,
         "research_gate": {
             "minimum_30_trades": backtest["trade_count"] >= 30,
-            "positive_net_after_costs": backtest["net_pnl_usdt"] > 0,
+            "positive_net_after_fees_slippage_and_realized_funding": backtest["net_pnl_usdt"] > 0,
             "profit_factor_above_1": isinstance(backtest["profit_factor"], (int, float)) and backtest["profit_factor"] > 1.0,
             "max_drawdown_at_most_5_pct": backtest["max_drawdown_pct"] <= 5.0,
             "all_walk_forward_windows_positive": all(row["net_pnl_usdt"] > 0 for row in walk_forward),
@@ -182,14 +215,13 @@ def build_market_report(inst_id: str, bar: str, limit: int, equity: float) -> di
         },
         "execution_enabled": False,
         "limitations": [
-            "Historical simulation only; does not place orders or access account data.",
-            "Short Futures funding is calculated from public realized settlement events; settlements outside fetched history or exact intrabar ordering can still be missed.",
-            "Uses OHLC bars and conservative stop-first handling when both stop and target are touched.",
+            "The evaluation period is restricted to the overlap of OHLCV and available realized funding history; older candles are used only for indicator warm-up.",
+            "Funding history endpoint retention may vary; reported start/end timestamps define the actual evaluated coverage.",
+            "Uses OHLC bars and conservative stop-first handling when stop and target both touch in one candle.",
             "Does not include variable spread, market impact, partial fills, latency, taxes or liquidation mechanics.",
             "Passing the research gate is not a guarantee of future profits or authorization for live trading.",
         ],
     }
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run public OKX hybrid Spot/Futures paper backtest")
