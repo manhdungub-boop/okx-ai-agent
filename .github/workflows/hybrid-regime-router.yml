@@ -19,7 +19,7 @@ jobs:
         run: python -m py_compile hybrid_regime_router.py hybrid_paper_scan.py test_hybrid_regime_router.py test_hybrid_paper_scan.py
       - name: Run focused regime and paper scanner tests
         run: python -m unittest -v test_strategy_router test_hybrid_regime_router test_hybrid_paper_scan
-      - name: Run bounded public OKX market scan (paper signals only)
+      - name: Run validated public OKX scan (paper signals only; no account access)
         run: python hybrid_paper_scan.py --max-markets 30 --output data/hybrid_paper_scan.json
       - name: Upload public market scan report
         if: always()
