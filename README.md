@@ -66,3 +66,5 @@ The `feature/okx-demo-execution-v1` branch adds a separate authenticated OKX Dem
 Every authenticated request includes `x-simulated-trading: 1`. The branch-push workflow runs unit tests and, only when all three secrets are present, performs a read-only USDT balance check. It does not submit orders. The guarded BUY method has a 25 USDT per-order cap and remains disabled unless `OKX_DEMO_ORDER_WRITES_ENABLED=true`; no workflow currently enables that flag or invokes the method. A successful balance check is not proof that an order has been placed or filled.
 
 This module is experimental and must remain isolated from `main`, Production Workers, DNS, and live trading credentials.
+
+Credential rotation validation: after updating the three Demo-only Actions secrets, a branch-only push re-runs the read-only authentication check. This validation must pass before any Demo order-write test is considered.
