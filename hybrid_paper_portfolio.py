@@ -148,10 +148,9 @@ def run_paper_portfolio(
             active_day, day_anchor, blocked_day = day_key, boundary_equity, False
         if week_key != active_week:
             active_week, week_anchor, blocked_week = week_key, boundary_equity, False
-        if equity <= day_anchor * (1 - DAILY_LOSS_STOP):
-            blocked_day = True
-        if equity <= week_anchor * (1 - WEEKLY_LOSS_STOP):
-            blocked_week = True
+        # Do not trigger loss stops from cash equity alone: open-position
+        # unrealized PnL can offset (or amplify) cash movements. The adverse
+        # marked-equity check below is the single authoritative stop decision.
 
         # Apply actual funding settlements only while a position is open.
         for inst, pos in list(positions.items()):
