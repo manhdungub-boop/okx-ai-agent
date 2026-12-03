@@ -137,6 +137,33 @@ class PaperPortfolioTests(unittest.TestCase):
         # charge that already-existing unrealized loss to the new day's limit.
         self.assertIn("ETH-USDT",[x["instrument"] for x in entries])
 
+    def test_concurrent_positions_each_receive_funding_once(self):
+        btc = rows([100,100,100,100,100])
+        eth = rows([200,200,200,200,200])
+        ts = btc[2]["timestamp"]
+        data = {"BTC-USDT":btc,"ETH-USDT":eth}
+        signals = {
+            "BTC-USDT": {0:{"side":"LONG","stop_distance":20}},
+            "ETH-USDT": {0:{"side":"SHORT","stop_distance":40}},
+        }
+        funding = {
+            "BTC-USDT":[{"timestamp":ts,"rate":0.001}],
+            "ETH-USDT":[{"timestamp":ts,"rate":0.001}],
+        }
+        result = run_paper_portfolio(data,signals,funding)
+        settlements = [x for x in result["ledger"] if x["type"]=="FUNDING"]
+        self.assertEqual(len(settlements),2)
+        self.assertEqual({x["instrument"] for x in settlements},{"BTC-USDT","ETH-USDT"})
+        self.assertLess(next(x["cashflow_usdt"] for x in settlements if x["instrument"]=="BTC-USDT"),0)
+        self.assertGreater(next(x["cashflow_usdt"] for x in settlements if x["instrument"]=="ETH-USDT"),0)
+        exits = [x for x in result["ledger"] if x["type"]=="EXIT"]
+        self.assertEqual(len(exits),2)
+        self.assertAlmostEqual(
+            result["final_equity_usdt"]-result["initial_equity_usdt"],
+            sum(x["net_pnl_usdt"] for x in exits),
+            places=8,
+        )
+
     def test_weekly_stop_resets_from_prior_close_marked_equity(self):
         start = 1767564000000  # 2026-01-04 22:00 UTC (Sunday)
         def narrow(bars):
