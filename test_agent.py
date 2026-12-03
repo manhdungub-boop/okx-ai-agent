@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from agent import analyze, ema, rsi
 
 def candle(close):
@@ -30,6 +32,29 @@ class IndicatorTests(unittest.TestCase):
         self.assertNotIn("BTC-USDT", ledger["positions"])
         self.assertGreater(ledger["cash_usdt"], cash_after_buy)
         self.assertEqual(len(ledger["closed_trades"]), 1)
+
+    def test_paper_ledger_round_trip_preserves_positions_and_pnl(self):
+        from agent import load_ledger, save_ledger
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "data" / "paper_ledger.json"
+            original = {
+                "cash_usdt": 875.25,
+                "initial_balance_usdt": 1000.0,
+                "positions": {"BTC-USDT": {"quantity": 0.002, "entry_price": 50000.0, "entry_fee": 0.1}},
+                "signals": [{"instId": "BTC-USDT", "action": "BUY"}],
+                "closed_trades": [{"instId": "ETH-USDT", "pnl_usdt": 12.5}],
+            }
+            save_ledger(path, original)
+            restored = load_ledger(path, 1000.0)
+            self.assertEqual(restored, original)
+
+    def test_corrupt_paper_ledger_fails_closed(self):
+        from agent import load_ledger
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "paper_ledger.json"
+            path.write_text("{broken", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                load_ledger(path, 1000.0)
 
     def test_universe_rejects_stock_category(self):
         from agent import is_eligible_crypto_spot
