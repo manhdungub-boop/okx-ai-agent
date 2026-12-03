@@ -23,7 +23,7 @@ def fixtures():
         "nextFundingTime": str(now_ms + 16 * 60 * 60 * 1000),
     }
     swap_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000"}
-    spot_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000"}
+    spot_ticker = {"last": "100000", "bidPx": "99999", "askPx": "100001", "volCcy24h": "1000000"}
     return swap, spot, funding, swap_ticker, spot_ticker
 
 
@@ -144,6 +144,16 @@ class FundingAgentTests(unittest.TestCase):
         args = list(fixtures())
         args[4] = dict(args[4], volCcy24h="1")
         candidate, reason = build_candidate(*args)
+        self.assertIsNone(candidate)
+        self.assertEqual(reason, "quote_volume_below_limit")
+
+    def test_spot_quote_volume_is_not_multiplied_by_price(self):
+        args = list(fixtures())
+        args[4] = dict(args[4], volCcy24h="1000")
+        candidate, reason = build_candidate(
+            *args, fee_rate=0.00001, slippage_rate=0.00001,
+            basis_buffer_bps=0.1, min_quote_volume_usdt=1_000_000,
+        )
         self.assertIsNone(candidate)
         self.assertEqual(reason, "quote_volume_below_limit")
 
