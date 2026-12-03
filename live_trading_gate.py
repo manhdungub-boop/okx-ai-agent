@@ -16,6 +16,12 @@ DEFAULT_POLICY = {
     "maximum_daily_loss_pct": 1.0,
     "maximum_weekly_loss_pct": 3.0,
 }
+EXPECTED_STRATEGIES = {
+    "SPOT_TREND",
+    "FUTURES_TREND",
+    "MEAN_REVERSION",
+}
+
 REQUIRED_FLAGS = (
     "out_of_sample_positive", "all_walk_forward_windows_positive",
     "stress_test_positive_after_fees_slippage_funding_basis",
@@ -97,6 +103,8 @@ def evaluate_live_gate(evidence: dict[str, Any], runtime: dict[str, Any] | None 
     if not isinstance(trades, dict) or not trades:
         failures.append("STRATEGY_TRADE_COUNTS_MISSING")
     else:
+        if set(trades) != EXPECTED_STRATEGIES:
+            failures.append("STRATEGY_SET_MISMATCH")
         for strategy, count in trades.items():
             try:
                 count_value = _strict_integer(count, f"trades_per_strategy.{strategy}")
