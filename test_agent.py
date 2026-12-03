@@ -310,6 +310,26 @@ class IndicatorTests(unittest.TestCase):
         self.assertTrue(is_new_closed_candle("BTC-USDT", 1796303600000, ledger))
         self.assertEqual(ledger["last_processed_candles"]["BTC-USDT"], 1796303600000)
 
+    def test_fresh_closed_candle_accepts_recent_one_hour_bar(self):
+        from agent import is_fresh_closed_candle
+        candle_open = 1_800_000_000_000
+        now = candle_open + 60 * 60 * 1000 + 30 * 60 * 1000
+        self.assertTrue(is_fresh_closed_candle(candle_open, 120, now))
+
+    def test_fresh_closed_candle_rejects_stale_bar(self):
+        from agent import is_fresh_closed_candle
+        candle_open = 1_800_000_000_000
+        now = candle_open + 60 * 60 * 1000 + 121 * 60 * 1000
+        self.assertFalse(is_fresh_closed_candle(candle_open, 120, now))
+
+    def test_fresh_closed_candle_rejects_future_or_invalid_values(self):
+        from agent import is_fresh_closed_candle
+        now = 1_800_000_000_000
+        self.assertFalse(is_fresh_closed_candle(now, 120, now))
+        self.assertFalse(is_fresh_closed_candle("bad", 120, now))
+        self.assertFalse(is_fresh_closed_candle(now - 3_600_000, float("nan"), now))
+        self.assertFalse(is_fresh_closed_candle(now - 3_600_000, 0, now))
+
     def test_completed_candle_rejects_invalid_timestamp(self):
         ledger = {}
         for value in ("bad", 0, -1, 1.5, float("nan"), float("inf")):
