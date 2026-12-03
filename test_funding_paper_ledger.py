@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -180,6 +181,45 @@ class FundingPaperLedgerTests(unittest.TestCase):
                 swap_exit_ask=100010, closed_at="2026-12-03T07:00:00+00:00",
             )
         self.assertEqual(state["positions"]["paper-001"]["status"], "OPEN")
+
+
+    def test_load_rejects_invalid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text("{not-json", encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
+
+    def test_load_rejects_funding_total_mismatch(self):
+        state = opened_state()
+        state["positions"]["paper-001"]["fundingReceivedUSDT"] = 1.0
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
+
+    def test_load_rejects_orphan_settlement_index_entry(self):
+        state = opened_state()
+        state["settlementEventIds"].append("orphan-event")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
+
+    def test_load_rejects_closed_trade_pnl_mismatch(self):
+        state = opened_state()
+        close_position(
+            state, "paper-001", spot_exit_bid=100000,
+            swap_exit_ask=100010, closed_at="2026-12-03T01:00:00+00:00",
+        )
+        state["closedTrades"][0]["netPnlUSDT"] += 1.0
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
 
 
 if __name__ == "__main__":
