@@ -10,7 +10,7 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 - Telegram credentials are environment variables and must never be committed.
 
 ## Scope
-- Universe: all active OKX Spot instruments quoted in USDT.
+- Universe: active OKX Spot-USDT instruments whose OKX `instCategory` is `1` (Crypto); stock, commodity, forex, bond, unknown-category, stablecoin-base, and leveraged-token pairs are excluded.
 - To bound API usage, each scan ranks the full instrument universe by 24-hour quote volume and processes a rotating batch of the highest-liquidity eligible markets. This is a broad-universe scan, not a promise that every symbol is recalculated on every cycle.
 - Timeframe: 1H.
 - Indicators: EMA(20/50), RSI(14), MACD(12/26/9), ATR(14).
