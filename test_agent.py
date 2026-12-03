@@ -40,7 +40,8 @@ class IndicatorTests(unittest.TestCase):
         from agent import Signal, apply_paper_trade
         ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
         buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
-        result = apply_paper_trade(buy, ledger)
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+            result = apply_paper_trade(buy, ledger)
         self.assertTrue(result.startswith("PAPER BUY"))
         self.assertIn("BTC-USDT", ledger["positions"])
         cash_after_buy = ledger["cash_usdt"]
@@ -50,6 +51,16 @@ class IndicatorTests(unittest.TestCase):
         self.assertNotIn("BTC-USDT", ledger["positions"])
         self.assertGreater(ledger["cash_usdt"], cash_after_buy)
         self.assertEqual(len(ledger["closed_trades"]), 1)
+
+    def test_new_paper_buys_are_blocked_by_default(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "false"}):
+            result = apply_paper_trade(buy, ledger)
+        self.assertIn("PAPER BUY BLOCKED", result)
+        self.assertEqual(ledger["cash_usdt"], 1000.0)
+        self.assertEqual(ledger["positions"], {})
 
     def test_paper_ledger_round_trip_preserves_positions_and_pnl(self):
         from agent import load_ledger, save_ledger
