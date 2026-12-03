@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-BASE_URL = "https://www.okx.com"
+BASE_URL = "https://openapi.okx.com"
 MAX_ORDER_QUOTE_USDT = Decimal("25")
 
 class DemoAPIError(RuntimeError):
