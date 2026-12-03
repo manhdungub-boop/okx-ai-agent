@@ -1,1 +1,40 @@
-# OKX AI Agent (isolated)\n\nStandalone private repository, unrelated to AI Thực Chiến. Demo-only project. No production trading, API keys, exchange permissions, or order execution.\n
+# OKX Spot Signal Agent — V1
+
+Private, isolated signal-only project. It reads public OKX Spot market data, calculates technical indicators, records paper-trading signals, and can send alerts to Telegram.
+
+## Safety boundaries
+- **No authenticated exchange client and no order-placement functionality.**
+- Public market-data endpoints only; no account access, deposits, withdrawals, or trading.
+- Paper signal journal only. Signals are informational, not investment advice.
+- No Cloudflare deployment or production changes are part of this branch.
+- Telegram credentials are environment variables and must never be committed.
+
+## Scope
+- Universe: all active OKX Spot instruments quoted in USDT.
+- To bound API usage, each scan ranks the full instrument universe by 24-hour quote volume and processes a rotating batch of the highest-liquidity eligible markets. This is a broad-universe scan, not a promise that every symbol is recalculated on every cycle.
+- Timeframe: 1H.
+- Indicators: EMA(20/50), RSI(14), MACD(12/26/9), ATR(14).
+- Signal labels: BUY / SELL / HOLD / NO_TRADE. SELL is an exit/watch signal only; it never submits an order.
+- Telegram is optional until `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are configured.
+
+## Run locally (Python 3.11+)
+```bash
+cp .env.example .env
+# Fill Telegram settings only if you want Telegram notifications.
+python agent.py --once
+python -m unittest -v
+```
+
+The program reads simple `.env` key/value entries without third-party packages. Do not commit your real `.env`.
+
+## Configuration
+- `BATCH_SIZE`: symbols analyzed per run (default 40).
+- `MIN_QUOTE_VOLUME_USDT`: minimum 24h quote volume (default 1000000).
+- `PAPER_INITIAL_USDT`: paper ledger reference balance (default 1000).
+- `PAPER_LEDGER_PATH`: local ledger path (default `data/paper_ledger.json`).
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: optional Telegram delivery.
+
+## Limitations / release gates
+This first increment is a research prototype, not a validated strategy. Before relying on signals, add historical backtesting with fees/slippage, out-of-sample evaluation, drawdown/expectancy/profit-factor reporting, and at least 30 paper-trading sessions. The current paper ledger records signals only; it does not simulate fills or place exchange orders.
+
+Public API availability, response schema, and rate limits can change. Handle failures conservatively and do not interpret missing data as a signal.
