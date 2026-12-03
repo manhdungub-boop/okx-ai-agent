@@ -88,6 +88,22 @@ class FundingAgentTests(unittest.TestCase):
         self.assertIsNone(candidate)
         self.assertEqual(reason, "invalid_bid_ask")
 
+    def test_excessive_mark_spot_basis_rejected(self):
+        args = fixtures()
+        candidate, reason = build_candidate(
+            *args, mark_price=100500.0, max_basis_bps=30.0,
+            fee_rate=0.00005, slippage_rate=0.00005,
+        )
+        self.assertIsNone(candidate)
+        self.assertEqual(reason, "basis_above_limit")
+
+    def test_low_24h_quote_volume_rejected(self):
+        args = list(fixtures())
+        args[4] = dict(args[4], volCcy24h="1")
+        candidate, reason = build_candidate(*args)
+        self.assertIsNone(candidate)
+        self.assertEqual(reason, "quote_volume_below_limit")
+
     def test_unmatched_spot_pair_rejected(self):
         args = list(fixtures())
         args[1] = {"instId": "ETH-USDT", "state": "live"}
