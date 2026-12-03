@@ -22,9 +22,9 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 
 Run locally:
 ```bash
-python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_report.json
+python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_BTC-USDT.json
 ```
-The default is 720 completed hourly candles (about 30 days). This is a single-symbol historical simulation, not a portfolio backtest. It does not include market impact, survivorship bias correction, spread variability, or tax. Results are sensitive to the selected period and are not evidence of future performance. Do not optimize parameters on the same period used for evaluation.
+The CI workflow evaluates BTC-USDT, ETH-USDT, and SOL-USDT independently over 720 completed hourly candles each (about 30 days per asset). These are separate single-symbol simulations, not a pooled portfolio. They do not include market impact, survivorship-bias correction, spread variability, or tax. Results are sensitive to the selected period and are not evidence of future performance. Do not optimize parameters on the same period used for evaluation.
 
 ## Run locally (Python 3.11+)
 ```bash
