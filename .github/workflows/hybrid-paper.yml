@@ -25,6 +25,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile hybrid module
-        run: python -m compileall -q hybrid_strategy.py test_hybrid_strategy.py
+        run: python -m compileall -q hybrid_strategy.py hybrid_paper_portfolio.py hybrid_paper_portfolio_runner.py test_hybrid_strategy.py test_hybrid_paper_portfolio.py test_hybrid_paper_portfolio_runner.py
       - name: Run focused hybrid tests
-        run: python -m unittest -v test_hybrid_strategy
+        run: python -m unittest -v test_hybrid_strategy test_hybrid_paper_portfolio test_hybrid_paper_portfolio_runner
