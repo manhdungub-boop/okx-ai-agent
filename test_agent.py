@@ -52,6 +52,51 @@ class IndicatorTests(unittest.TestCase):
         self.assertGreater(ledger["cash_usdt"], cash_after_buy)
         self.assertEqual(len(ledger["closed_trades"]), 1)
 
+    def test_paper_position_is_capped_by_atr_risk_and_position_limit(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 20.0, "test")
+        with patch.dict(os.environ, {
+            "PAPER_ALLOW_BUYS": "true",
+            "PAPER_RISK_PER_TRADE_PCT": "0.5",
+            "PAPER_ALLOCATION_PCT": "10",
+            "PAPER_MAX_POSITION_PCT": "10",
+            "PAPER_MAX_GROSS_EXPOSURE_PCT": "30",
+        }):
+            result = apply_paper_trade(buy, ledger)
+        self.assertTrue(result.startswith("PAPER BUY"))
+        position = ledger["positions"]["BTC-USDT"]
+        notional = position["quantity"] * position["entry_price"]
+        self.assertLessEqual(notional, 12.5 + 1e-6)
+        self.assertAlmostEqual(position["risk_budget_usdt"], 5.0)
+        self.assertAlmostEqual(position["stop_distance"], 40.0)
+
+    def test_paper_position_respects_gross_exposure_cap(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        with patch.dict(os.environ, {
+            "PAPER_ALLOW_BUYS": "true",
+            "PAPER_RISK_PER_TRADE_PCT": "2",
+            "PAPER_ALLOCATION_PCT": "10",
+            "PAPER_MAX_POSITION_PCT": "10",
+            "PAPER_MAX_GROSS_EXPOSURE_PCT": "15",
+        }):
+            for symbol in ("BTC-USDT", "ETH-USDT", "SOL-USDT"):
+                signal = Signal(symbol, "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 1.0, "test")
+                apply_paper_trade(signal, ledger)
+        gross = sum(p["quantity"] * p["entry_price"] for p in ledger["positions"].values())
+        self.assertLessEqual(gross, 150.0 + 1e-6)
+
+    def test_paper_buy_fails_closed_when_atr_is_invalid(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 0.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+            result = apply_paper_trade(buy, ledger)
+        self.assertIn("invalid price or ATR", result)
+        self.assertEqual(ledger["cash_usdt"], 1000.0)
+        self.assertEqual(ledger["positions"], {})
+
     def test_new_paper_buys_are_blocked_by_default(self):
         from agent import Signal, apply_paper_trade
         ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
