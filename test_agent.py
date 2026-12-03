@@ -87,6 +87,34 @@ class IndicatorTests(unittest.TestCase):
         gross = sum(p["quantity"] * p["entry_price"] for p in ledger["positions"].values())
         self.assertLessEqual(gross, 150.0 + 1e-6)
 
+    def test_paper_atr_stop_closes_position_without_sell_signal(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+            opened = apply_paper_trade(buy, ledger)
+        self.assertTrue(opened.startswith("PAPER BUY"))
+        position = ledger["positions"]["BTC-USDT"]
+        self.assertAlmostEqual(position["stop_price"], position["entry_price"] - 4.0)
+        cash_after_buy = ledger["cash_usdt"]
+        hold_below_stop = Signal("BTC-USDT", "HOLD", 90.0, 45.0, 99.0, 98.0, -0.1, 2.0, "test")
+        closed = apply_paper_trade(hold_below_stop, ledger)
+        self.assertTrue(closed.startswith("PAPER ATR STOP"))
+        self.assertNotIn("BTC-USDT", ledger["positions"])
+        self.assertGreater(ledger["cash_usdt"], cash_after_buy)
+        self.assertEqual(ledger["closed_trades"][-1]["exit_reason"], "ATR_INITIAL_STOP")
+        self.assertLess(ledger["closed_trades"][-1]["exit_price"], position["stop_price"])
+
+    def test_paper_buy_rejects_stop_distance_at_or_above_entry(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 60.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+            result = apply_paper_trade(buy, ledger)
+        self.assertIn("ATR stop distance is invalid", result)
+        self.assertEqual(ledger["positions"], {})
+        self.assertEqual(ledger["cash_usdt"], 1000.0)
+
     def test_paper_buy_fails_closed_when_atr_is_invalid(self):
         from agent import Signal, apply_paper_trade
         ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
