@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any, Callable
-from agent import fetch_candles, get_spot_universe, okx_get
+from agent import DEFAULT_EXCLUDED_BASES, fetch_candles, get_spot_universe, okx_get
 from hybrid_regime_router import HybridDecision, route_hybrid_signal
 
 def _active_usdt_swaps() -> set[str]:
@@ -32,14 +32,22 @@ def scan_markets(
         raise ValueError("max_markets must be between 1 and 100")
     results: list[dict[str, Any]] = []
     failures: list[dict[str, str]] = []
+    excluded: list[dict[str, str]] = []
     for market in universe[:max_markets]:
         inst_id = str(market.get("instId", ""))
         if not inst_id.endswith("-USDT") or not inst_id:
             failures.append({"instId": inst_id, "error": "UNSUPPORTED_SPOT_INSTRUMENT"})
             continue
+        base_asset = inst_id.split("-", 1)[0].upper()
+        if base_asset in DEFAULT_EXCLUDED_BASES:
+            excluded.append({"instId": inst_id, "reason": "STABLECOIN_BASE_ASSET"})
+            continue
         try:
             spot_candles = candle_fetcher(inst_id, 120)
             decision = route_hybrid_signal(inst_id, spot_candles)
+            if decision.side == "EXIT_LONG":
+                decision = replace(decision, action="NO_TRADE", side="FLAT",
+                                   reason="Exit candidate suppressed: scanner has no verified paper-position state")
             funding_rate = None
             swap_id = inst_id + "-SWAP"
             if decision.action == "FUTURES_SHORT_PAPER":
@@ -66,15 +74,17 @@ def scan_markets(
             item = asdict(decision)
             item.update({"spot_inst_id": inst_id, "swap_inst_id": swap_id if decision.side == "SHORT" else None,
                          "spot_quote_volume_24h_usdt": market.get("quote_volume"),
-                         "current_funding_rate": funding_rate, "source": "OKX public market data",
+                         "current_funding_rate": funding_rate,
+                         "short_funding_cost_warning": bool(decision.side == "SHORT" and funding_rate is not None and funding_rate < 0),
+                         "source": "OKX public market data",
                          "execution_enabled": False})
             results.append(item)
         except Exception as exc:
             failures.append({"instId": inst_id, "error": f"{type(exc).__name__}: {exc}"})
     return {
         "mode": "PAPER_SIGNAL_ONLY", "markets_requested": min(len(universe), max_markets),
-        "markets_evaluated": len(results), "market_data_failures": failures,
-        "signals": results, "orders_submitted": 0, "execution_enabled": False,
+        "markets_evaluated": len(results), "markets_excluded": excluded,
+        "market_data_failures": failures, "signals": results, "orders_submitted": 0, "execution_enabled": False,
         "account_api_used": False, "withdrawals_enabled": False,
     }
 
