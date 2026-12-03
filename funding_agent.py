@@ -124,6 +124,14 @@ def build_candidate(
         return None, "funding_not_positive"
     if spot_bid <= 0 or swap_bid <= 0 or spot_ask < spot_bid or swap_ask < swap_bid:
         return None, "invalid_bid_ask"
+    spot_volume = _finite(spot_ticker.get("volCcy24h"))
+    swap_volume = _finite(swap_ticker.get("volCcy24h"))
+    if spot_volume is None or swap_volume is None:
+        return None, "missing_24h_volume"
+    spot_quote_volume = spot_volume * ((spot_bid + spot_ask) / 2.0)
+    swap_quote_volume = swap_volume * mark
+    if min(spot_quote_volume, swap_quote_volume) < min_quote_volume_usdt:
+        return None, "quote_volume_below_limit"
 
     next_funding = funding.get("nextFundingTime")
     funding_time = funding.get("fundingTime")
@@ -138,6 +146,10 @@ def build_candidate(
     if next_ms <= now_ms:
         return None, "stale_funding_timestamp"
 
+    spot_mid = (spot_bid + spot_ask) / 2.0
+    basis_bps = (mark - spot_mid) / spot_mid * 10_000.0
+    if abs(basis_bps) > max_basis_bps:
+        return None, "basis_above_limit"
     spot_spread = spread_bps(spot_bid, spot_ask)
     swap_spread = spread_bps(swap_bid, swap_ask)
     if max(spot_spread, swap_spread) > max_spread_bps:
@@ -167,6 +179,9 @@ def build_candidate(
         "fundingIntervalHours": interval,
         "nextFundingTime": next_funding,
         "swapMarkReference": mark,
+        "markSpotBasisBps": basis_bps,
+        "spotQuoteVolume24hUSDT": spot_quote_volume,
+        "swapQuoteVolume24hUSDT": swap_quote_volume,
         "spotBid": spot_bid,
         "spotAsk": spot_ask,
         "swapBid": swap_bid,
@@ -205,6 +220,9 @@ def scan() -> dict[str, Any]:
     max_spread = float(os.getenv("MAX_SPREAD_BPS", "15"))
     min_net = float(os.getenv("MIN_NET_FUNDING_BPS", "2"))
     basis_buffer = float(os.getenv("BASIS_RISK_BUFFER_BPS", "5"))
+    max_basis = float(os.getenv("MAX_ABS_BASIS_BPS", "30"))
+    min_volume = float(os.getenv("MIN_QUOTE_VOLUME_USDT", "1000000"))
+    mark_prices = {x.get("instId"): x.get("markPx") for x in okx_get("/api/v5/public/mark-price", {"instType": "SWAP"})}
 
     for swap in swaps:
         inst_id = swap.get("instId", "")
@@ -223,7 +241,8 @@ def scan() -> dict[str, Any]:
                 spot_tickers.get(spot.get("instId"), {}),
                 fee_rate=fee, slippage_rate=slippage,
                 max_spread_bps=max_spread, min_net_funding_bps=min_net,
-                basis_buffer_bps=basis_buffer,
+                basis_buffer_bps=basis_buffer, max_basis_bps=max_basis,
+                min_quote_volume_usdt=min_volume, mark_price=_finite(mark_prices.get(inst_id)),
             )
             if result:
                 candidates.append(result)
