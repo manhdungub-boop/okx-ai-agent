@@ -237,7 +237,8 @@ def main() -> int:
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({
         "instrument": report["instrument"],
-        "completed_candles": report["completed_candles"],
+        "raw_completed_candles": report["raw_completed_candles"],
+        "evaluated_candles": report["evaluated_candles_in_funding_overlap"],
         "net_pnl_usdt": report["backtest"]["net_pnl_usdt"],
         "net_return_pct": report["backtest"]["net_return_pct"],
         "trade_count": report["backtest"]["trade_count"],
