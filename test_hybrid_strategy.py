@@ -1,3 +1,4 @@
+import math
 import unittest
 
 from hybrid_strategy import evaluate_hybrid_signal
@@ -7,11 +8,17 @@ def candles_for_trend(direction: int, count: int = 240):
     rows = []
     price = 100.0
     for i in range(count):
-        oscillation = 0.004 if i % 2 == 0 else -0.004
-        price *= 1.0 + direction * 0.002 + oscillation
+        trend = 0.0007 if direction > 0 else -0.0003
+        change = trend + 0.006 * math.sin(i * 2 * math.pi / 12)
+        if i >= count - 4:
+            change += direction * 0.003
+        previous = price
+        price *= 1.0 + change
         rows.append({
-            "open": price * 0.999, "high": price * 1.002,
-            "low": price * 0.998, "close": price,
+            "open": previous,
+            "high": max(previous, price) * 1.002,
+            "low": min(previous, price) * 0.998,
+            "close": price,
             "volume": 2000.0 if i == count - 1 else 1000.0,
         })
     return rows
