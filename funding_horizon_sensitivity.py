@@ -17,6 +17,7 @@ from funding_carry import (
 from funding_universe import discover_funding_universe
 
 DEFAULT_HORIZONS_HOURS = (24.0, 72.0, 168.0)
+DEFAULT_BASIS_STRESS_BPS = 25.0
 
 
 def evaluate_horizons(
@@ -26,9 +27,17 @@ def evaluate_horizons(
     horizons_hours: tuple[float, ...] = DEFAULT_HORIZONS_HOURS,
     fee_rate_per_fill: float = 0.001,
     slippage_per_fill: float = 0.0005,
+    basis_stress_bps: float = DEFAULT_BASIS_STRESS_BPS,
     now_ms: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Compare funding carry at fixed horizons using the live settlement schedule."""
+    """Compare funding carry after fees, slippage and a fixed basis stress."""
+    if (
+        isinstance(basis_stress_bps, bool)
+        or not isinstance(basis_stress_bps, (int, float))
+        or not math.isfinite(basis_stress_bps)
+        or basis_stress_bps < 0
+    ):
+        raise ValueError("basis_stress_bps must be a finite non-negative number")
     if not isinstance(horizons_hours, (tuple, list)) or not horizons_hours:
         raise ValueError("horizons_hours must be a non-empty tuple or list")
     seen: set[float] = set()
@@ -52,6 +61,15 @@ def evaluate_horizons(
             holding_hours=horizon,
             now_ms=now_ms,
         )
+        net_after_costs = result["projected_net_after_estimated_cost_pct"]
+        basis_stress_pct = float(basis_stress_bps) / 100.0
+        stress_adjusted_net = net_after_costs - basis_stress_pct
+        status = (
+            "PAPER_WATCH_CANDIDATE"
+            if result["status"] == "PAPER_WATCH_CANDIDATE"
+            and stress_adjusted_net > 0
+            else "NO_TRADE"
+        )
         results.append(
             {
                 "holding_horizon_hours": horizon,
@@ -68,11 +86,14 @@ def evaluate_horizons(
                 "round_trip_cost_pct": result["assumptions"][
                     "round_trip_two_leg_cost_pct"
                 ],
-                "projected_net_after_estimated_cost_pct": result[
-                    "projected_net_after_estimated_cost_pct"
-                ],
+                "projected_net_after_estimated_cost_pct": net_after_costs,
+                "basis_stress_bps": float(basis_stress_bps),
+                "stress_adjusted_net_pct": stress_adjusted_net,
                 "funding_checks": result["checks"],
-                "status": result["status"],
+                "checks": {
+                    "positive_after_fees_slippage_and_basis_stress": stress_adjusted_net > 0,
+                },
+                "status": status,
                 "execution_enabled": False,
             }
         )
@@ -103,8 +124,8 @@ def build_report(
         "source": "OKX public funding endpoints only",
         "method": (
             "Historical median funding scenario multiplied by future settlements "
-            "counted from live funding schedule; one-time entry/exit costs charged "
-            "once per horizon"
+            "counted from live funding schedule; one-time entry/exit fees and "
+            "slippage charged once per horizon, then fixed 25 bps basis stress applied"
         ),
         "instruments": list(instruments),
         "horizons_hours": list(horizons_hours),
@@ -114,7 +135,8 @@ def build_report(
         "limitations": [
             "Historical median is a scenario input, not a forecast or guaranteed funding rate.",
             "Funding can reverse before any future settlement.",
-            "This sensitivity excludes changing basis, market impact, margin, liquidation, taxes, borrow costs and opportunity cost.",
+            "Fixed basis stress is a scenario, not a model of time-varying spot-swap basis.",
+            "This sensitivity excludes market impact, margin, liquidation, taxes, borrow costs and opportunity cost.",
             "No account endpoints, credentials, order placement, leverage, transfers or withdrawals are used.",
         ],
     }

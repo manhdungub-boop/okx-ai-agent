@@ -33,14 +33,26 @@ class HorizonSensitivityTests(unittest.TestCase):
         )
         self.assertTrue(all(row["execution_enabled"] is False for row in rows))
 
-    def test_one_time_cost_is_constant_across_horizons(self):
+    def test_one_time_cost_and_basis_stress_are_constant(self):
         rows = evaluate_horizons(
             "BTC-USDT-SWAP", self.current, self.history, now_ms=self.now_ms
         )
         self.assertEqual(len({row["round_trip_cost_pct"] for row in rows}), 1)
+        self.assertEqual(len({row["basis_stress_bps"] for row in rows}), 1)
+        self.assertTrue(
+            all(
+                abs(
+                    row["projected_net_after_estimated_cost_pct"]
+                    - row["stress_adjusted_net_pct"]
+                    - 0.25
+                )
+                < 1e-12
+                for row in rows
+            )
+        )
         self.assertGreater(
-            rows[2]["projected_net_after_estimated_cost_pct"],
-            rows[0]["projected_net_after_estimated_cost_pct"],
+            rows[2]["stress_adjusted_net_pct"],
+            rows[0]["stress_adjusted_net_pct"],
         )
 
     def test_invalid_or_duplicate_horizons_rejected(self):
@@ -65,6 +77,22 @@ class HorizonSensitivityTests(unittest.TestCase):
         self.assertTrue(all(row["status"] == "NO_TRADE" for row in rows))
         self.assertEqual(
             [row["projected_settlements"] for row in rows], [0, 0, 0]
+        )
+
+    def test_basis_stress_blocks_marginal_candidate(self):
+        rows = evaluate_horizons(
+            "BTC-USDT-SWAP",
+            self.current,
+            self.history,
+            horizons_hours=(24,),
+            fee_rate_per_fill=0.00001,
+            slippage_per_fill=0.00001,
+            basis_stress_bps=25,
+            now_ms=self.now_ms,
+        )
+        self.assertEqual(rows[0]["status"], "NO_TRADE")
+        self.assertFalse(
+            rows[0]["checks"]["positive_after_fees_slippage_and_basis_stress"]
         )
 
 
