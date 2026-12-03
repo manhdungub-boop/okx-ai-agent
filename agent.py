@@ -222,7 +222,9 @@ def run_once() -> int:
 
 def main() -> int:
     load_dotenv()
-    argparse.ArgumentParser(description="OKX Spot signal-only / paper journal").parse_args()
+    parser = argparse.ArgumentParser(description="OKX Spot signal-only / paper journal")
+    parser.add_argument("--once", action="store_true", help="run one scan cycle (default)")
+    parser.parse_args()
     return run_once()
 
 if __name__ == "__main__":
