@@ -1,0 +1,44 @@
+name: Hybrid Spot Futures public-market evaluation (paper only)
+
+on:
+  push:
+    branches:
+      - "feature/spot-signal-paper-telegram-v1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-hybrid-market-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  market-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile market evaluator
+        run: python -m compileall -q hybrid_strategy.py hybrid_backtest.py hybrid_market_backtest.py test_hybrid_strategy.py test_hybrid_backtest.py test_hybrid_market_backtest.py
+      - name: Run focused tests
+        run: python -m unittest -v test_hybrid_strategy test_hybrid_backtest test_hybrid_market_backtest
+      - name: Evaluate BTC-USDT public 4H history
+        run: python hybrid_market_backtest.py --instrument BTC-USDT --bar 4H --limit 900 --output data/hybrid_btc_4h.json
+      - name: Evaluate ETH-USDT public 4H history
+        run: python hybrid_market_backtest.py --instrument ETH-USDT --bar 4H --limit 900 --output data/hybrid_eth_4h.json
+      - name: Evaluate SOL-USDT public 4H history
+        run: python hybrid_market_backtest.py --instrument SOL-USDT --bar 4H --limit 900 --output data/hybrid_sol_4h.json
+      - name: Save public-market backtest reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: okx-hybrid-public-market-backtests
+          path: data/hybrid_*_4h.json
+          if-no-files-found: warn
+          retention-days: 7
