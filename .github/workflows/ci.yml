@@ -96,15 +96,15 @@ jobs:
       - name: Momentum candidate evaluation SOL (90 days, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         run: python strategy_experiment.py --inst-id SOL-USDT --candles 2220 --output data/momentum_SOL-USDT.json
-      - name: Multi-strategy evaluation BTC (90 days, research only)
+      - name: Multi-strategy evaluation BTC (approximately one year, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python multi_strategy_experiment.py --inst-id BTC-USDT --candles 2220 --output data/multistrategy_BTC-USDT.json
-      - name: Multi-strategy evaluation ETH (90 days, research only)
+        run: python multi_strategy_experiment.py --inst-id BTC-USDT --candles 8760 --output data/multistrategy_BTC-USDT.json
+      - name: Multi-strategy evaluation ETH (approximately one year, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python multi_strategy_experiment.py --inst-id ETH-USDT --candles 2220 --output data/multistrategy_ETH-USDT.json
-      - name: Multi-strategy evaluation SOL (90 days, research only)
+        run: python multi_strategy_experiment.py --inst-id ETH-USDT --candles 8760 --output data/multistrategy_ETH-USDT.json
+      - name: Multi-strategy evaluation SOL (approximately one year, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python multi_strategy_experiment.py --inst-id SOL-USDT --candles 2220 --output data/multistrategy_SOL-USDT.json
+        run: python multi_strategy_experiment.py --inst-id SOL-USDT --candles 8760 --output data/multistrategy_SOL-USDT.json
       - name: Funding carry monitor (public data, research only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         run: python funding_carry.py --output data/funding_carry.json
