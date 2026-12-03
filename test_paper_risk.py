@@ -4,7 +4,8 @@ from paper_risk import update_paper_risk_state
 
 class PaperRiskTests(unittest.TestCase):
     def test_daily_loss_halts_new_entries(self):
-        ledger={"cash_usdt":980.0,"positions":{"BTC-USDT":{"quantity":0.2}}}
+        ledger={"cash_usdt":800.0,"positions":{"BTC-USDT":{"quantity":2.0}}}
+        update_paper_risk_state(ledger,{"BTC-USDT":100.0},max_daily_loss_pct=2,max_drawdown_pct=20,now=datetime(2026,12,3,8,tzinfo=timezone.utc))
         state=update_paper_risk_state(ledger,{"BTC-USDT":90.0},max_daily_loss_pct=2,max_drawdown_pct=20,now=datetime(2026,12,3,12,tzinfo=timezone.utc))
         self.assertFalse(state["entries_allowed"])
         self.assertTrue(state["daily_loss_halt"])
