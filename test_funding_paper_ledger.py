@@ -239,5 +239,53 @@ class FundingPaperLedgerTests(unittest.TestCase):
                 load_state(path)
 
 
+    def test_load_rejects_funding_amount_changed_with_reconciled_total(self):
+        state = opened_state()
+        apply_funding_event(
+            state, "paper-001", funding_rate=0.001,
+            funding_time="2026-12-03T08:00:00+00:00", mark_price=100000,
+        )
+        position = state["positions"]["paper-001"]
+        position["fundingEvents"][0]["amountUSDT"] = 0.2
+        position["fundingReceivedUSDT"] = 0.2
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
+
+    def test_load_rejects_settlement_after_closed_at(self):
+        state = opened_state()
+        apply_funding_event(
+            state, "paper-001", funding_rate=0.001,
+            funding_time="2026-12-03T08:00:00+00:00", mark_price=100000,
+        )
+        close_position(
+            state, "paper-001", spot_exit_bid=100100,
+            swap_exit_ask=99900, closed_at="2026-12-03T08:30:00+00:00",
+        )
+        state["positions"]["paper-001"]["closedAt"] = "2026-12-03T07:00:00+00:00"
+        state["closedTrades"][0]["closedAt"] = "2026-12-03T07:00:00+00:00"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
+
+    def test_load_rejects_pnl_changed_in_both_position_and_trade(self):
+        state = opened_state()
+        close_position(
+            state, "paper-001", spot_exit_bid=100100,
+            swap_exit_ask=99900, closed_at="2026-12-03T01:00:00+00:00",
+        )
+        state["positions"]["paper-001"]["netPnlUSDT"] += 1.0
+        state["closedTrades"][0]["netPnlUSDT"] += 1.0
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            with self.assertRaises(LedgerError):
+                load_state(path)
+
+
 if __name__ == "__main__":
     unittest.main()
