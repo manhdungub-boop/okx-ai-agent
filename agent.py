@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from paper_sessions import paper_session_gate, record_completed_session
+
 BASE_URL = "https://www.okx.com"
 
 class MarketDataError(RuntimeError):
@@ -226,18 +228,40 @@ def run_once() -> int:
     ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
     alerts = []
+    completed_markets = 0
+    failed_markets = 0
+    signals_recorded = 0
     for market in batch:
         try: s = analyze(market["instId"],fetch_candles(market["instId"]))
         except (MarketDataError,ValueError,IndexError) as exc:
+            failed_markets += 1
             print(f"Skipped {market['instId']}: {exc}"); continue
+        completed_markets += 1
         if s is None: continue
+        signals_recorded += 1
         record_signal(s,ledger)
         paper_result = apply_paper_trade(s, ledger)
         if paper_result: print(paper_result)
         if s.action in ("BUY","SELL","NO_TRADE"): alerts.append(s)
         print(f"{s.inst_id}: {s.action} | price={s.price:g} | RSI={s.rsi:.1f} | {s.reason}")
         time.sleep(0.12)
+    recorded_today = record_completed_session(
+        ledger,
+        universe_size=len(universe),
+        expected_markets=len(batch),
+        scanned_markets=completed_markets,
+        failed_markets=failed_markets,
+        signal_count=signals_recorded,
+    )
     save_ledger(ledger_path,ledger)
+    session_gate = paper_session_gate(ledger)
+    print(
+        f"Paper sessions: {session_gate['completed_sessions']}/"
+        f"{session_gate['required_sessions']} distinct UTC days "
+        f"({session_gate['remaining_sessions']} remaining); "
+        f"new_session_recorded={recorded_today}; "
+        f"paper_gate_ready={session_gate['ready']}"
+    )
     if alerts:
         lines = ["OKX SPOT SIGNALS — 1H (PAPER ONLY)"]
         lines += [f"{s.action} {s.inst_id} | ref={s.price:g} | RSI={s.rsi:.1f} | ATR={s.atr:.6g}\n{s.reason}" for s in alerts[:20]]
