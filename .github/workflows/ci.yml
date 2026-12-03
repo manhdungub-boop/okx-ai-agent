@@ -19,7 +19,7 @@ concurrency:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -69,23 +69,29 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python agent.py --once
-      - name: Historical backtest (public data, paper only)
+      - name: Historical backtest BTC (public data, paper only)
         if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
-        run: python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_report.json
+        run: python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_BTC-USDT.json
+      - name: Historical backtest ETH (public data, paper only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python backtest.py --inst-id ETH-USDT --candles 720 --output data/backtest_ETH-USDT.json
+      - name: Historical backtest SOL (public data, paper only)
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        run: python backtest.py --inst-id SOL-USDT --candles 720 --output data/backtest_SOL-USDT.json
       - name: Save paper state
         if: success() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/cache/save@v4
         with:
           path: data
           key: okx-paper-state-${{ github.ref_name }}-${{ github.run_id }}
-      - name: Save paper journal and backtest report
+      - name: Save paper journal and multi-asset backtests
         if: always() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/upload-artifact@v4
         with:
-          name: okx-paper-journal-and-backtest
+          name: okx-paper-journal-and-backtests
           path: |
             data/paper_ledger.json
             data/scan_state.json
-            data/backtest_report.json
+            data/backtest_*.json
           if-no-files-found: ignore
           retention-days: 7
