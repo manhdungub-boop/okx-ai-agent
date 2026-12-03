@@ -107,6 +107,62 @@ class IndicatorTests(unittest.TestCase):
         self.assertEqual(ledger["closed_trades"][-1]["exit_reason"], "ATR_INITIAL_STOP")
         self.assertLess(ledger["closed_trades"][-1]["exit_price"], position["stop_price"])
 
+    def test_atr_trailing_stop_never_loosens(self):
+        from agent import update_atr_trailing_stop
+        position = {"entry_price": 100.0, "atr_at_entry": 2.0, "stop_price": 108.0}
+        self.assertFalse(update_atr_trailing_stop(position, 110.0, 10.0))
+        self.assertEqual(position["stop_price"], 108.0)
+
+    def test_atr_trailing_stop_waits_for_one_entry_atr_favorable_move(self):
+        from agent import update_atr_trailing_stop
+        position = {"entry_price": 100.0, "atr_at_entry": 2.0, "stop_price": 96.0}
+        self.assertFalse(update_atr_trailing_stop(position, 101.99, 1.0))
+        self.assertEqual(position["stop_price"], 96.0)
+        self.assertTrue(update_atr_trailing_stop(position, 103.0, 1.0))
+        self.assertAlmostEqual(position["stop_price"], 100.5)
+
+    def test_trailing_stop_raised_on_close_only_triggers_next_candle(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+            self.assertTrue(apply_paper_trade(buy, ledger).startswith("PAPER BUY"))
+        position = ledger["positions"]["BTC-USDT"]
+        favorable_close = Signal("BTC-USDT", "HOLD", 103.0, 60.0, 102.0, 99.0, 0.3, 1.0, "test")
+        self.assertIsNone(apply_paper_trade(favorable_close, ledger))
+        self.assertIn("BTC-USDT", ledger["positions"])
+        self.assertAlmostEqual(position["stop_price"], 100.5)
+        next_candle = Signal("BTC-USDT", "HOLD", 100.0, 50.0, 101.0, 99.0, 0.0, 1.0, "test")
+        self.assertTrue(apply_paper_trade(next_candle, ledger).startswith("PAPER ATR STOP"))
+        self.assertEqual(ledger["closed_trades"][-1]["exit_reason"], "ATR_INITIAL_STOP")
+
+    def test_trailing_stop_invalid_atr_does_not_mutate_position(self):
+        from agent import update_atr_trailing_stop
+        position = {"entry_price": 100.0, "atr_at_entry": 2.0, "stop_price": 96.0}
+        before = dict(position)
+        self.assertFalse(update_atr_trailing_stop(position, 110.0, float("nan")))
+        self.assertEqual(position, before)
+        self.assertFalse(update_atr_trailing_stop(position, 110.0, 0.0))
+        self.assertEqual(position, before)
+
+    def test_legacy_position_without_atr_metadata_is_unchanged(self):
+        from agent import update_atr_trailing_stop
+        position = {"entry_price": 100.0, "stop_price": 95.0, "quantity": 1.0}
+        before = dict(position)
+        self.assertFalse(update_atr_trailing_stop(position, 120.0, 1.0))
+        self.assertEqual(position, before)
+
+    def test_gap_through_initial_stop_exits_at_worse_observed_price(self):
+        from agent import Signal, apply_paper_trade
+        ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
+        buy = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        with patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+            apply_paper_trade(buy, ledger)
+        stop = ledger["positions"]["BTC-USDT"]["stop_price"]
+        gap = Signal("BTC-USDT", "HOLD", 80.0, 40.0, 95.0, 98.0, -0.2, 2.0, "gap")
+        apply_paper_trade(gap, ledger)
+        self.assertLess(ledger["closed_trades"][-1]["exit_price"], stop)
+
     def test_paper_buy_rejects_stop_distance_at_or_above_entry(self):
         from agent import Signal, apply_paper_trade
         ledger = {"cash_usdt": 1000.0, "positions": {}, "signals": [], "closed_trades": []}
