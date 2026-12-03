@@ -183,6 +183,23 @@ class FundingPaperLedgerTests(unittest.TestCase):
         self.assertEqual(state["positions"]["paper-001"]["status"], "OPEN")
 
 
+    def test_load_accepts_reconciled_closed_trade_and_funding(self):
+        state = opened_state()
+        apply_funding_event(
+            state, "paper-001", funding_rate=0.001,
+            funding_time="2026-12-03T08:00:00+00:00", mark_price=100000,
+        )
+        close_position(
+            state, "paper-001", spot_exit_bid=100100,
+            swap_exit_ask=99900, closed_at="2026-12-03T09:00:00+00:00",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.json"
+            save_state_atomic(state, path)
+            loaded = load_state(path)
+            self.assertEqual(loaded["positions"]["paper-001"]["status"], "CLOSED")
+            self.assertEqual(len(loaded["closedTrades"]), 1)
+
     def test_load_rejects_invalid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ledger.json"
