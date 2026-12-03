@@ -27,7 +27,7 @@ jobs:
         run: python -m compileall -q demo_execution.py test_demo_execution.py
       - name: Unit tests
         run: python -m unittest -v test_demo_execution
-      - name: Validate OKX Demo credentials and USDT balance (read-only)
+      - name: Probe OKX Demo regional endpoints (read-only)
         env:
           OKX_DEMO_API_KEY: \${{ secrets.OKX_DEMO_API_KEY }}
           OKX_DEMO_SECRET_KEY: \${{ secrets.OKX_DEMO_SECRET_KEY }}
@@ -38,4 +38,4 @@ jobs:
             echo "Read-only Demo API check skipped: add all three OKX_DEMO_* repository secrets."
             exit 0
           fi
-          python demo_execution.py --check
+          python probe_demo_region.py
