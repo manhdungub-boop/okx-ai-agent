@@ -348,10 +348,18 @@ def run_once() -> int:
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
     # Mark open virtual positions from the latest public ticker snapshot.
     mark_prices = {item["instId"]: item["last"] for item in universe}
+    paper_fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
+    paper_slippage_rate = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
+    if (not math.isfinite(paper_fee_rate) or not math.isfinite(paper_slippage_rate)
+            or paper_fee_rate < 0 or paper_slippage_rate < 0
+            or paper_fee_rate >= 1 or paper_slippage_rate >= 1):
+        raise ValueError("paper fee and slippage rates must be finite values in [0, 1)")
+    estimated_exit_cost_rate = 1.0 - (1.0 - paper_slippage_rate) * (1.0 - paper_fee_rate)
     risk_state = update_paper_risk_state(
         ledger, mark_prices,
         max_daily_loss_pct=float(os.getenv("PAPER_MAX_DAILY_LOSS_PCT", "2")),
         max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "10")),
+        estimated_exit_cost_rate=estimated_exit_cost_rate,
     )
     print(
         f"Paper risk: equity={risk_state['last_equity']:.4f} USDT | "
