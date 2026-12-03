@@ -1,0 +1,39 @@
+name: Separate Spot and Futures research validation
+
+on:
+  push:
+    branches:
+      - "research/separate-spot-futures-validation-20261204"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: separated-market-research-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  separated-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile research modules
+        run: python -m py_compile hybrid_backtest.py hybrid_market_backtest.py hybrid_separated_market_backtest.py test_separate_hybrid_backtest.py
+      - name: Run focused unit tests
+        run: python -m unittest -v test_hybrid_backtest test_separate_hybrid_backtest
+      - name: Separate Spot and Futures public-data evaluation
+        run: python hybrid_separated_market_backtest.py --instruments BTC-USDT,ETH-USDT,SOL-USDT --bar 4H --candles 900 --output data/separated_spot_futures_report.json
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: separated-spot-futures-research-report
+          path: data/separated_spot_futures_report.json
+          if-no-files-found: error
+          retention-days: 7
