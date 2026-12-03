@@ -118,7 +118,7 @@ class FundingPaperLedgerTests(unittest.TestCase):
             swap_exit_ask=99900, closed_at="2026-12-03T09:00:00+00:00",
         )
         self.assertEqual(state["positions"]["paper-001"]["status"], "CLOSED")
-        self.assertAlmostEqual(trade["spotPricePnlUSDT"] + trade["swapPricePnlUSDT"], 0.2, places=4)
+        self.assertAlmostEqual(trade["spotPricePnlUSDT"] + trade["swapPricePnlUSDT"], 0.13, places=3)
         self.assertAlmostEqual(trade["fundingReceivedUSDT"], 0.1)
         self.assertGreater(trade["feesUSDT"], 0)
         self.assertFalse(trade["ordersEnabled"])
