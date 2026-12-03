@@ -63,6 +63,24 @@ def _settle_trade(
     }
 
 
+def _historical_short_funding_pnl(
+    entry_timestamp: int,
+    exit_timestamp: int,
+    entry_notional: float,
+    funding_events: list[dict[str, Any]],
+) -> float:
+    """Positive funding benefits a short; include only settlements while position is open."""
+    if exit_timestamp < entry_timestamp or entry_notional < 0:
+        raise ValueError("invalid funding interval or notional")
+    rate_sum = 0.0
+    for event in funding_events:
+        timestamp = int(event["timestamp"])
+        rate = _finite(event["rate"], "funding event rate")
+        if entry_timestamp < timestamp <= exit_timestamp:
+            rate_sum += rate
+    return rate_sum * entry_notional
+
+
 def run_backtest(
     candles: list[dict[str, Any]],
     initial_equity_usdt: float = 1000.0,
@@ -146,13 +164,9 @@ def run_backtest(
                 exit_ts = int(candles[exit_index]["timestamp"])
             except (KeyError, TypeError, ValueError):
                 raise ValueError("timestamp is required on every candle when funding_events are supplied") from None
-            event_rate_sum = 0.0
-            for event in funding_events:
-                event_ts = int(event["timestamp"])
-                event_rate = _finite(event["rate"], "funding event rate")
-                if entry_ts < event_ts <= exit_ts:
-                    event_rate_sum += event_rate
-            event_funding = event_rate_sum * settled["effective_entry"] * quantity
+            event_funding = _historical_short_funding_pnl(
+                entry_ts, exit_ts, settled["effective_entry"] * quantity, funding_events
+            )
             settled["funding_pnl_usdt"] = event_funding
             settled["net_pnl_usdt"] = settled["gross_pnl_usdt"] - settled["fees_usdt"] + event_funding
         equity_before = equity
