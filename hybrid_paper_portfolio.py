@@ -136,10 +136,18 @@ def run_paper_portfolio(
         day_key = dt.strftime("%Y-%m-%d")
         iso = dt.isocalendar()
         week_key = f"{iso.year}-W{iso.week:02d}"
+        # At a UTC boundary, anchor risk to the previous completed candle's
+        # close-marked portfolio equity, not cash alone. This prevents an
+        # existing unrealized PnL from being incorrectly charged to the new day/week.
+        boundary_equity = equity
+        if i > 0 and positions:
+            boundary_equity, _ = _marked_equity(
+                equity, positions, candles_by_instrument, i-1, slippage, fee_rate, adverse=False
+            )
         if day_key != active_day:
-            active_day, day_anchor, blocked_day = day_key, equity, False
+            active_day, day_anchor, blocked_day = day_key, boundary_equity, False
         if week_key != active_week:
-            active_week, week_anchor, blocked_week = week_key, equity, False
+            active_week, week_anchor, blocked_week = week_key, boundary_equity, False
         if equity <= day_anchor * (1 - DAILY_LOSS_STOP):
             blocked_day = True
         if equity <= week_anchor * (1 - WEEKLY_LOSS_STOP):
