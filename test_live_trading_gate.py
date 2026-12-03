@@ -32,6 +32,16 @@ class LiveGateTests(unittest.TestCase):
     def test_withdrawals_must_stay_disabled(self):
         r=runtime_ok(); r["withdrawals_enabled"]=True
         self.assertIn("WITHDRAWALS_MUST_REMAIN_DISABLED", evaluate_live_gate(evidence_ok(), r)["failures"])
+    def test_missing_strategy_rejected(self):
+        e=evidence_ok(); del e["trades_per_strategy"]["MEAN_REVERSION"]
+        r=evaluate_live_gate(e, runtime_ok())
+        self.assertFalse(r["authorized"])
+        self.assertIn("STRATEGY_SET_MISMATCH", r["failures"])
+    def test_unexpected_strategy_rejected(self):
+        e=evidence_ok(); e["trades_per_strategy"]["UNKNOWN_STRATEGY"]=30
+        r=evaluate_live_gate(e, runtime_ok())
+        self.assertFalse(r["authorized"])
+        self.assertIn("STRATEGY_SET_MISMATCH", r["failures"])
     def test_each_strategy_needs_minimum_trades(self):
         e=evidence_ok(); e["trades_per_strategy"]["MEAN_REVERSION"]=29
         self.assertFalse(evaluate_live_gate(e, runtime_ok())["authorized"])
