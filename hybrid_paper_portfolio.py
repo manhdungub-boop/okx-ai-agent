@@ -70,6 +70,28 @@ def _validate_funding_events(events_by_instrument: Any, instruments: set[str]) -
         validated[inst] = sorted(clean, key=lambda event: event["timestamp"])
     return validated
 
+def _marked_equity(equity: float, positions: dict[str, dict[str, Any]], candles: dict[str, list[dict[str, Any]]], index: int, slippage: float, fee_rate: float, adverse: bool = False) -> tuple[float, float]:
+    """Return equity including open-position PnL and its unrealized component.
+
+    Entry fees and settled funding are already reflected in cash equity. The
+    estimated exit fee is deducted here to avoid overstating liquidation value.
+    """
+    unrealized = 0.0
+    for inst, pos in positions.items():
+        if pos["entry_timestamp"] > int(candles[inst][index]["timestamp"]):
+            continue
+        row = candles[inst][index]
+        if adverse:
+            mark = float(row["low"]) if pos["side"] == "LONG" else float(row["high"])
+        else:
+            mark = float(row["close"])
+        liquidation_fill = mark * (1 - slippage if pos["side"] == "LONG" else 1 + slippage)
+        gross = ((liquidation_fill - pos["entry_fill"]) if pos["side"] == "LONG"
+                 else (pos["entry_fill"] - liquidation_fill)) * pos["quantity"]
+        estimated_exit_fee = abs(liquidation_fill * pos["quantity"]) * fee_rate
+        unrealized += gross - estimated_exit_fee
+    return equity + unrealized, unrealized
+
 def run_paper_portfolio(
     candles_by_instrument: dict[str, list[dict[str, Any]]],
     signals_by_instrument: dict[str, dict[int, dict[str, Any]]],
@@ -163,6 +185,16 @@ def run_paper_portfolio(
                                "entry_fee_usdt":pos["entry_fee"],"funding_pnl_usdt":pos["funding_pnl_usdt"],"net_pnl_usdt":net,"equity_usdt":equity})
                 del positions[inst]
 
+        # Mark open positions before evaluating daily/weekly entry stops.
+        # The adverse OHLC mark is conservative; it is not a claim that the
+        # whole portfolio could have liquidated at one simultaneous price.
+        risk_equity, _ = _marked_equity(equity, positions, candles_by_instrument, i,
+                                        slippage, fee_rate, adverse=True)
+        if risk_equity <= day_anchor * (1 - DAILY_LOSS_STOP):
+            blocked_day = True
+        if risk_equity <= week_anchor * (1 - WEEKLY_LOSS_STOP):
+            blocked_week = True
+
         # Process signals only after closing positions for this bar; entry is next bar open.
         if i < len(clock)-1 and not blocked_day and not blocked_week:
             for inst in insts:
@@ -205,9 +237,18 @@ def run_paper_portfolio(
                                "side":side,"strategy":positions[inst]["strategy"],"quantity":quantity,
                                "fill_price":entry_fill,"stop":stop,"target":target,"entry_fee_usdt":entry_fee,
                                "risk_budget_usdt":risk_budget,"notional_usdt":entry_fill*quantity})
-        peak = max(peak, equity)
-        max_dd = max(max_dd, (peak-equity)/peak if peak > 0 else 1.0)
-        equity_curve.append({"timestamp":ts,"equity_usdt":equity})
+        marked_equity, unrealized_pnl = _marked_equity(
+            equity, positions, candles_by_instrument, i, slippage, fee_rate, adverse=False
+        )
+        adverse_equity, _ = _marked_equity(
+            equity, positions, candles_by_instrument, i, slippage, fee_rate, adverse=True
+        )
+        peak = max(peak, marked_equity)
+        max_dd = max(max_dd, (peak-adverse_equity)/peak if peak > 0 else 1.0)
+        equity_curve.append({"timestamp":ts,"equity_usdt":equity,
+                             "marked_equity_usdt":marked_equity,
+                             "unrealized_pnl_usdt":unrealized_pnl,
+                             "adverse_equity_usdt":adverse_equity})
     exits = [x for x in ledger if x["type"] == "EXIT"]
     wins = sum(x["net_pnl_usdt"] for x in exits if x["net_pnl_usdt"] > 0)
     losses = -sum(x["net_pnl_usdt"] for x in exits if x["net_pnl_usdt"] < 0)
@@ -217,6 +258,8 @@ def run_paper_portfolio(
         "closed_trades":len(exits),"win_rate_pct":sum(x["net_pnl_usdt"]>0 for x in exits)/len(exits)*100 if exits else 0,
         "profit_factor":wins/losses if losses else ("INF_NO_LOSSES" if wins else None),
         "max_drawdown_pct":max_dd*100,"open_positions_at_end":len(positions),
+        "equity_valuation":"cash equity plus close-marked unrealized PnL; drawdown uses adverse OHLC mark and estimated exit fee",
+        "daily_weekly_loss_stops":"block new entries using adverse marked equity; do not force-liquidate open positions",
         "fees_usdt":sum(x.get("entry_fee_usdt",0)+x.get("exit_fee_usdt",0) for x in ledger),
         "funding_pnl_usdt":sum(x.get("cashflow_usdt",0) for x in ledger if x["type"]=="FUNDING"),
         "risk_policy":{"risk_per_trade_pct":0.25,"max_notional_pct":10,"max_open_positions":2,
