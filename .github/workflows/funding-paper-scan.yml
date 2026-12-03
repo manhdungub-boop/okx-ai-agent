@@ -30,21 +30,27 @@ jobs:
           python-version: "3.12"
 
       - name: Compile
-        run: python -m compileall -q funding_agent.py funding_history.py funding_forecast_eval.py funding_paper_ledger.py test_funding_agent.py test_funding_history.py test_funding_forecast_eval.py test_funding_paper_ledger.py
+        run: python -m compileall -q funding_agent.py funding_history.py funding_forecast_eval.py funding_snapshot.py funding_snapshot_eval.py funding_paper_ledger.py test_funding_agent.py test_funding_history.py test_funding_forecast_eval.py test_funding_snapshot.py test_funding_snapshot_eval.py test_funding_paper_ledger.py
 
-      - name: Funding scanner, history collector, forecast baselines, and paper-ledger unit tests
-        run: python -m unittest -v test_funding_agent.py test_funding_history.py test_funding_forecast_eval.py test_funding_paper_ledger.py
+      - name: Funding scanner, history, prospective snapshots, forecast evaluation, and paper-ledger tests
+        run: python -m unittest -v test_funding_agent.py test_funding_history.py test_funding_forecast_eval.py test_funding_snapshot.py test_funding_snapshot_eval.py test_funding_paper_ledger.py
 
       - name: Public OKX Funding scan (read-only, paper candidates only)
         run: python funding_agent.py --once --output data/funding_scan.json
 
-      - name: Collect public funding forecasts and realized history
+      - name: Collect public funding history
         run: python funding_history.py --output data/funding_history.jsonl
 
-      - name: Evaluate chronological funding forecast baselines
+      - name: Collect timestamped prospective funding snapshots
+        run: python funding_snapshot.py --output data/funding_snapshots.jsonl
+
+      - name: Evaluate chronological funding baselines
         run: python funding_forecast_eval.py --input data/funding_history.jsonl --output data/funding_forecast_evaluation.json
 
-      - name: Upload funding scan, history, and evaluation report
+      - name: Join prospective forecasts to realized settlements
+        run: python funding_snapshot_eval.py --snapshots data/funding_snapshots.jsonl --history data/funding_history.jsonl --output data/funding_snapshot_evaluation.json
+
+      - name: Upload funding scan, history, snapshots, and evaluation reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -52,6 +58,8 @@ jobs:
           path: |
             data/funding_scan.json
             data/funding_history.jsonl
+            data/funding_snapshots.jsonl
             data/funding_forecast_evaluation.json
+            data/funding_snapshot_evaluation.json
           if-no-files-found: ignore
           retention-days: 7
