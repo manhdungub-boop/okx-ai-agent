@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from hybrid_paper_portfolio_runner import build_hybrid_signals
+from hybrid_paper_portfolio_runner import build_hybrid_signals, _to_rows
 
 def candles(n=70, start=1000):
     return [[(start+i)*3600000,"100","103","97","100","100"] for i in range(n)]
