@@ -80,16 +80,24 @@ class HorizonSensitivityTests(unittest.TestCase):
         )
 
     def test_basis_stress_blocks_marginal_candidate(self):
+        low_rate_history = [
+            {**row, "realizedRate": "0.00003"} for row in self.history
+        ]
+        low_rate_current = {**self.current, "fundingRate": "0.00003"}
         rows = evaluate_horizons(
             "BTC-USDT-SWAP",
-            self.current,
-            self.history,
+            low_rate_current,
+            low_rate_history,
             horizons_hours=(24,),
             fee_rate_per_fill=0.00001,
             slippage_per_fill=0.00001,
             basis_stress_bps=25,
             now_ms=self.now_ms,
         )
+        self.assertGreater(
+            rows[0]["projected_net_after_estimated_cost_pct"], 0
+        )
+        self.assertLess(rows[0]["stress_adjusted_net_pct"], 0)
         self.assertEqual(rows[0]["status"], "NO_TRADE")
         self.assertFalse(
             rows[0]["checks"]["positive_after_fees_slippage_and_basis_stress"]
