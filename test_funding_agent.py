@@ -18,7 +18,7 @@ def fixtures():
     }
     spot = {"instId": "BTC-USDT", "state": "live"}
     funding = {
-        "fundingRate": "0.0005",
+        "fundingRate": "0.002",
         "fundingTime": str(now_ms),
         "nextFundingTime": str(now_ms + 8 * 60 * 60 * 1000),
     }
@@ -53,7 +53,7 @@ class FundingAgentTests(unittest.TestCase):
 
     def test_positive_funding_pair_is_candidate_and_never_order(self):
         args = fixtures()
-        candidate, reason = build_candidate(*args)
+        candidate, reason = build_candidate(*args, fee_rate=0.00005, slippage_rate=0.00005, basis_buffer_bps=1.0)
         self.assertIsNone(reason)
         self.assertIsNotNone(candidate)
         self.assertEqual(candidate["strategy"], "LONG_SPOT_SHORT_LINEAR_USDT_SWAP")
@@ -62,7 +62,7 @@ class FundingAgentTests(unittest.TestCase):
 
     def test_negative_funding_rejected_for_v1(self):
         args = list(fixtures())
-        args[2] = dict(args[2], fundingRate="-0.0005")
+        args[2] = dict(args[2], fundingRate="-0.002")
         candidate, reason = build_candidate(*args)
         self.assertIsNone(candidate)
         self.assertEqual(reason, "funding_not_positive")
@@ -97,7 +97,7 @@ class FundingAgentTests(unittest.TestCase):
 
     def test_candidate_estimate_includes_costs_and_buffer(self):
         args = fixtures()
-        candidate, _ = build_candidate(*args)
+        candidate, _ = build_candidate(*args, fee_rate=0.00005, slippage_rate=0.00005, basis_buffer_bps=1.0)
         self.assertLess(
             candidate["estimatedNetBps"],
             candidate["fundingBps"],
