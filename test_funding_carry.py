@@ -13,15 +13,15 @@ def history(rate, count=12, interval_ms=8 * 60 * 60 * 1000):
 
 class FundingCarryTests(unittest.TestCase):
     def test_positive_stable_funding_can_be_watch_candidate(self):
-        current = {"fundingRate": "0.002", "nextFundingTime": "1700000000000"}
-        result = evaluate_funding_carry("BTC-USDT-SWAP", current, history(0.002))
+        current = {"fundingRate": "0.003", "nextFundingTime": "1700000000000"}
+        result = evaluate_funding_carry("BTC-USDT-SWAP", current, history(0.003))
         self.assertEqual(result["strategy"], "LONG_SPOT_SHORT_USDT_SWAP")
         self.assertEqual(result["status"], "PAPER_WATCH_CANDIDATE")
         self.assertFalse(result["execution_enabled"])
 
     def test_negative_current_funding_is_no_trade(self):
         result = evaluate_funding_carry(
-            "BTC-USDT-SWAP", {"fundingRate": "-0.001"}, history(0.002)
+            "BTC-USDT-SWAP", {"fundingRate": "-0.001"}, history(0.003)
         )
         self.assertEqual(result["status"], "NO_TRADE")
 
