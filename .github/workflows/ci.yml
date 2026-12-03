@@ -53,10 +53,13 @@ jobs:
           print("Telegram connectivity test passed.")
           PY
       - name: Run one public OKX scan (paper only)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python agent.py --once
       - name: Save paper journal artifact
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && github.ref == 'refs/heads/feature/spot-signal-paper-telegram-v1'
         uses: actions/upload-artifact@v4
         with:
           name: okx-paper-journal
