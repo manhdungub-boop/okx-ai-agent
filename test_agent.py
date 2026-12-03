@@ -31,5 +31,29 @@ class IndicatorTests(unittest.TestCase):
         self.assertGreater(ledger["cash_usdt"], cash_after_buy)
         self.assertEqual(len(ledger["closed_trades"]), 1)
 
+    def test_universe_rejects_stock_category(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"XNVDA","instCategory":"3","instId":"XNVDA-USDT"}
+        ticker = {"last":"100","volCcy24h":"5000000"}
+        self.assertFalse(is_eligible_crypto_spot(item,ticker,1000000))
+
+    def test_universe_rejects_stablecoin_base(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"USDC","instCategory":"1","instId":"USDC-USDT"}
+        ticker = {"last":"1","volCcy24h":"5000000"}
+        self.assertFalse(is_eligible_crypto_spot(item,ticker,1000000))
+
+    def test_universe_accepts_crypto_category_with_volume(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"1","instId":"BTC-USDT"}
+        ticker = {"last":"60000","volCcy24h":"5000000"}
+        self.assertTrue(is_eligible_crypto_spot(item,ticker,1000000))
+
+    def test_universe_rejects_unknown_category(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"","instId":"BTC-USDT"}
+        ticker = {"last":"60000","volCcy24h":"5000000"}
+        self.assertFalse(is_eligible_crypto_spot(item,ticker,1000000))
+
 if __name__ == "__main__":
     unittest.main()
