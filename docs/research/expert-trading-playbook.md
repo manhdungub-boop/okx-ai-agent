@@ -1,6 +1,6 @@
 # Evidence-led crypto trading playbook
 
-Status: research specification only; not an execution authorization.
+Status: research specification only; multi-strategy candidates are paper/backtest only and are not execution authorization.
 Scope: OKX spot market, public market data, paper trading only.
 Last reviewed: 2026-12-03.
 
@@ -21,7 +21,7 @@ Build a repeatable decision process from published empirical research and establ
 - Time-series momentum / trend following: test multi-horizon returns and moving-average or breakout confirmation; do not rely on a single indicator.
 - Volatility-aware sizing: reduce simulated exposure when realized volatility rises; cap exposure and never use leverage in this spot-paper phase.
 - Volume confirmation: test whether volume adds incremental value, especially at slower horizons, rather than assuming it does.
-- Mean reversion: evaluate as a separate strategy and market regime; never mix its rules with trend following without explicit regime classification.
+- Mean reversion: isolated RSI/Bollinger candidate; evaluate only in range-bound regimes and keep it separate from trend signals.\n- Donchian breakout: fixed 20-bar breakout with EMA50 trend filter and 10-bar low / EMA20 exit; test false-breakout and gap sensitivity.\n- Funding carry: long Spot + short linear USDT Swap only as a delta-neutral research hypothesis; validate basis, margin, liquidation distance, funding reversals, both-leg fees, slippage and funding timestamps before any paper simulation.
 - Exit discipline: predefine invalidation, stop logic, time stop and take-profit logic before evaluating a trade.
 
 ## Required validation protocol
@@ -48,7 +48,7 @@ These are engineering gates, not a forecast or a promise of profit. Thresholds m
 
 ## Current project guardrail
 
-New paper BUY entries are disabled by default through `PAPER_ALLOW_BUYS=false`. Signals may be observed and alerted; this does not authorize live orders. Do not enable BUY entries until the validation gates are met and a separate review approves the experiment. Existing paper positions should be marked and reconciled separately; do not infer their current PnL from entry notional.
+New paper BUY entries are disabled by default through `PAPER_ALLOW_BUYS=false`. The mean-reversion and Donchian breakout modules are research-only and are not connected to the live scanner. Funding carry is a public-data watch monitor, not an order strategy. Signals may be observed and alerted; this does not authorize live orders. Do not enable BUY entries until the validation gates are met and a separate review approves the experiment. Existing paper positions should be marked and reconciled separately; do not infer their current PnL from entry notional.
 
 ## Learning loop
 
