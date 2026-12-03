@@ -149,7 +149,9 @@ def build_candidate(
     swap_volume = _finite(swap_ticker.get("volCcy24h"))
     if spot_volume is None or swap_volume is None:
         return None, "missing_24h_volume"
-    spot_quote_volume = spot_volume * ((spot_bid + spot_ask) / 2.0)
+    # OKX SPOT volCcy24h is already denominated in quote currency (USDT).
+    # SWAP volCcy24h is denominated in base currency, so convert using mark.
+    spot_quote_volume = spot_volume
     swap_quote_volume = swap_volume * mark
     if min(spot_quote_volume, swap_quote_volume) < min_quote_volume_usdt:
         return None, "quote_volume_below_limit"
