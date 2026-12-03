@@ -115,7 +115,7 @@ class FundingAgentTests(unittest.TestCase):
         args[2] = {"fundingRate": "0.0005"}
         candidate, reason = build_candidate(*args)
         self.assertIsNone(candidate)
-        self.assertEqual(reason, "invalid_funding_interval")
+        self.assertEqual(reason, "no_fresh_rate_for_future_settlement")
 
     def test_wide_spread_rejected(self):
         args = list(fixtures())
