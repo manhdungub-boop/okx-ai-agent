@@ -159,6 +159,32 @@ def record_signal(s: Signal, ledger: dict[str, Any]) -> None:
         "atr14": s.atr, "reason": s.reason, "execution": "PAPER_SIGNAL_ONLY"
     })
 
+def update_atr_trailing_stop(position: dict[str, Any], close_price: float, current_atr: float) -> bool:
+    """Raise a paper position stop after +1 entry ATR; never loosen an existing stop."""
+    try:
+        entry = float(position.get("entry_price", 0.0))
+        entry_atr = float(position.get("atr_at_entry", 0.0))
+        current_atr = float(current_atr)
+        close_price = float(close_price)
+        existing_stop = float(position.get("stop_price", 0.0) or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not all(math.isfinite(x) for x in (entry, entry_atr, current_atr, close_price, existing_stop)):
+        return False
+    if entry <= 0 or entry_atr <= 0 or current_atr <= 0 or close_price <= 0:
+        return False
+    if close_price < entry + entry_atr:
+        return False
+    candidate = close_price - 2.5 * current_atr
+    if not math.isfinite(candidate) or candidate <= 0:
+        return False
+    new_stop = max(existing_stop, candidate)
+    if new_stop > existing_stop:
+        position["stop_price"] = new_stop
+        position["trailing_stop_active"] = True
+        return True
+    return False
+
 def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     """Simulate long-only Spot fills with conservative fee/slippage; never contacts exchange."""
     positions = ledger.setdefault("positions", {})
@@ -198,6 +224,10 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
                 "exit_reason": "ATR_INITIAL_STOP",
             })
             return f"PAPER ATR STOP {s.inst_id}: qty={pos['quantity']:.8g}, fill={fill:.8g}, realized PnL={pnl:.6g} USDT"
+
+        # Evaluate the existing stop first; only then ratchet the stop for the next
+        # completed 1H candle, avoiding a retroactive same-candle trigger.
+        update_atr_trailing_stop(pos, s.price, s.atr)
 
     allow_buys = os.getenv("PAPER_ALLOW_BUYS", "false").strip().lower() in {"1", "true", "yes", "on"}
     if s.action == "BUY" and not allow_buys:
