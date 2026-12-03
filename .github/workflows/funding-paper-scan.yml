@@ -30,19 +30,24 @@ jobs:
           python-version: "3.12"
 
       - name: Compile
-        run: python -m compileall -q funding_agent.py funding_paper_ledger.py test_funding_agent.py test_funding_paper_ledger.py
+        run: python -m compileall -q funding_agent.py funding_history.py funding_paper_ledger.py test_funding_agent.py test_funding_history.py test_funding_paper_ledger.py
 
-      - name: Funding scanner and paper-ledger unit tests
-        run: python -m unittest -v test_funding_agent.py test_funding_paper_ledger.py
+      - name: Funding scanner, history collector, and paper-ledger unit tests
+        run: python -m unittest -v test_funding_agent.py test_funding_history.py test_funding_paper_ledger.py
 
       - name: Public OKX Funding scan (read-only, paper candidates only)
         run: python funding_agent.py --once --output data/funding_scan.json
 
-      - name: Upload funding scan report
+      - name: Collect public funding forecasts and realized history
+        run: python funding_history.py --output data/funding_history.jsonl
+
+      - name: Upload funding scan and history report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: okx-funding-paper-scan
-          path: data/funding_scan.json
+          path: |
+            data/funding_scan.json
+            data/funding_history.jsonl
           if-no-files-found: ignore
           retention-days: 7
