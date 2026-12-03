@@ -183,6 +183,28 @@ def is_new_closed_candle(inst_id: str, candle_timestamp: Any, ledger: dict[str, 
     return True
 
 
+def is_fresh_closed_candle(
+    candle_timestamp: Any,
+    max_age_minutes: float = 120.0,
+    now_ms: int | None = None,
+) -> bool:
+    """Reject closed 1H candles older than the configured post-close freshness window."""
+    try:
+        raw_timestamp = float(candle_timestamp)
+        max_age = float(max_age_minutes)
+        current_ms = float(now_ms if now_ms is not None else time.time() * 1000)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if (not all(math.isfinite(x) for x in (raw_timestamp, max_age, current_ms))
+            or raw_timestamp <= 0 or not raw_timestamp.is_integer()
+            or max_age <= 0 or max_age > 24 * 60
+            or current_ms <= 0):
+        return False
+    # OKX 1H candle timestamps identify candle open; freshness starts at close.
+    age_ms = current_ms - (raw_timestamp + 60 * 60 * 1000)
+    return age_ms >= -5 * 60 * 1000 and age_ms <= max_age * 60 * 1000
+
+
 def record_signal(s: Signal, ledger: dict[str, Any], candle_timestamp: int | None = None) -> None:
     ledger["signals"].append({
         "time": datetime.now(timezone.utc).isoformat(), "instId": s.inst_id,
@@ -384,6 +406,11 @@ def run_once() -> int:
             print(f"Skipped {market['instId']}: insufficient or invalid completed candle history")
             continue
         candle_timestamp = candles[-1][0]
+        max_candle_age = float(os.getenv("PAPER_MAX_CANDLE_AGE_MINUTES", "120"))
+        if not is_fresh_closed_candle(candle_timestamp, max_candle_age):
+            failed_markets += 1
+            print(f"Skipped {market['instId']}: completed 1H candle is stale or timestamp is invalid")
+            continue
         if not is_new_closed_candle(market["instId"], candle_timestamp, ledger):
             print(f"Skipped {market['instId']}: completed candle already processed ({candle_timestamp})")
             continue
