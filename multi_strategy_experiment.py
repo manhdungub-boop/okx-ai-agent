@@ -14,6 +14,11 @@ from strategies.mean_reversion import mean_reversion_signal
 from strategies.donchian_breakout import donchian_breakout_signal
 from strategy_router import route_signal
 
+EVALUATION_WINDOWS = 12
+WINDOW_CANDLES = 720
+WARMUP_CANDLES = 60
+MINIMUM_CANDLES = EVALUATION_WINDOWS * WINDOW_CANDLES + WARMUP_CANDLES
+
 STRATEGIES: dict[str, Callable] = {
     "baseline": None,
     "time_series_momentum": time_series_momentum_signal,
@@ -25,7 +30,10 @@ STRATEGIES: dict[str, Callable] = {
 def evaluate_all(inst_id: str, candles: list[list[str]], initial_balance: float=1000.0,
                  fee_rate: float=0.001, slippage_rate: float=0.0005,
                  allocation_pct: float=10.0) -> dict[str, Any]:
-    windows=chronological_windows(candles, window_size=720, warmup=60, windows=3)
+    windows=chronological_windows(
+        candles, window_size=WINDOW_CANDLES, warmup=WARMUP_CANDLES,
+        windows=EVALUATION_WINDOWS
+    )
     reports={}
     for name, signal_fn in STRATEGIES.items():
         full=run_backtest(candles,inst_id,initial_balance,fee_rate,slippage_rate,allocation_pct,signal_fn=signal_fn)
@@ -39,35 +47,37 @@ def evaluate_all(inst_id: str, candles: list[list[str]], initial_balance: float=
             "positive_windows":sum(x["total_return_pct"]>0 for x in window_reports),
             "execution_enabled":False,
         }
-    benchmark=buy_and_hold_benchmark(candles,initial_balance,fee_rate,slippage_rate,allocation_pct,start_index=60)
+    benchmark=buy_and_hold_benchmark(candles,initial_balance,fee_rate,slippage_rate,allocation_pct,start_index=WARMUP_CANDLES)
     return {
         "instId":inst_id,"timeframe":"1H","history_candles":len(candles),
+        "history_days_approx":round(len(candles)/24,1),
         "strategies":reports,"buy_and_hold_return_pct":benchmark["return_pct"],
         "cost_assumptions":{"fee_rate_per_side":fee_rate,"slippage_rate_per_side":slippage_rate,"allocation_pct":allocation_pct},
         "windows_evaluated":len(windows),
-        "methodology":"Four fixed-rule strategies on identical completed 1H candles; signals at close, fills at next candle open; three consecutive 30-day windows; identical fees, slippage and 10% allocation; no parameter fitting.",
-        "limitations":"Research-only single-asset simulations. No market impact, variable spread, latency, tax, survivorship correction or portfolio correlation modelling. Not a forecast and not execution authorization.",
+        "methodology":"Five fixed-rule candidates (including baseline) on identical completed 1H candles; signals at close, fills at next candle open; twelve consecutive 30-day evaluation windows with 60 preceding warm-up candles; identical fees, slippage and 10% allocation; no parameter fitting. The full-period report also includes the complete fetched history.",
+        "limitations":"Research-only single-asset simulations. No market impact, variable spread, latency, tax, survivorship correction or portfolio correlation modelling. The 12 windows are historical observations, not independent samples. Not a forecast and not execution authorization.",
         "execution_enabled":False,
     }
 
 def main() -> int:
     parser=argparse.ArgumentParser(description="Compare research-only strategy candidates")
     parser.add_argument("--inst-id",default="BTC-USDT")
-    parser.add_argument("--candles",type=int,default=2220)
+    parser.add_argument("--candles",type=int,default=8760)
     parser.add_argument("--initial-usdt",type=float,default=1000.0)
     parser.add_argument("--fee-rate",type=float,default=0.001)
     parser.add_argument("--slippage-rate",type=float,default=0.0005)
     parser.add_argument("--allocation-pct",type=float,default=10.0)
     parser.add_argument("--output",default="data/multi_strategy.json")
     args=parser.parse_args()
-    if args.candles<2220: parser.error("--candles must be at least 2220")
+    if args.candles<MINIMUM_CANDLES:
+        parser.error(f"--candles must be at least {MINIMUM_CANDLES} for twelve 30-day windows and warm-up")
     candles=fetch_history_candles(args.inst_id,args.candles)
     if len(candles)<args.candles: raise RuntimeError(f"Requested {args.candles} candles; received {len(candles)}")
     report=evaluate_all(args.inst_id,candles,args.initial_usdt,args.fee_rate,args.slippage_rate,args.allocation_pct)
     report["generated_at"]=datetime.now(timezone.utc).isoformat()
     path=Path(args.output); path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(report,indent=2),encoding="utf-8")
-    print(json.dumps({"instId":args.inst_id,"strategies":report["strategies"],"buy_and_hold_return_pct":report["buy_and_hold_return_pct"],"execution_enabled":False},indent=2))
+    print(json.dumps({"instId":args.inst_id,"history_days_approx":report["history_days_approx"],"strategies":report["strategies"],"buy_and_hold_return_pct":report["buy_and_hold_return_pct"],"windows_evaluated":report["windows_evaluated"],"execution_enabled":False},indent=2))
     return 0
 if __name__=="__main__":
     raise SystemExit(main())
