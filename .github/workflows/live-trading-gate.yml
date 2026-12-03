@@ -1,0 +1,21 @@
+name: Live trading gate policy tests (no exchange access)
+on:
+  push:
+    branches:
+      - "feature/spot-signal-paper-telegram-v1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile policy gate
+        run: python -m py_compile live_trading_gate.py test_live_trading_gate.py
+      - name: Run fail-closed authorization tests
+        run: python -m unittest -v test_live_trading_gate
