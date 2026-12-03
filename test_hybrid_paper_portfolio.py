@@ -1,0 +1,62 @@
+import unittest
+from hybrid_paper_portfolio import run_paper_portfolio
+
+def rows(prices, start=1):
+    out=[]
+    for i,p in enumerate(prices):
+        out.append({"timestamp":(start+i)*3600_000,"open":p,"high":p*1.03,"low":p*.97,"close":p,"volume":100})
+    return out
+
+class PaperPortfolioTests(unittest.TestCase):
+    def test_next_bar_open_entry_and_deterministic(self):
+        data={"BTC-USDT":rows([100,100,101,102,103])}
+        signals={"BTC-USDT":{0:{"side":"LONG","stop_distance":1,"strategy":"test"}}}
+        a=run_paper_portfolio(data,signals)
+        b=run_paper_portfolio(data,signals)
+        self.assertEqual(a,b)
+        entry=next(x for x in a["ledger"] if x["type"]=="ENTRY")
+        self.assertEqual(entry["timestamp"],data["BTC-USDT"][1]["timestamp"])
+        self.assertFalse(a["execution_enabled"])
+        self.assertEqual(a["orders_submitted"],0)
+
+    def test_stop_first_when_stop_and_target_both_hit(self):
+        data={"BTC-USDT":rows([100,100,100,100])}
+        data["BTC-USDT"][1]["high"]=105
+        data["BTC-USDT"][1]["low"]=95
+        signals={"BTC-USDT":{0:{"side":"LONG","stop_distance":1}}}
+        result=run_paper_portfolio(data,signals)
+        exit_row=next(x for x in result["ledger"] if x["type"]=="EXIT")
+        self.assertEqual(exit_row["reason"],"STOP_LOSS")
+
+    def test_funding_sign_is_correct_for_long_and_short(self):
+        data={"BTC-USDT":rows([100,100,100,100])}
+        event=[{"timestamp":data["BTC-USDT"][2]["timestamp"],"rate":0.01}]
+        long=run_paper_portfolio(data,{"BTC-USDT":{0:{"side":"LONG","stop_distance":10}}},{"BTC-USDT":event})
+        short=run_paper_portfolio(data,{"BTC-USDT":{0:{"side":"SHORT","stop_distance":10}}},{"BTC-USDT":event})
+        lf=next(x for x in long["ledger"] if x["type"]=="FUNDING")["cashflow_usdt"]
+        sf=next(x for x in short["ledger"] if x["type"]=="FUNDING")["cashflow_usdt"]
+        self.assertLess(lf,0)
+        self.assertGreater(sf,0)
+
+    def test_position_and_risk_caps(self):
+        data={"BTC-USDT":rows([100]*5),"ETH-USDT":rows([100]*5),"SOL-USDT":rows([100]*5)}
+        signals={k:{0:{"side":"LONG","stop_distance":0.01}} for k in data}
+        result=run_paper_portfolio(data,signals)
+        entries=[x for x in result["ledger"] if x["type"]=="ENTRY"]
+        self.assertLessEqual(len(entries),2)
+        self.assertTrue(all(x["notional_usdt"] <= 100.1 for x in entries))
+        self.assertTrue(all(x["risk_budget_usdt"] <= 2.5 for x in entries))
+
+    def test_rejects_unsynchronized_markets(self):
+        data={"BTC-USDT":rows([100]*3),"ETH-USDT":rows([100]*3,start=2)}
+        with self.assertRaises(ValueError):
+            run_paper_portfolio(data,{})
+
+    def test_rejects_invalid_candles(self):
+        data={"BTC-USDT":rows([100]*3)}
+        data["BTC-USDT"][1]["high"]=1
+        with self.assertRaises(ValueError):
+            run_paper_portfolio(data,{})
+
+if __name__ == "__main__":
+    unittest.main()
