@@ -99,6 +99,22 @@ class FundingPaperLedgerTests(unittest.TestCase):
         self.assertAlmostEqual(state["positions"]["paper-001"]["fundingReceivedUSDT"], 0.1)
         self.assertEqual(len(state["settlementEventIds"]), 1)
 
+    def test_same_settlement_is_applied_once_per_position(self):
+        state = opened_state()
+        open_position(
+            state, candidate(), position_id="paper-002", contracts=0.1,
+            base_quantity=0.001, notional_usdt=100.0,
+            fee_rate=0.0005, slippage_rate=0.0002,
+            opened_at="2026-12-03T00:00:00+00:00",
+        )
+        args = dict(funding_rate=0.001, funding_time="2026-12-03T08:00:00+00:00", mark_price=100000)
+        first = apply_funding_event(state, "paper-001", **args)
+        second = apply_funding_event(state, "paper-002", **args)
+        self.assertTrue(first["applied"])
+        self.assertTrue(second["applied"])
+        self.assertAlmostEqual(state["positions"]["paper-001"]["fundingReceivedUSDT"], 0.1)
+        self.assertAlmostEqual(state["positions"]["paper-002"]["fundingReceivedUSDT"], 0.1)
+        self.assertEqual(len(state["settlementEventIds"]), 2)
     def test_settlement_before_entry_rejected(self):
         state = opened_state()
         with self.assertRaises(LedgerError):
