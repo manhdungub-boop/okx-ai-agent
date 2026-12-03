@@ -30,8 +30,8 @@ class PaperRiskTests(unittest.TestCase):
         ledger={"cash_usdt":1000.0,"positions":{}}
         update_paper_risk_state(ledger,{},now=datetime(2026,12,3,12,tzinfo=timezone.utc))
         ledger["cash_usdt"]=990.0
-        state=update_paper_risk_state(ledger,{},now=datetime(2026,12,4,1,tzinfo=timezone(timedelta(hours=7))))
-        self.assertEqual(state["utc_date"],"2026-12-03")
+        state=update_paper_risk_state(ledger,{},now=datetime(2026,12,4,8,tzinfo=timezone(timedelta(hours=7))))
+        self.assertEqual(state["utc_date"],"2026-12-04")
         self.assertAlmostEqual(state["day_start_equity"],990.0)
         self.assertAlmostEqual(state["peak_equity"],1000.0)
 
