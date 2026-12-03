@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: okx-funding-paper-v1
@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: feature/funding-rate-paper-v1
-          persist-credentials: false
+          persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -49,6 +49,24 @@ jobs:
 
       - name: Join prospective forecasts to realized settlements
         run: python funding_snapshot_eval.py --snapshots data/funding_snapshots.jsonl --history data/funding_history.jsonl --output data/funding_snapshot_evaluation.json
+
+      - name: Persist cumulative public research dataset on Paper branch
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The data/ directory is gitignored; force-add only the two public,
+          # non-secret JSONL research datasets. Do not commit transient reports.
+          git add -f data/funding_history.jsonl data/funding_snapshots.jsonl
+          if git diff --cached --quiet; then
+            echo "No new public research records to persist."
+            exit 0
+          fi
+          git diff --cached --check
+          git commit -m "chore(paper): persist cumulative public funding observations"
+          git push origin HEAD:feature/funding-rate-paper-v1
 
       - name: Upload funding scan, history, snapshots, and evaluation reports
         if: always()
