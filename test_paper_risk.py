@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, tzinfo
 from paper_risk import update_paper_risk_state
 
 
@@ -86,12 +86,7 @@ class PaperRiskTests(unittest.TestCase):
             update_paper_risk_state({}, {}, now=datetime(2026, 12, 3))
 
     def test_timezone_with_undefined_offset_rejected(self):
-        class InvalidTimezone(timedelta.__class__):
-            pass
-        class NoOffset(datetime.tzinfo if hasattr(datetime, "tzinfo") else object):
-            pass
         # A tzinfo object whose utcoffset is undefined is not a valid aware timestamp.
-        from datetime import tzinfo
         class UndefinedOffset(tzinfo):
             def utcoffset(self, dt):
                 return None
