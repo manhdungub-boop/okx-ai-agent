@@ -25,6 +25,25 @@ class PaperRiskTests(unittest.TestCase):
         self.assertTrue(state["drawdown_halt"])
         self.assertEqual(state["halt_reason"], "MAX_PEAK_DRAWDOWN")
 
+    def test_marked_equity_deducts_estimated_sell_side_costs(self):
+        ledger = {"cash_usdt": 100.0, "positions": {"BTC-USDT": {"quantity": 2.0}}}
+        state = update_paper_risk_state(
+            ledger, {"BTC-USDT": 100.0}, estimated_exit_cost_rate=0.01,
+            now=datetime(2026, 12, 3, 12, tzinfo=timezone.utc))
+        self.assertAlmostEqual(state["marked_position_value"], 198.0)
+        self.assertAlmostEqual(state["last_equity"], 298.0)
+        self.assertAlmostEqual(state["estimated_exit_cost_rate"], 0.01)
+
+    def test_invalid_estimated_exit_cost_fails_closed(self):
+        for rate in (-0.01, 1.0, float("nan"), float("inf"), True):
+            with self.subTest(rate=rate):
+                ledger = {"cash_usdt": 100.0, "positions": {}}
+                state = update_paper_risk_state(
+                    ledger, {}, estimated_exit_cost_rate=rate,
+                    now=datetime(2026, 12, 3, 12, tzinfo=timezone.utc))
+                self.assertFalse(state["entries_allowed"])
+                self.assertEqual(state["halt_reason"], "INVALID_RISK_LIMIT")
+
     def test_missing_position_mark_fails_closed(self):
         ledger = {"cash_usdt": 900.0, "positions": {"ETH-USDT": {"quantity": 1.0}}}
         state = update_paper_risk_state(ledger, {}, now=datetime(2026, 12, 3, tzinfo=timezone.utc))
