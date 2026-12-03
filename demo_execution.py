@@ -78,7 +78,7 @@ class OKXDemoClient:
         if not rows:
             raise DemoAPIError(f"Instrument {inst_id} is not available for this Demo account.")
         item = rows[0]
-        if item.get("instType")!="SPOT" or item.get("quoteCcy")!="USDT" or item.get("state")!="live":
+        if item.get("instType")!="SPOT" or item.get("quoteCcy")!="USDT" or item.get("state")!="live" or str(item.get("instCategory",""))!="1":
             raise DemoAPIError("Instrument is not an active USDT Spot market.")
         return item
 
