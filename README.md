@@ -20,12 +20,12 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 ## Historical backtest and chronological stability checks
 `backtest.py` downloads completed 1H candles from OKX public historical market data, calculates signals using data available at each candle close, and fills at the next candle open. It includes configurable fees and slippage, 10% cash allocation by default, and reports total return, realized/unrealized PnL, win rate, profit factor, expectancy, and maximum drawdown.
 
-`walk_forward.py` evaluates a fixed strategy over 2,160 completed hourly candles (about 90 days), reporting one continuous result plus three consecutive 30-day chronological windows. Each window receives 60 earlier candles for indicator warm-up. No strategy thresholds are tuned on these windows. CI runs BTC-USDT, ETH-USDT, and SOL-USDT independently.
+`walk_forward.py` evaluates three consecutive 30-day hourly windows over 2,220 candles. Each evaluation window has 60 immediately preceding candles for indicator warm-up. It also reports the full continuous period. No strategy thresholds are tuned on these windows. CI runs BTC-USDT, ETH-USDT, and SOL-USDT independently.
 
 Run locally:
 ```bash
 python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_BTC-USDT.json
-python walk_forward.py --inst-id BTC-USDT --candles 2160 --output data/walkforward_BTC-USDT.json
+python walk_forward.py --inst-id BTC-USDT --candles 2220 --output data/walkforward_BTC-USDT.json
 ```
 These are single-symbol simulations, not a pooled portfolio. They do not include market impact, survivorship-bias correction, spread variability, taxes, or execution latency. Results are sensitive to the selected period and are not evidence of future performance. Chronological windows are stability checks, not proof of predictive edge. Do not optimize parameters on the same periods used for evaluation.
 
