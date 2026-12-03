@@ -166,21 +166,38 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
     slippage = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
     allocation_pct = min(max(float(os.getenv("PAPER_ALLOCATION_PCT", "10")), 0.0), 100.0)
+    risk_pct = min(max(float(os.getenv("PAPER_RISK_PER_TRADE_PCT", "0.5")), 0.0), 2.0)
+    max_position_pct = min(max(float(os.getenv("PAPER_MAX_POSITION_PCT", "10")), 0.0), 100.0)
+    max_gross_pct = min(max(float(os.getenv("PAPER_MAX_GROSS_EXPOSURE_PCT", "30")), 0.0), 100.0)
 
     allow_buys = os.getenv("PAPER_ALLOW_BUYS", "false").strip().lower() in {"1", "true", "yes", "on"}
     if s.action == "BUY" and not allow_buys:
         return f"PAPER BUY BLOCKED {s.inst_id}: PAPER_ALLOW_BUYS is disabled; signal recorded only"
 
     if s.action == "BUY" and s.inst_id not in positions and cash > 0:
-        budget = cash * allocation_pct / 100.0
         fill = s.price * (1.0 + slippage)
-        qty = budget / (fill * (1.0 + fee_rate)) if fill > 0 else 0.0
+        if not math.isfinite(fill) or fill <= 0 or not math.isfinite(s.atr) or s.atr <= 0:
+            return f"PAPER BUY BLOCKED {s.inst_id}: invalid price or ATR; risk sizing unavailable"
+        # Approximate equity conservatively from cash plus existing positions at entry cost.
+        gross_exposure = sum(
+            float(pos.get("quantity", 0.0)) * float(pos.get("entry_price", 0.0))
+            for pos in positions.values()
+        )
+        equity = cash + gross_exposure + sum(float(pos.get("entry_fee", 0.0)) for pos in positions.values())
+        risk_budget = equity * risk_pct / 100.0
+        stop_distance = 2.0 * s.atr
+        risk_limited_notional = risk_budget * fill / stop_distance if stop_distance > 0 else 0.0
+        position_cap = equity * min(allocation_pct, max_position_pct) / 100.0
+        exposure_room = max(0.0, equity * max_gross_pct / 100.0 - gross_exposure)
+        notional_budget = min(cash, position_cap, exposure_room, risk_limited_notional)
+        qty = notional_budget / (fill * (1.0 + fee_rate)) if notional_budget > 0 else 0.0
         cost = qty * fill
         fee = cost * fee_rate
         if qty > 0 and cost + fee <= cash:
             ledger["cash_usdt"] = cash - cost - fee
-            positions[s.inst_id] = {"quantity": qty, "entry_price": fill, "entry_fee": fee, "opened_at": datetime.now(timezone.utc).isoformat()}
-            return f"PAPER BUY {s.inst_id}: qty={qty:.8g}, fill={fill:.8g}, fee={fee:.6g}"
+            positions[s.inst_id] = {"quantity": qty, "entry_price": fill, "entry_fee": fee, "atr_at_entry": s.atr, "risk_budget_usdt": risk_budget, "stop_distance": stop_distance, "opened_at": datetime.now(timezone.utc).isoformat()}
+            return f"PAPER BUY {s.inst_id}: qty={qty:.8g}, fill={fill:.8g}, fee={fee:.6g}, risk_budget={risk_budget:.6g}, gross_cap={max_gross_pct:.3g}%"
+        return f"PAPER BUY BLOCKED {s.inst_id}: risk or exposure limits leave no position budget"
 
     if s.action == "SELL" and s.inst_id in positions:
         pos = positions.pop(s.inst_id)
