@@ -43,7 +43,12 @@ The program reads simple `.env` key/value entries without third-party packages. 
 4. Add exactly `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never paste either secret into source files, issues, or chat messages.
 5. After saving both secrets, the next push to this feature branch runs one market scan. Telegram receives only generated BUY / SELL / NO_TRADE alerts; it is not a guaranteed test ping.
 
-The workflow also contains an optional manual connectivity test, but GitHub only enables `workflow_dispatch` when the workflow file exists on the repository's default branch. This feature branch is intentionally kept separate, so that manual trigger is not yet available. If the secrets are absent, the scanner logs that Telegram is not configured and safely skips delivery.
+The workflow sends a Telegram connectivity test on each feature-branch run. The scanner sends generated alerts separately. Missing Telegram secrets cause the connectivity test to fail closed rather than silently reporting success.
+
+## Paper-state persistence
+The feature-branch workflow restores the previous `data/` state from GitHub Actions cache before scanning and saves it only after a successful run. This preserves the simulated cash balance, open positions, signal journal, and scan rotation across ordinary workflow runs without committing trading data to the repository. GitHub may evict caches, and cache retention is not a durable database; the downloadable journal artifact is also retained for 7 days. Inspect the artifact periodically and do not treat cache persistence as guaranteed long-term storage.
+
+The workflow is intentionally limited to push-triggered runs on this feature branch. GitHub scheduled workflows run from the default branch, so a recurring schedule is not enabled while this work remains isolated from `main`.
 
 ## Limitations / release gates
 This first increment is a research prototype, not a validated strategy. Before relying on signals, add historical backtesting with fees/slippage, out-of-sample evaluation, drawdown/expectancy/profit-factor reporting, and at least 30 paper-trading sessions. The paper ledger simulates long-only Spot BUY/SELL fills, deducts configurable fees and slippage, and tracks cash, open positions, and realized PnL. SELL closes an existing paper position only. It never places exchange orders.
