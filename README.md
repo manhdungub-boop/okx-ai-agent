@@ -46,6 +46,11 @@ The program uses only Python standard-library modules. Never commit your real `.
 - `PAPER_FEE_RATE` / `PAPER_SLIPPAGE_RATE`: simulated costs (defaults 0.10% / 0.05%).
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: GitHub Actions secrets; never store in source.
 
+## Paper-session accounting and observation gate
+Each successful scan batch is recorded as at most one completed Paper session per UTC calendar day. A partial scan with any failed market request is not counted. Repeated pushes or scans on the same UTC day cannot inflate the count. The ledger reports the number of distinct completed days against a 30-day observation target; this is an evidence-collection gate only and does not authorize live trading.
+
+The 30-session count is not yet active automatically: GitHub scheduled workflows execute from the repository's default branch, while this feature branch remains isolated. Until a separately reviewed scheduler is available without merging this branch, sessions accrue only on days when a successful scan is actually run. Do not manufacture sessions or treat multiple same-day CI runs as separate days.
+
 ## Persistence and automation limits
 The feature-branch workflow restores/saves `data/` with GitHub Actions Cache and uploads a 7-day artifact. GitHub may evict caches; this is not durable database storage. The workflow runs on pushes to this feature branch. GitHub scheduled workflows run from the default branch, so recurring scheduled scans are not enabled while the project remains isolated from `main`.
 
