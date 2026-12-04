@@ -349,8 +349,8 @@ def send_telegram(message: str) -> bool:
         req = urllib.request.Request(url,data=body,method="POST")
         with urllib.request.urlopen(req,timeout=15) as response:
             return bool(json.loads(response.read().decode("utf-8")).get("ok"))
-    except Exception as exc:
-        print(f"Telegram delivery failed: {exc}")
+    except Exception:
+        print("Telegram delivery failed; error details redacted.")
         return False
 
 def run_once() -> int:

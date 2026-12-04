@@ -337,5 +337,18 @@ class IndicatorTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "finite integer"):
                     is_new_closed_candle("BTC-USDT", value, ledger)
 
+class TelegramSecurityTests(unittest.TestCase):
+    def test_send_telegram_redacts_exception_that_contains_bot_token(self):
+        from agent import send_telegram
+        token = "123456:telegram-secret-placeholder"
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": token, "TELEGRAM_CHAT_ID": "12345"}):
+            with patch("agent.urllib.request.urlopen", side_effect=RuntimeError(f"request failed for https://api.telegram.org/bot{token}/sendMessage")):
+                with patch("builtins.print") as output:
+                    self.assertFalse(send_telegram("paper alert"))
+        rendered = " ".join(str(call.args) for call in output.call_args_list)
+        self.assertNotIn(token, rendered)
+        self.assertIn("error details redacted", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()
