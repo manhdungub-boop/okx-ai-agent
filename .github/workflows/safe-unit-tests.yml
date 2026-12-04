@@ -1,0 +1,33 @@
+name: Isolated Python unit tests
+
+on:
+  push:
+    branches:
+      - "ci/safe-unit-tests-20261204"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safe-unit-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile project modules
+        run: |
+          python -m compileall -q agent.py paper_sessions.py paper_risk.py backtest.py benchmark.py walk_forward.py strategy_experiment.py funding_carry.py funding_universe.py test_funding_universe.py multi_strategy_experiment.py strategy_router.py test_strategy_router.py strategies/time_series_momentum.py strategies/mean_reversion.py strategies/donchian_breakout.py test_multi_strategy.py test_funding_carry.py test_agent.py test_paper_risk.py test_backtest.py test_walk_forward.py test_benchmark.py test_paper_sessions.py test_strategy_experiment.py
+
+      - name: Run unit tests
+        run: python -m unittest -v
