@@ -127,53 +127,13 @@ test("service rejects missing trusted archive configuration and altered evidence
  }finally{f.close();}
 });
 
-test("service recovers raw account bills without converting them into realized PnL",async()=>{
- const directory=mkdtempSync(join(tmpdir(),"okx-account-bill-recovery-"));
- const filename=join(directory,"ledger.sqlite");
- const recoveryAuthority=Symbol("account-bills-recovery-authority");
- const ledger=new SqliteStrategyLedger({filename,clock:()=>40,recoveryAuthority});
+test("service rejects account-bills recovery until the Durable Object ledger supports it",async()=>{
+ const f=fixture();
  try{
-  const bills=[
-   {billId:"102",ccy:"USDT",ts:"1799999999000",type:"1",subType:"2",balChg:"-2.5"},
-   {billId:"101",ccy:"USDT",ts:"1799999998000",type:"1",subType:"3",balChg:"2.5"}
-  ];
-  const base={billId:"100",ccy:"USDT",ts:"1799999997000",type:"1",subType:"1",balChg:"0"};
-  ledger.commitAccountBillsImportPage({records:[base],cursorBillId:"100",complete:true,committedAt:1});
-  ledger.beginIncrementalRefresh("okx_demo_account_bills:USDT",10);
-  ledger.commitIncrementalAccountBillsPage({streamKey:"okx_demo_account_bills:USDT",
-   records:bills,cursorBillId:"101",status:"HISTORY_GAP",committedAt:11});
-  const archiveBytes=Buffer.from(JSON.stringify(bills));
-  const archiveManifest={
-   schema_version:"okx-history-recovery-evidence/v1",environment:"demo",stream_key:"account-bills:USDT",
-   source:{source_id:sourceId,export_job_id:"account-bills-export-001",record_locator:"vault://exports/account-bills-001"},
-   account_scope:accountScope,exported_at:"2026-11-29T10:00:00Z",
-   coverage:{from_bill_id_exclusive:"100",to_bill_id_inclusive:"102"},
-   scope:{instrument:null,currency:"USDT"},row_count:bills.length,ordering:"newest-first",
-   bill_ids_sha256:hash(Buffer.from(JSON.stringify(bills.map(row=>row.billId)))),
-   evidence_sha256:hash(archiveBytes),
-   completeness_attestation:{issuer:"archive-operator",attestation_id:"account-bills-attest-001",statement:"complete-interval-and-scope"}
-  };
-  const {signature:oldSignature,...unsignedManifest}=archiveManifest;
-  archiveManifest.signature={algorithm:"Ed25519",key_id:"archive-key-1",
-   value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsignedManifest),"utf8"),privateKey).toString("base64")};
-  const service=createOkxDemoHistoryRecoveryService({ledger,recoveryAuthority,
-   authenticatePrincipal:async request=>request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null,
-   trustedKeys,trustedSources:[{sourceId,issuer:"archive-operator",accountScope,streams:["account-bills:USDT"]}],
-   expectedAccountScope:accountScope,clock:()=>20});
-  const ticket=await service.prepare({manifest:archiveManifest,evidenceBytes:archiveBytes});
-  await service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
-   manifest:archiveManifest,evidenceBytes:archiveBytes,request:"valid-reviewer",
-   confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
-  const result=await service.recover({ticketId:ticket.ticketId,
-   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest:archiveManifest,
-   evidenceBytes:archiveBytes,request:"valid-reviewer"});
-  assert.equal(result.status,"COMPLETE");
-  assert.deepEqual(ledger.getAccountBills().map(row=>row.billId).sort(),["100","101","102"]);
-  assert.equal(ledger.getEvents({eventType:"realized_pnl"}).length,0);
- }finally{
-  ledger.close();
-  rmSync(directory,{recursive:true,force:true});
- }
+  const unsupportedManifest={...manifest,stream_key:"account-bills:USDT"};
+  await assert.rejects(()=>f.service.prepare({manifest:unsupportedManifest,evidenceBytes}),
+   /RECOVERY_STREAM_UNSUPPORTED/);
+ }finally{f.close();}
 });
 
 test("ledger rejects ticket issuance and approval after the exact history gap has closed",async()=>{
