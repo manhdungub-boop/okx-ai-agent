@@ -36,7 +36,7 @@ def verify_evidence(evidence):
 
 def verify_runtime(attestation, ceilings):
     return (attestation.get("reference") == "runtime-risk-enforcement"
-            and ceilings["maximum_leverage"] <= 1.0)
+            and ceilings["leverage"] <= 1.0)
 
 
 def evaluate(evidence=None, runtime=None, policy=None, **kwargs):
@@ -44,8 +44,8 @@ def evaluate(evidence=None, runtime=None, policy=None, **kwargs):
         evidence if evidence is not None else evidence_ok(),
         runtime if runtime is not None else runtime_ok(),
         policy,
-        evidence_verifier=verify_evidence,
-        runtime_verifier=verify_runtime,
+        evidence_verifier=kwargs.pop("evidence_verifier", verify_evidence),
+        runtime_verifier=kwargs.pop("runtime_verifier", verify_runtime),
         **kwargs,
     )
 
