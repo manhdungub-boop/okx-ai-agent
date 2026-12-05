@@ -1,0 +1,33 @@
+version: 2.1
+
+jobs:
+  safe-python-checks:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    working_directory: ~/project
+    steps:
+      - checkout
+      - run:
+          name: Compile isolated project modules
+          command: >-
+            python -m compileall -q agent.py paper_sessions.py paper_risk.py
+            backtest.py benchmark.py walk_forward.py strategy_experiment.py
+            funding_carry.py funding_universe.py test_funding_universe.py
+            multi_strategy_experiment.py strategy_router.py test_strategy_router.py
+            strategies/time_series_momentum.py strategies/mean_reversion.py
+            strategies/donchian_breakout.py test_multi_strategy.py
+            test_funding_carry.py test_agent.py test_paper_risk.py
+            test_backtest.py test_walk_forward.py test_benchmark.py
+            test_paper_sessions.py test_strategy_experiment.py
+      - run:
+          name: Run Python unit tests
+          command: python -m unittest -v
+
+workflows:
+  safe-preview-checks:
+    jobs:
+      - safe-python-checks:
+          filters:
+            branches:
+              only: ci/circleci-safe-preview-20261205
