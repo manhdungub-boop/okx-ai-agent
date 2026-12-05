@@ -121,7 +121,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
   getFreeze(){return {frozen:false};}
  }
  const db=new DatabaseSync(":memory:");
- const ctx={storage:sqliteStorage(db)},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_REVIEWER_SUBJECTS:"verified-subject"};
+ const ctx={storage:sqliteStorage(db)},env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-b",GOOGLE_REVIEWER_SUBJECTS:"verified-subject",OKX_DEMO_RECOVERY_ACCOUNT_SCOPE:"verified-demo-account-scope"};
  const Rpc=createOkxDemoExecutionLedgerRpcClass(Base,Ledger);
  const instance=new Rpc(ctx,env);
  assert.deepEqual(calls[0],["base",ctx,env]);
@@ -130,6 +130,7 @@ test("RPC adapter fixes the scope from trusted Worker environment and delegates 
  assert.equal(calls[1][2].scopeId,"scope-b");
  assert.equal(calls[1][2].cryptoProvider,globalThis.crypto);
  assert.equal(calls[1][2].approvalAuthority.capability,"trusted-reviewer-boundary");
+ assert.equal(calls[1][2].recoveryAccountScope,"verified-demo-account-scope");
  const sessionSecret="v".repeat(43),now=Date.now();
  await instance.createReviewerSession({sessionHash:await sessionHash(sessionSecret),subject:"verified-subject",createdAt:now,now,absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
  assert.deepEqual(await instance.createIntent({intentId:"i"}),{ok:true});
@@ -317,5 +318,54 @@ test("OAuth start admission is atomically capped per client and isolates buckets
  assert.deepEqual(await instance.admitOAuthStart({now,bucket:bucketB}),{allowed:true,retryAt:now+600000});
  assert.deepEqual(await instance.admitOAuthStart({now:now+600000,bucket:bucketA}),{allowed:true,retryAt:now+1200000});
  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM okx_demo_oauth_start_admission").get().count,1);
+ db.close();
+});
+
+
+
+test("history recovery RPC derives reviewer principal from the verified allowlisted session",async()=>{
+ const db=new DatabaseSync(":memory:");
+ const calls=[];
+ class DurableObjectBase {constructor(){}}
+ class Ledger {
+  constructor(ctx,config){this.authority=config.approvalAuthority;}
+  createHistoryRecoveryApprovalTicket(input){calls.push(["create",input]);return {created:true};}
+  approveHistoryRecoveryTicket(input){calls.push(["approve",input]);return {approved:true};}
+  commitApprovedHistoryRecovery(input){calls.push(["commit",input]);return {committed:true};}
+  getHistoryRecoveryApprovalTicket(id){return {ticketId:id};}
+  getHistoryRecoveryAttestationByIdempotencyKey(key){return {idempotencyKey:key};}
+ }
+ const ctx={storage:sqliteStorage(db)};
+ const env={OKX_DEMO_EXECUTION_SCOPE_ID:"scope-recovery-rpc",GOOGLE_REVIEWER_SUBJECTS:"verified-reviewer-subject"};
+ const Rpc=createOkxDemoExecutionLedgerRpcClass(DurableObjectBase,Ledger);
+ const instance=new Rpc(ctx,env);
+ const secret="r".repeat(43),now=Date.now();
+ await instance.createReviewerSession({sessionHash:await sessionHash(secret),
+  subject:"verified-reviewer-subject",createdAt:now,now,
+  absoluteExpiresAt:now+60000,idleExpiresAt:now+30000});
+ assert.deepEqual(await instance.createHistoryRecoveryApprovalTicket({
+  ticketId:"recovery-ticket-0001",authority:{forged:true}
+ }),{created:true});
+ assert.deepEqual(await instance.approveHistoryRecoveryTicket({
+  ticketId:"recovery-ticket-0001",sessionSecret:secret,
+  principal:{subject:"attacker",roles:["reviewer"]}
+ }),{approved:true});
+ assert.deepEqual(await instance.commitApprovedHistoryRecovery({
+  ticketId:"recovery-ticket-0001",sessionSecret:secret,
+  principal:{subject:"attacker",roles:["reviewer"]}
+ }),{committed:true});
+ const create=calls.find(call=>call[0]==="create")[1];
+ const approve=calls.find(call=>call[0]==="approve")[1];
+ const commit=calls.find(call=>call[0]==="commit")[1];
+ assert.equal(create.authority.capability,"trusted-reviewer-boundary");
+ assert.equal(approve.principal.subject,"verified-reviewer-subject");
+ assert.deepEqual(approve.principal.roles,["reviewer"]);
+ assert.equal(approve.authority.capability,"trusted-reviewer-boundary");
+ assert.equal("sessionSecret" in approve,false);
+ assert.equal(commit.principal.subject,"verified-reviewer-subject");
+ assert.equal(commit.authority.capability,"trusted-reviewer-boundary");
+ assert.equal("sessionSecret" in commit,false);
+ assert.deepEqual(await instance.getHistoryRecoveryApprovalTicket("ticket-a"),{ticketId:"ticket-a"});
+ assert.deepEqual(await instance.getHistoryRecoveryAttestationByIdempotencyKey("key-a"),{idempotencyKey:"key-a"});
  db.close();
 });

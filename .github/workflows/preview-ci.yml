@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "preview/**"
+      - "fix/**"
   push:
     branches: ["preview/**"]
 permissions:

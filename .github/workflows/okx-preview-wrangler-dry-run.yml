@@ -8,6 +8,8 @@ on:
   pull_request:
     branches:
       - preview/integrate-oauth-with-pnl-freshness-v1
+      - fix/integrate-pnl-into-oauth-preview-v1
+      - fix/durable-object-history-recovery-v1
 
 permissions:
   contents: read

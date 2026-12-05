@@ -20,7 +20,7 @@ function fixture() {
   };
   const cryptoProvider = globalThis.crypto;
   const authority = Object.freeze({ trustedReviewerBoundary: true });
-  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000,approvalAuthority:authority});
+  const ledger = new OkxDemoExecutionLedger({storage},{scopeId:"demo-account-scope-1",cryptoProvider,clock:()=>1800000000000,approvalAuthority:authority,recoveryAccountScope:"demo-account-scope-1"});
   return {db,ledger,authority,storage};
 }
 const now=1800000000000;
@@ -612,4 +612,159 @@ test("restart freeze-owner backfill excludes never-submitted pending and rejecte
    .all("demo-account-scope-1").map(row=>row.intent_id);
   assert.deepEqual(owners,["submitted"]);
  } finally {db.close();}
+});
+
+
+
+test("Durable Object history-gap recovery is scoped, reviewer-approved, atomic, idempotent and attested",async()=>{
+ const {db,ledger,authority,storage}=fixture();
+ let clock=now;
+ ledger.clock=()=>clock;
+ try{
+  const streamKey="okx_demo_fills:BTC-USDT-SWAP";
+  ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:"100",complete:true,
+   committedAt:now,baselineHighWaterBillId:"100"});
+  ledger.beginIncrementalRefresh(streamKey,now+1);
+  const gapRecords=[
+   {billId:"110",instType:"SWAP",instId:"BTC-USDT-SWAP"},
+   {billId:"105",instType:"SWAP",instId:"BTC-USDT-SWAP"}
+  ];
+  const makeEvent=billId=>({eventId:"okx_demo_fills:BTC-USDT-SWAP:"+billId,
+   source:"okx_demo_fills",sourceRef:"BTC-USDT-SWAP:"+billId,
+   occurredAt:now+2,pnlUsdt:1,details:{instrumentId:"BTC-USDT-SWAP"}});
+  ledger.commitIncrementalPnlRefreshPage({streamKey,records:gapRecords,
+   events:gapRecords.map(row=>makeEvent(row.billId)),cursorBillId:"105",
+   status:"HISTORY_GAP",committedAt:now+2});
+  const state=ledger.getIncrementalRefreshState(streamKey);
+  assert.equal(state.status,"HISTORY_GAP");
+  const ticketInput={authority,ticketId:"recovery-ticket-0001",
+   payloadFingerprint:"a".repeat(64),expectedState:state,
+   approvalIdempotencyKey:"recovery-approval-key-0001",
+   createdAt:now+3,expiresAt:now+60000};
+  const otherScopeLedger=new OkxDemoExecutionLedger({storage},{scopeId:"different-demo-scope",
+   cryptoProvider:globalThis.crypto,clock:()=>now+3,approvalAuthority:authority,
+   recoveryAccountScope:"different-account-scope"});
+  assert.throws(()=>otherScopeLedger.createHistoryRecoveryApprovalTicket({
+   ...ticketInput,ticketId:"cross-scope-recovery-ticket-01"
+  }),/RECOVERY_GAP_STATE_CHANGED/);
+  assert.throws(()=>ledger.createHistoryRecoveryApprovalTicket({...ticketInput,authority:{}}),
+   /RECOVERY_SERVICE_AUTHORITY_REQUIRED/);
+  clock=now+3;
+  assert.deepEqual(ledger.createHistoryRecoveryApprovalTicket(ticketInput),
+   {ticketId:"recovery-ticket-0001",duplicate:false});
+  assert.deepEqual(ledger.createHistoryRecoveryApprovalTicket(ticketInput),
+   {ticketId:"recovery-ticket-0001",duplicate:true});
+  const principal={subject:"reviewer-google-subject",roles:["reviewer"]};
+  clock=now+4;
+  assert.throws(()=>ledger.approveHistoryRecoveryTicket({...ticketInput,
+   principal:{subject:principal.subject,roles:[]},confirmationPhrase:"RECOVER DEMO HISTORY GAP",
+   approvedAt:now+4}),/RECOVERY_REVIEWER_APPROVAL_REQUIRED/);
+  assert.deepEqual(ledger.approveHistoryRecoveryTicket({...ticketInput,principal,
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvedAt:now+4}),
+   {ticketId:"recovery-ticket-0001",approved:true,duplicate:false});
+  assert.deepEqual(ledger.approveHistoryRecoveryTicket({...ticketInput,principal,
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvedAt:now+4}),
+   {ticketId:"recovery-ticket-0001",approved:true,duplicate:true});
+  const recoveredRecords=[
+   ...gapRecords,
+   {billId:"103",instType:"SWAP",instId:"BTC-USDT-SWAP"}
+  ];
+  const recoveredEvents=recoveredRecords.map(row=>makeEvent(row.billId));
+  const commitInput={authority,ticketId:"recovery-ticket-0001",
+   payloadFingerprint:"a".repeat(64),approvalIdempotencyKey:"recovery-approval-key-0001",
+   principal,expectedState:state,records:recoveredRecords,events:recoveredEvents,
+   accountScope:"demo-account-scope-1",evidenceSha256:"b".repeat(64),
+   attestationId:"recovery-attestation-0001",fromBillIdExclusive:"100",
+   toBillIdInclusive:"110",committedAt:now+5};
+  clock=now+5;
+  const committed=ledger.commitApprovedHistoryRecovery(commitInput);
+  assert.equal(committed.status,"COMPLETE");
+  assert.equal(committed.duplicate,false);
+  assert.equal(committed.recoveredRows,1);
+  assert.equal(ledger.getIncrementalRefreshState(streamKey).status,"COMPLETE");
+  assert.equal(ledger.getIncrementalRefreshState(streamKey).lastSuccessfulHighWaterBillId,"110");
+  assert.equal(ledger.getHistoryRecoveryApprovalTicket("recovery-ticket-0001").consumedAt,now+5);
+  assert.equal(ledger.getHistoryRecoveryAttestationByIdempotencyKey("recovery-approval-key-0001").recoveredRows,1);
+  const replay=ledger.commitApprovedHistoryRecovery(commitInput);
+  assert.equal(replay.duplicate,true);
+  assert.equal(replay.recoveredRows,1);
+  assert.throws(()=>ledger.commitApprovedHistoryRecovery({...commitInput,evidenceSha256:"c".repeat(64)}),
+   /RECOVERY_IDEMPOTENCY_COLLISION/);
+  assert.throws(()=>db.prepare("UPDATE demo_history_recovery_approval_audit SET actor='tamper' WHERE scope_id=?")
+   .run("demo-account-scope-1"),/append-only/);
+  assert.throws(()=>db.prepare("DELETE FROM demo_history_recovery_attestations WHERE scope_id=?")
+   .run("demo-account-scope-1"),/immutable/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM demo_history_recovery_approval_audit WHERE scope_id=?")
+   .get("demo-account-scope-1").n,3);
+ }finally{db.close();}
+});
+
+test("Durable Object history recovery rejects stale state, cross-scope attestation and account-bills stream",async()=>{
+ const {db,ledger,authority}=fixture();
+ let clock=now;
+ ledger.clock=()=>clock;
+ try{
+  const streamKey="okx_demo_fills:BTC-USDT-SWAP";
+  ledger.commitRealizedPnlImportPage({streamKey,events:[],cursorBillId:"100",complete:true,
+   committedAt:now,baselineHighWaterBillId:"100"});
+  ledger.beginIncrementalRefresh(streamKey,now+1);
+  const record={billId:"110",instType:"SWAP",instId:"BTC-USDT-SWAP"};
+  const event={eventId:"okx_demo_fills:BTC-USDT-SWAP:110",source:"okx_demo_fills",
+   sourceRef:"BTC-USDT-SWAP:110",occurredAt:now+2,pnlUsdt:1,details:{instrumentId:"BTC-USDT-SWAP"}};
+  ledger.commitIncrementalPnlRefreshPage({streamKey,records:[record],events:[event],
+   cursorBillId:"110",status:"HISTORY_GAP",committedAt:now+2});
+  const state=ledger.getIncrementalRefreshState(streamKey);
+  clock=now+3;
+  const ticket={authority,ticketId:"stale-recovery-ticket-01",payloadFingerprint:"d".repeat(64),
+   expectedState:state,approvalIdempotencyKey:"stale-recovery-approval-01",
+   createdAt:now+3,expiresAt:now+60000};
+  ledger.createHistoryRecoveryApprovalTicket(ticket);
+  assert.throws(()=>ledger.createHistoryRecoveryApprovalTicket({...ticket,
+   ticketId:"account-bills-ticket-01",
+   expectedState:{...state,streamKey:"okx_demo_account_bills:USDT"}}),
+   /INVALID_HISTORY_RECOVERY_STATE/);
+  clock=now+4;
+  const principal={subject:"reviewer",roles:["reviewer"]};
+  ledger.approveHistoryRecoveryTicket({...ticket,principal,
+   confirmationPhrase:"RECOVER DEMO HISTORY GAP",approvedAt:now+4});
+  clock=now+5;
+  assert.throws(()=>ledger.commitApprovedHistoryRecovery({authority,ticketId:ticket.ticketId,
+   payloadFingerprint:ticket.payloadFingerprint,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   principal,expectedState:state,records:[record],events:[event],
+   accountScope:"different-account-scope",evidenceSha256:"e".repeat(64),
+   attestationId:"wrong-scope-attestation-01",fromBillIdExclusive:"100",
+   toBillIdInclusive:"110",committedAt:now+5}),/INVALID_HISTORY_RECOVERY_COMMIT/);
+  db.prepare("UPDATE okx_demo_incremental_refresh_state SET updated_at=? WHERE scope_id=? AND stream_key=?")
+   .run(now+9,"demo-account-scope-1",streamKey);
+  clock=now+10;
+  assert.throws(()=>ledger.commitApprovedHistoryRecovery({authority,ticketId:ticket.ticketId,
+   payloadFingerprint:ticket.payloadFingerprint,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   principal,expectedState:state,records:[record],events:[event],
+   accountScope:"demo-account-scope-1",evidenceSha256:"e".repeat(64),
+   attestationId:"stale-attestation-0001",fromBillIdExclusive:"100",
+   toBillIdInclusive:"110",committedAt:now+10}),/RECOVERY_GAP_STATE_CHANGED/);
+  assert.equal(ledger.getHistoryRecoveryApprovalTicket(ticket.ticketId).consumedAt,null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM demo_history_recovery_attestations WHERE scope_id=?")
+   .get("demo-account-scope-1").n,0);
+ }finally{db.close();}
+});
+
+
+test("Durable Object history recovery fails closed when trusted account scope is not configured",()=>{
+ const {db,storage,authority}=fixture();
+ const unconfigured=new OkxDemoExecutionLedger({storage},{
+  scopeId:"demo-account-scope-1",cryptoProvider:globalThis.crypto,clock:()=>now,
+  approvalAuthority:authority
+ });
+ try{
+  assert.throws(()=>unconfigured.commitApprovedHistoryRecovery({
+   authority,ticketId:"recovery-ticket-unconfigured-01",
+   payloadFingerprint:"f".repeat(64),approvalIdempotencyKey:"recovery-key-unconfigured-01",
+   principal:{subject:"reviewer",roles:["reviewer"]},
+   expectedState:{},records:[{billId:"2"}],events:[],
+   accountScope:"demo-account-scope-1",evidenceSha256:"e".repeat(64),
+   attestationId:"recovery-attestation-unconfigured-01",
+   fromBillIdExclusive:"1",toBillIdInclusive:"2",committedAt:now
+  }),/INVALID_HISTORY_RECOVERY_COMMIT/);
+ }finally{db.close();}
 });

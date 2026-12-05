@@ -30,7 +30,10 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
         ? env.GOOGLE_REVIEWER_SUBJECTS.split(",").map(value=>value.trim()).filter(Boolean)
         : [];
       this.#allowedReviewerSubjects = new Set(allowedSubjects);
-      this.ledger = new LedgerClass(ctx, { scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority });
+      this.ledger = new LedgerClass(ctx, {
+        scopeId, cryptoProvider: globalThis.crypto, approvalAuthority: this.#approvalAuthority,
+        recoveryAccountScope: env?.OKX_DEMO_RECOVERY_ACCOUNT_SCOPE
+      });
     }
     async #scheduleAlarm() {
       if (typeof this.ledger.getNextReconciliationAt !== "function" ||
@@ -351,6 +354,34 @@ export function createOkxDemoExecutionLedgerRpcClass(DurableObjectBase, LedgerCl
     async beginIncrementalRefresh(streamKey,committedAt) { return this.ledger.beginIncrementalRefresh(streamKey,committedAt); }
     async getIncrementalRefreshState(streamKey) { return this.ledger.getIncrementalRefreshState(streamKey); }
     async commitIncrementalPnlRefreshPage(input) { return this.ledger.commitIncrementalPnlRefreshPage(input); }
+
+    // Internal Worker-to-DO recovery RPCs. Reviewer identity is derived only
+    // from the independently verified, allowlisted Google reviewer session.
+    async createHistoryRecoveryApprovalTicket(input) {
+      return this.ledger.createHistoryRecoveryApprovalTicket({
+        ...input,authority:this.#approvalAuthority
+      });
+    }
+    async approveHistoryRecoveryTicket(input) {
+      const reviewer=await this.#verifiedReviewer(input?.sessionSecret);
+      const {sessionSecret,...safeInput}=input;
+      return this.ledger.approveHistoryRecoveryTicket({
+        ...safeInput,principal:{subject:reviewer,roles:["reviewer"]},authority:this.#approvalAuthority
+      });
+    }
+    async commitApprovedHistoryRecovery(input) {
+      const reviewer=await this.#verifiedReviewer(input?.sessionSecret);
+      const {sessionSecret,...safeInput}=input;
+      return this.ledger.commitApprovedHistoryRecovery({
+        ...safeInput,principal:{subject:reviewer,roles:["reviewer"]},authority:this.#approvalAuthority
+      });
+    }
+    async getHistoryRecoveryApprovalTicket(ticketId) {
+      return this.ledger.getHistoryRecoveryApprovalTicket(ticketId);
+    }
+    async getHistoryRecoveryAttestationByIdempotencyKey(idempotencyKey) {
+      return this.ledger.getHistoryRecoveryAttestationByIdempotencyKey(idempotencyKey);
+    }
     async getRiskMetrics(input) { return this.ledger.getRiskMetrics(input); }
     async getFreeze() { return this.ledger.getFreeze(); }
   };

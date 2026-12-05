@@ -55,7 +55,7 @@ function fixture({onAuthenticate=()=>{}}={}){
 
 test("service prepares evidence-bound ticket, requires verified reviewer, then commits recovery",async()=>{
  const f=fixture();try{
-  const ticket=f.service.prepare({manifest,evidenceBytes});
+  const ticket=await f.service.prepare({manifest,evidenceBytes});
   assert.equal(ticket.approvalRequired,true);
   assert.equal(ticket.authorizedForRecovery,false);
   await assert.rejects(()=>f.service.approve({ticketId:ticket.ticketId,
@@ -95,7 +95,7 @@ test("recover uses a private evidence snapshot across reviewer authentication",a
   }
  }});
  try{
-  const ticket=f.service.prepare({manifest,evidenceBytes});
+  const ticket=await f.service.prepare({manifest,evidenceBytes});
   await f.service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
    manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
   const result=await f.service.recover({ticketId:ticket.ticketId,
@@ -106,24 +106,24 @@ test("recover uses a private evidence snapshot across reviewer authentication",a
  }finally{f.close();}
 });
 
-test("service rejects BOM-prefixed signed evidence before preparing approval",()=>{
+test("service rejects BOM-prefixed signed evidence before preparing approval",async()=>{
  const f=fixture();try{
   const bomEvidence=Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),evidenceBytes]);
   const unsigned={...manifest,evidence_sha256:hash(bomEvidence)};
   delete unsigned.signature;
   const bomManifest={...unsigned,signature:{algorithm:"Ed25519",key_id:"archive-key-1",
    value:sign(null,Buffer.from(canonicalizeRecoveryManifest(unsigned),"utf8"),privateKey).toString("base64")}};
-  assert.throws(()=>f.service.prepare({manifest:bomManifest,evidenceBytes:bomEvidence}),
+  await assert.rejects(()=>f.service.prepare({manifest:bomManifest,evidenceBytes:bomEvidence}),
    /RECOVERY_EVIDENCE_BOM_NOT_ALLOWED/);
  }finally{f.close();}
 });
-test("service rejects missing trusted archive configuration and altered evidence",()=>{
+test("service rejects missing trusted archive configuration and altered evidence",async()=>{
  const f=fixture();try{
   assert.throws(()=>createOkxDemoHistoryRecoveryService({ledger:f.ledger,recoveryAuthority:f.recoveryAuthority,
    authenticatePrincipal:async()=>({subject:"reviewer",roles:["reviewer"]}),
    trustedKeys:[],trustedSources,expectedAccountScope:accountScope}),/RECOVERY_TRUST_CONFIGURATION_REQUIRED/);
   const changed=Buffer.from(evidenceBytes.toString()+" ");
-  assert.throws(()=>f.service.prepare({manifest,evidenceBytes:changed}),/RECOVERY_EVIDENCE_DIGEST_MISMATCH/);
+  await assert.rejects(()=>f.service.prepare({manifest,evidenceBytes:changed}),/RECOVERY_EVIDENCE_DIGEST_MISMATCH/);
  }finally{f.close();}
 });
 
@@ -160,7 +160,7 @@ test("service recovers raw account bills without converting them into realized P
    authenticatePrincipal:async request=>request==="valid-reviewer"?{subject:"reviewer-sub",roles:["reviewer"]}:null,
    trustedKeys,trustedSources:[{sourceId,issuer:"archive-operator",accountScope,streams:["account-bills:USDT"]}],
    expectedAccountScope:accountScope,clock:()=>20});
-  const ticket=service.prepare({manifest:archiveManifest,evidenceBytes:archiveBytes});
+  const ticket=await service.prepare({manifest:archiveManifest,evidenceBytes:archiveBytes});
   await service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
    manifest:archiveManifest,evidenceBytes:archiveBytes,request:"valid-reviewer",
    confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
@@ -179,7 +179,7 @@ test("service recovers raw account bills without converting them into realized P
 test("ledger rejects ticket issuance and approval after the exact history gap has closed",async()=>{
  const f=fixture();
  try{
-  const first=f.service.prepare({manifest,evidenceBytes});
+  const first=await f.service.prepare({manifest,evidenceBytes});
   const staleState=f.ledger.getIncrementalRefreshState("okx_demo_fills:"+instrument);
   const secondTicketId="recovery-ticket-stale-0002";
   const secondApprovalKey="recovery-approval-stale-0002";
@@ -207,5 +207,38 @@ test("ledger rejects ticket issuance and approval after the exact history gap ha
    confirmationPhrase:"RECOVER DEMO HISTORY GAP",
    approvalIdempotencyKey:secondApprovalKey,approvedAt:21
   }),/RECOVERY_GAP_STATE_CHANGED/);
+ }finally{f.close();}
+});
+
+
+test("service supports asynchronous Durable Object RPC and forwards the opaque reviewer session",async()=>{
+ const f=fixture();
+ const sessionSecret="A".repeat(43);
+ try{
+  const rpcLedger={
+   getIncrementalRefreshState:async key=>f.ledger.getIncrementalRefreshState(key),
+   createHistoryRecoveryApprovalTicket:async input=>f.ledger.createHistoryRecoveryApprovalTicket(input),
+   approveHistoryRecoveryTicket:async input=>{
+    assert.equal(input.sessionSecret,sessionSecret);
+    const {sessionSecret:ignored,...safeInput}=input;
+    return f.ledger.approveHistoryRecoveryTicket(safeInput);
+   },
+   commitApprovedHistoryRecovery:async input=>{
+    assert.equal(input.sessionSecret,sessionSecret);
+    const {sessionSecret:ignored,...safeInput}=input;
+    return f.ledger.commitApprovedHistoryRecovery(safeInput);
+   },
+   getHistoryRecoveryApprovalTicket:async id=>f.ledger.getHistoryRecoveryApprovalTicket(id),
+   getHistoryRecoveryAttestationByIdempotencyKey:async key=>f.ledger.getHistoryRecoveryAttestationByIdempotencyKey(key)
+  };
+  const service=createOkxDemoHistoryRecoveryService({ledger:rpcLedger,recoveryAuthority:f.recoveryAuthority,
+   authenticatePrincipal:async()=>({subject:"reviewer-sub",roles:["reviewer"],sessionSecret}),
+   trustedKeys,trustedSources,expectedAccountScope:accountScope,clock:()=>20});
+  const ticket=await service.prepare({manifest,evidenceBytes});
+  await service.approve({ticketId:ticket.ticketId,approvalIdempotencyKey:ticket.approvalIdempotencyKey,
+   manifest,evidenceBytes,request:"valid-reviewer",confirmationPhrase:"RECOVER DEMO HISTORY GAP"});
+  const result=await service.recover({ticketId:ticket.ticketId,
+   approvalIdempotencyKey:ticket.approvalIdempotencyKey,manifest,evidenceBytes,request:"valid-reviewer"});
+  assert.equal(result.status,"COMPLETE");
  }finally{f.close();}
 });

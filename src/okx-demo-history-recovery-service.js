@@ -56,12 +56,12 @@ export function createOkxDemoHistoryRecoveryService({
   if(typeof clock!=="function"||!Number.isSafeInteger(ticketTtlMs)||ticketTtlMs<30000||ticketTtlMs>900000)
     fail("RECOVERY_SERVICE_CONFIGURATION_INVALID");
 
-  function prepareEvidence({manifest,evidenceBytes}={}) {
+  async function prepareEvidence({manifest,evidenceBytes}={}) {
     if(!manifest||!(Buffer.isBuffer(evidenceBytes)||evidenceBytes instanceof Uint8Array))
       fail("RECOVERY_EVIDENCE_INPUT_REQUIRED");
     const streamKey=STREAMS.get(manifest.stream_key);
     if(!streamKey) fail("RECOVERY_STREAM_UNSUPPORTED");
-    const refreshState=ledger.getIncrementalRefreshState(streamKey);
+    const refreshState=await ledger.getIncrementalRefreshState(streamKey);
     const prepared=prepareHistoryRecoveryApproval({
       manifest,evidenceBytes,trustedKeys,trustedSources,
       expectedAccountScope,refreshState
@@ -80,13 +80,13 @@ export function createOkxDemoHistoryRecoveryService({
   }
 
   return Object.freeze({
-    prepare({manifest,evidenceBytes}={}) {
-      const value=prepareEvidence({manifest,evidenceBytes});
+    async prepare({manifest,evidenceBytes}={}) {
+      const value=await prepareEvidence({manifest,evidenceBytes});
       const createdAt=clock();
       if(!Number.isSafeInteger(createdAt)||createdAt<0) fail("RECOVERY_CLOCK_INVALID");
       const ticketId=randomUUID();
       const approvalIdempotencyKey=randomUUID();
-      ledger.createHistoryRecoveryApprovalTicket({
+      await ledger.createHistoryRecoveryApprovalTicket({
         authority:recoveryAuthority,ticketId,payloadFingerprint:value.payloadFingerprint,
         expectedState:value.refreshState,approvalIdempotencyKey,createdAt,expiresAt:createdAt+ticketTtlMs
       });
@@ -101,13 +101,13 @@ export function createOkxDemoHistoryRecoveryService({
     async approve({ticketId,approvalIdempotencyKey,manifest:manifestInput,evidenceBytes:evidenceInput,request,confirmationPhrase}={}) {
       const manifest=manifestInput&&typeof manifestInput==="object"?structuredClone(manifestInput):manifestInput;
       const evidenceBytes=Buffer.isBuffer(evidenceInput)||evidenceInput instanceof Uint8Array?Buffer.from(evidenceInput):evidenceInput;
-      const value=prepareEvidence({manifest,evidenceBytes});
+      const value=await prepareEvidence({manifest,evidenceBytes});
       const principal=await verifiedPrincipal(request);
       const approvedAt=clock();
       if(!Number.isSafeInteger(approvedAt)||approvedAt<0) fail("RECOVERY_CLOCK_INVALID");
       return ledger.approveHistoryRecoveryTicket({
         authority:recoveryAuthority,ticketId,payloadFingerprint:value.payloadFingerprint,principal,
-        confirmationPhrase,approvalIdempotencyKey,approvedAt
+        sessionSecret:principal.sessionSecret,confirmationPhrase,approvalIdempotencyKey,approvedAt
       });
     },
 
@@ -119,10 +119,10 @@ export function createOkxDemoHistoryRecoveryService({
 
       // A completed recovery changes HISTORY_GAP to COMPLETE. Resolve an exact
       // persisted replay before requiring the current state to still be a gap.
-      const prior=ledger.getHistoryRecoveryAttestationByIdempotencyKey?.(approvalIdempotencyKey);
+      const prior=await ledger.getHistoryRecoveryAttestationByIdempotencyKey?.(approvalIdempotencyKey);
       let value;
       if(prior) {
-        const ticket=ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
+        const ticket=await ledger.getHistoryRecoveryApprovalTicket?.(ticketId);
         if(!ticket||prior.ticketId!==ticketId||ticket.issuedApprovalIdempotencyKey!==approvalIdempotencyKey||
            ticket.approvedBy!==principal.subject||ticket.consumedAt===null||
            ticket.payloadFingerprint!==prior.payloadFingerprint)
@@ -152,7 +152,7 @@ export function createOkxDemoHistoryRecoveryService({
           reviewerSubject:prior.reviewerSubject,committedAt:prior.committedAt});
       }
 
-      value=prepareEvidence({manifest,evidenceBytes});
+      value=await prepareEvidence({manifest,evidenceBytes});
       const validation=validateHistoryRecoveryEvidence({
         manifest,evidenceBytes,trustedKeys,trustedSources
       });
@@ -168,7 +168,7 @@ export function createOkxDemoHistoryRecoveryService({
       if(!Number.isSafeInteger(committedAt)||committedAt<0) fail("RECOVERY_CLOCK_INVALID");
       return ledger.commitApprovedHistoryRecovery({
         authority:recoveryAuthority,ticketId,payloadFingerprint:value.payloadFingerprint,approvalIdempotencyKey,principal,
-        expectedState:value.refreshState,records,events,accountScope:manifest.account_scope,
+        sessionSecret:principal.sessionSecret,expectedState:value.refreshState,records,events,accountScope:manifest.account_scope,
         evidenceSha256:validation.evidenceSha256,attestationId:"recovery-"+ticketId,
         fromBillIdExclusive:manifest.coverage.from_bill_id_exclusive,
         toBillIdInclusive:manifest.coverage.to_bill_id_inclusive,committedAt
