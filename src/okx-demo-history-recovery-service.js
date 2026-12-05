@@ -14,7 +14,6 @@ const STREAMS = new Map([
   ["fills:ETH-USDT-SWAP","okx_demo_fills:ETH-USDT-SWAP"],
   ["funding:BTC-USDT-SWAP","okx_demo_funding:BTC-USDT-SWAP"],
   ["funding:ETH-USDT-SWAP","okx_demo_funding:ETH-USDT-SWAP"],
-  ["account-bills:USDT","okx_demo_account_bills:USDT"]
 ]);
 
 function fail(code) { throw new Error(code); }
