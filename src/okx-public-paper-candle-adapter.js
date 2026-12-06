@@ -63,18 +63,19 @@ export function createOkxPublicPaperCandleAdapter({
       !Number.isSafeInteger(maxMarketAgeMs) || maxMarketAgeMs < 1_000 ||
       maxMarketAgeMs > 3_600_000) fail("INVALID_OKX_PAPER_CANDLE_CONFIGURATION");
 
-  async function getLatestConfirmedBar({ instId, bar = "1m", maxFillQty, nowMs = Date.now() } = {}) {
+  async function getLatestConfirmedBar({ instId, bar = "1m", maxFillQty, nowMs = Date.now(), maxMarketAgeMs: requestMaxMarketAgeMs = maxMarketAgeMs } = {}) {
     if (!ALLOWED_INSTRUMENTS.has(instId)) fail("INSTRUMENT_NOT_ALLOWED");
     if (!ALLOWED_BARS.has(bar)) fail("BAR_NOT_ALLOWED");
     const simulatedAvailableQty = positive(maxFillQty, "SIMULATED_FILL_CAP_REQUIRED");
     if (!Number.isSafeInteger(nowMs) || nowMs <= 0) fail("INVALID_PAPER_CLOCK");
+    if (!Number.isSafeInteger(requestMaxMarketAgeMs) || requestMaxMarketAgeMs < 1_000 || requestMaxMarketAgeMs > 21_600_000) fail("INVALID_PAPER_MARKET_AGE_LIMIT");
 
     const rows = await readCandles(fetchImpl, instId, bar, timeoutMs);
     const row = rows.find(item => Array.isArray(item) && item.length >= 9 && item[8] === "1");
     if (!row) fail("OKX_CONFIRMED_CANDLE_MISSING");
     const timestampMs = Number(row[0]);
     if (!Number.isSafeInteger(timestampMs) || timestampMs <= 0 ||
-        timestampMs > nowMs || nowMs - timestampMs > maxMarketAgeMs) {
+        timestampMs > nowMs || nowMs - timestampMs > requestMaxMarketAgeMs) {
       fail("OKX_CONFIRMED_CANDLE_STALE");
     }
     const open = positive(row[1], "OKX_CANDLE_OHLC_INVALID");
@@ -96,7 +97,7 @@ export function createOkxPublicPaperCandleAdapter({
       source: "OKX_PUBLIC_CONFIRMED_CANDLE",
       authenticated: false,
       liquidityAssumption: "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY",
-      exchangeBaseVolume: volume
+      exchangeVolumeContracts: volume
     });
   }
 
