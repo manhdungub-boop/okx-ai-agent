@@ -31,6 +31,7 @@ test("connects public confirmed candle data to the offline Paper Trading ledger 
   assert.equal(result.status, "filled");
   assert.equal(ledger.events.length, 1);
   assert.equal(ledger.events[0].eventId, "paper-fill:paper-cycle-1:" + market.timestampMs);
+  assert.equal(ledger.events[0].contractValue, 1);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].instId, order.instrument);
   assert.equal(calls[0].maxFillQty, 1);
