@@ -71,6 +71,41 @@ class IndicatorTests(unittest.TestCase):
     def test_analyze_history_guard(self):
         self.assertIsNone(analyze("BTC-USDT", [candle(100.0)] * 30))
 
+    def test_run_once_missing_position_mark_fails_closed_without_crashing(self):
+        from agent import Signal, run_once
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        ledger = {
+            "cash_usdt": 729.0,
+            "positions": {"CT-USDT": {"quantity": 1.0, "entry_price": 1.0}},
+            "signals": [],
+            "closed_trades": [],
+            "risk_state": None,
+        }
+        signal = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch("agent.get_spot_universe", return_value=[
+                    {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
+                ]), patch("agent.load_ledger", return_value=ledger), \\
+                     patch("agent.fetch_candles", return_value=[["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]]), \\
+                     patch("agent.analyze", return_value=signal), \\
+                     patch("agent.is_fresh_closed_candle", return_value=True), \\
+                     patch("agent.is_new_closed_candle", return_value=True), \\
+                     patch("agent.time.sleep"), patch("agent.send_telegram"), \\
+                     patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+                    self.assertEqual(run_once(), 0)
+                self.assertNotIn("BTC-USDT", ledger["positions"])
+                self.assertFalse(ledger["risk_state"]["entries_allowed"])
+                self.assertEqual(ledger["risk_state"]["halt_reason"], "MISSING_POSITION_MARK")
+                self.assertEqual(ledger["risk_state"]["missing_marks"], ["CT-USDT"])
+                self.assertTrue(Path("data/paper_ledger.json").exists())
+            finally:
+                os.chdir(previous_directory)
+
     def test_scan_does_not_count_market_with_unusable_candle_history(self):
         from agent import run_once
         with TemporaryDirectory() as directory:
