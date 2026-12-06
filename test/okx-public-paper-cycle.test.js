@@ -90,7 +90,8 @@ test("rejects paper orders that violate OKX lot size, minimum size or tick size"
   for (const invalidOrder of [
     { ...order, quantity: 1.005 },
     { ...order, quantity: 0.001 },
-    { ...order, limitPrice: 100.05 }
+    { ...order, limitPrice: 100.05 },
+    { ...order, limitPrice: 100.001 }
   ]) {
     await assert.rejects(() => runOkxPublicPaperCycle({
       adapter, ledger, order: invalidOrder, maxFillQty: 1, nowMs,
