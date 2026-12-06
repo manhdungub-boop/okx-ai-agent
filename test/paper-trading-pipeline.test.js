@@ -113,3 +113,20 @@ test("persists signed funding receipts in the SQLite paper ledger", () => {
   assert.ok(Math.abs(shortPortfolio.realizedPnlUsdt - (-0.0606)) < 1e-12);
   shortCtx.cleanup();
 });
+
+test("uses contract face value consistently for ledger PnL, fees and funding", () => {
+  const ctx = make();
+  const result = run(ctx.ledger, {
+    market: market({ contractValue: 0.01 }),
+    fundingRate: 0.0001,
+    fundingPeriods: 2
+  });
+  assert.equal(result.status, "filled");
+  assert.ok(Math.abs(result.execution.fees - 0.001) < 1e-12);
+  assert.ok(Math.abs(result.execution.funding - 0.0004) < 1e-12);
+  const portfolio = ctx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 110 } });
+  assert.ok(Math.abs(portfolio.unrealizedPnlUsdt - 0.2) < 1e-12);
+  assert.ok(Math.abs(portfolio.realizedPnlUsdt + 0.0014) < 1e-12);
+  assert.equal(portfolio.positions["BTC-USDT-SWAP"].contractValue, 0.01);
+  ctx.cleanup();
+});
