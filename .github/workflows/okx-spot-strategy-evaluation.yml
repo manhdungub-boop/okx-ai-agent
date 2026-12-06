@@ -1,0 +1,55 @@
+name: OKX Spot strategy evaluation (public data only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-spot-strategy-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout isolated OKX Spot growth branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile evaluation scripts
+        run: python -m compileall -q agent.py backtest.py walk_forward.py
+      - name: Run historical backtests (base costs)
+        run: |
+          python backtest.py --inst-id BTC-USDT --candles 720 --fee-rate 0.001 --slippage-rate 0.0005 --output data/backtest_BTC_base.json
+          python backtest.py --inst-id ETH-USDT --candles 720 --fee-rate 0.001 --slippage-rate 0.0005 --output data/backtest_ETH_base.json
+          python backtest.py --inst-id SOL-USDT --candles 720 --fee-rate 0.001 --slippage-rate 0.0005 --output data/backtest_SOL_base.json
+      - name: Run historical backtests (stressed costs)
+        run: |
+          python backtest.py --inst-id BTC-USDT --candles 720 --fee-rate 0.0015 --slippage-rate 0.0015 --output data/backtest_BTC_stress.json
+          python backtest.py --inst-id ETH-USDT --candles 720 --fee-rate 0.0015 --slippage-rate 0.0015 --output data/backtest_ETH_stress.json
+          python backtest.py --inst-id SOL-USDT --candles 720 --fee-rate 0.0015 --slippage-rate 0.0015 --output data/backtest_SOL_stress.json
+      - name: Run chronological walk-forward evaluation (base costs)
+        run: |
+          python walk_forward.py --inst-id BTC-USDT --candles 2220 --fee-rate 0.001 --slippage-rate 0.0005 --output data/walkforward_BTC_base.json
+          python walk_forward.py --inst-id ETH-USDT --candles 2220 --fee-rate 0.001 --slippage-rate 0.0005 --output data/walkforward_ETH_base.json
+          python walk_forward.py --inst-id SOL-USDT --candles 2220 --fee-rate 0.001 --slippage-rate 0.0005 --output data/walkforward_SOL_base.json
+      - name: Run chronological walk-forward evaluation (stressed costs)
+        run: |
+          python walk_forward.py --inst-id BTC-USDT --candles 2220 --fee-rate 0.0015 --slippage-rate 0.0015 --output data/walkforward_BTC_stress.json
+          python walk_forward.py --inst-id ETH-USDT --candles 2220 --fee-rate 0.0015 --slippage-rate 0.0015 --output data/walkforward_ETH_stress.json
+          python walk_forward.py --inst-id SOL-USDT --candles 2220 --fee-rate 0.0015 --slippage-rate 0.0015 --output data/walkforward_SOL_stress.json
+      - name: Upload evaluation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: okx-spot-strategy-evaluation
+          path: data/*.json
+          if-no-files-found: error
+          retention-days: 14
