@@ -25,6 +25,8 @@ class PublicMarketDataTests(unittest.TestCase):
             {"instId": "CT-USDT", "last": "0.025"},
             {"instId": "CP-USDT", "last": "0.0"},
             {"instId": "FOGO-USDT", "last": "not-a-number"},
+            {"instId": "CT-USDT", "last": True},
+            {"instId": [], "last": "1"},
             {"instId": "BTC-USDT", "last": "100000"},
         ]
         with patch("agent.okx_get", return_value=rows) as get:
@@ -144,6 +146,44 @@ class IndicatorTests(unittest.TestCase):
                     self.assertEqual(run_once(), 0)
                 ledger = json.loads(Path("data/paper_ledger.json").read_text(encoding="utf-8"))
                 self.assertEqual(ledger.get("paper_sessions", []), [])
+            finally:
+                os.chdir(previous_directory)
+
+    def test_run_once_persists_risk_and_scan_observation_metadata(self):
+        from agent import Signal, run_once
+
+        signal = Signal("BTC-USDT", "NO_TRADE", 100.0, 50.0, 101.0, 99.0, 0.0, 2.0, "test")
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                with (
+                    patch("agent.get_spot_universe", return_value=[
+                        {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
+                    ]),
+                    patch("agent.fetch_candles", return_value=[
+                        ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
+                    ]),
+                    patch("agent.analyze", return_value=signal),
+                    patch("agent.is_fresh_closed_candle", return_value=True),
+                    patch("agent.is_new_closed_candle", return_value=True),
+                    patch("agent.time.sleep"),
+                    patch("agent.send_telegram"),
+                    patch.dict(os.environ, {
+                        "PAPER_ALLOW_BUYS": "false",
+                        "PAPER_LEDGER_PATH": "data/paper_ledger.json",
+                        "BATCH_SIZE": "5",
+                    }),
+                ):
+                    self.assertEqual(run_once(), 0)
+                ledger = json.loads(Path("data/paper_ledger.json").read_text(encoding="utf-8"))
+                self.assertIsInstance(ledger.get("risk_state"), dict)
+                self.assertTrue(ledger["risk_state"].get("last_marked_at"))
+                scan = ledger.get("last_scan", {})
+                self.assertEqual(scan.get("universe_size"), 1)
+                self.assertEqual(scan.get("completed_markets"), 1)
+                self.assertEqual(scan.get("failed_markets"), 0)
+                self.assertEqual(scan.get("signals_recorded"), 1)
             finally:
                 os.chdir(previous_directory)
 
