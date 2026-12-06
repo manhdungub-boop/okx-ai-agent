@@ -31,7 +31,7 @@ export function reconstructPaperLotAccounting(events) {
     const fill = event.payload;
     if (!fill || !["buy", "sell"].includes(fill.side) ||
         !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(fill.instrument) ||
-        !Number.isFinite(fill.quantity) || fill.quantity <= 0 ||
+        !Number.isFinite(fill.quantity) || fill.quantity <= 0 ||\n        !Number.isFinite(fill.contractValue) || fill.contractValue <= 0 ||
         !Number.isFinite(fill.price) || fill.price <= 0 ||
         !Number.isFinite(fill.feesUsdt) || fill.feesUsdt < 0 ||
         !Number.isFinite(fill.fundingUsdt) ||
@@ -46,7 +46,7 @@ export function reconstructPaperLotAccounting(events) {
     while (remaining > 0 && lots.length && Math.sign(lots[0].direction) !== direction) {
       const lot = lots[0];
       const matched = Math.min(remaining, lot.remaining);
-      const grossPnlUsdt = matched * (fill.price - lot.price) * lot.direction;
+      if (lot.contractValue !== fill.contractValue) throw new Error("PAPER_CONTRACT_VALUE_CHANGED");\n      const grossPnlUsdt = matched * fill.contractValue * (fill.price - lot.price) * lot.direction;
       const entryFeesUsdt = matched * lot.feePerUnit;
       const exitFeesUsdt = matched * feePerUnit;
       const fundingUsdt = matched * (lot.fundingPerUnit + fundingPerUnit);
@@ -64,7 +64,7 @@ export function reconstructPaperLotAccounting(events) {
     if (remaining > Number.EPSILON) {
       lots.push({
         instrument: fill.instrument, eventId: event.eventId, direction,
-        price: fill.price, remaining, feePerUnit, fundingPerUnit
+        price: fill.price, remaining, feePerUnit, fundingPerUnit, contractValue: fill.contractValue
       });
     }
     books.set(fill.instrument, lots);
@@ -75,7 +75,7 @@ export function reconstructPaperLotAccounting(events) {
       openLots.push(Object.freeze({
         instrument: lot.instrument, entryEventId: lot.eventId,
         quantity: lot.remaining, direction: lot.direction > 0 ? "long" : "short",
-        entryPrice: lot.price,
+        entryPrice: lot.price, contractValue: lot.contractValue,
         remainingEntryFeesUsdt: lot.remaining * lot.feePerUnit,
         remainingFundingUsdt: lot.remaining * lot.fundingPerUnit
       }));
