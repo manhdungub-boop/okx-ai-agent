@@ -21,14 +21,14 @@ function applyEvent(state, row) {
     state.halted = false;
     state.haltReason = null;
   } else if (row.event_type === "fill") {
-    const current = state.positions[payload.instrument] ?? { quantity: 0, averageEntryPrice: 0 };
+    const current = state.positions[payload.instrument] ?? { quantity: 0, averageEntryPrice: 0, contractValue: payload.contractValue };
     const signed = payload.side === "buy" ? payload.quantity : -payload.quantity;
-    const oldQty = current.quantity;
+    if (current.contractValue !== payload.contractValue) throw new Error("PAPER_CONTRACT_VALUE_CHANGED");\n    const oldQty = current.quantity;
     const newQty = oldQty + signed;
     let realized = 0;
     if (oldQty !== 0 && Math.sign(oldQty) !== Math.sign(signed)) {
       const closed = Math.min(Math.abs(oldQty), payload.quantity);
-      realized = closed * (payload.price - current.averageEntryPrice) * Math.sign(oldQty);
+      realized = closed * payload.contractValue * (payload.price - current.averageEntryPrice) * Math.sign(oldQty);
     }
     let averageEntryPrice;
     if (newQty === 0) averageEntryPrice = 0;
@@ -37,7 +37,7 @@ function applyEvent(state, row) {
     } else {
       averageEntryPrice = (Math.abs(oldQty) * current.averageEntryPrice + payload.quantity * payload.price) / Math.abs(newQty);
     }
-    state.positions[payload.instrument] = { quantity: newQty, averageEntryPrice };
+    state.positions[payload.instrument] = { quantity: newQty, averageEntryPrice, contractValue: payload.contractValue };
     state.realizedPnlUsdt += realized - payload.feesUsdt - payload.fundingUsdt;
     state.feesUsdt += payload.feesUsdt;
     state.fundingUsdt += payload.fundingUsdt;
@@ -84,15 +84,15 @@ export class SqlitePaperPortfolioLedger {
       .run(eventId, eventType, executionId, occurredAt, payloadJson);
     return { appended: true, duplicate: false, eventId };
   }
-  recordFill({ eventId, executionId, occurredAt, instrument, side, quantity, price, feesUsdt = 0, fundingUsdt = 0 } = {}) {
+  recordFill({ eventId, executionId, occurredAt, instrument, side, quantity, contractValue, price, feesUsdt = 0, fundingUsdt = 0 } = {}) {
     if (!text(executionId) || !time(occurredAt) ||
         !["BTC-USDT-SWAP","ETH-USDT-SWAP"].includes(instrument) ||
         !["buy","sell"].includes(side) || !positive(quantity) || !positive(price) ||
-        !nonNegative(feesUsdt) || !finite(fundingUsdt)) throw new Error("INVALID_PAPER_FILL");
+        !positive(contractValue) || !nonNegative(feesUsdt) || !finite(fundingUsdt)) throw new Error("INVALID_PAPER_FILL");
     return this.#transaction(() => {
       const rows = this.#rows();
       const prior = rows.find(row => row.event_id === eventId);
-      const payload = { instrument, side, quantity, price, feesUsdt, fundingUsdt };
+      const payload = { instrument, side, quantity, contractValue, price, feesUsdt, fundingUsdt };
       if (prior) return this.#append({ eventId, eventType: "fill", executionId, occurredAt, payload });
       const state = this.#state(rows);
       if (state.halted) throw new Error("PAPER_KILL_SWITCH_ACTIVE");
@@ -126,7 +126,7 @@ export class SqlitePaperPortfolioLedger {
       if (position.quantity === 0) continue;
       const mark = marks[instrument];
       if (!positive(mark)) throw new Error("FRESH_MARK_REQUIRED:" + instrument);
-      unrealizedPnlUsdt += position.quantity * (mark - position.averageEntryPrice);
+      unrealizedPnlUsdt += position.quantity * position.contractValue * (mark - position.averageEntryPrice);
     }
     return Object.freeze({
       ...state,
