@@ -70,7 +70,10 @@ test("rejects inverse, inactive, wrong-settlement and invalid contract metadata"
     { ...spec, state: "suspend" },
     { ...spec, settleCcy: "BTC" },
     { ...spec, ctVal: "0" },
-    { ...spec, ctValCcy: "USDT" },\n    { ...spec, lotSz: "0" },\n    { ...spec, minSz: "-1" },\n    { ...spec, tickSz: "0" }
+    { ...spec, ctValCcy: "USDT" },
+    { ...spec, lotSz: "0" },
+    { ...spec, minSz: "-1" },
+    { ...spec, tickSz: "0" }
   ]) {
     const adapter = createOkxPublicPaperCandleAdapter({
       fetchImpl: async url => url.includes("/market/candles") ? response([candle]) : response([invalid])
