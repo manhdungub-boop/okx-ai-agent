@@ -5,7 +5,7 @@ import { createOkxPublicPaperCandleAdapter } from "../src/okx-public-paper-candl
 const nowMs = 1_800_000_000_000;
 const instId = "BTC-USDT-SWAP";
 const candle = [String(nowMs - 60_000), "60000", "60500", "59900", "60300", "12.5", "750000", "750000", "1"];
-const spec = { instId, instType: "SWAP", ctType: "linear", settleCcy: "USDT", ctValCcy: "BTC", ctVal: "0.01", state: "live" };
+const spec = { instId, instType: "SWAP", ctType: "linear", settleCcy: "USDT", ctValCcy: "BTC", ctVal: "0.01", lotSz: "0.01", minSz: "0.01", tickSz: "0.1", state: "live" };
 const fetchFor = (data, opts) => async (url, options) => {
   if (url.includes("/market/candles")) return response(data, opts);
   if (url.includes("/public/instruments")) return response([spec], opts);
@@ -25,8 +25,8 @@ test("maps only a confirmed public OKX candle into the Paper Trading bar shape",
   }});
   const bar = await adapter.getLatestConfirmedBar({ instId, maxFillQty: 0.02, nowMs });
   assert.deepEqual(
-    { open: bar.open, high: bar.high, low: bar.low, close: bar.close, availableQty: bar.availableQty, timestampMs: bar.timestampMs, contractValue: bar.contractValue, contractValueCurrency: bar.contractValueCurrency, settlementCurrency: bar.settlementCurrency },
-    { open: 60000, high: 60500, low: 59900, close: 60300, availableQty: 0.02, timestampMs: nowMs - 60_000, contractValue: 0.01, contractValueCurrency: "BTC", settlementCurrency: "USDT" }
+    { open: bar.open, high: bar.high, low: bar.low, close: bar.close, availableQty: bar.availableQty, timestampMs: bar.timestampMs, contractValue: bar.contractValue, contractValueCurrency: bar.contractValueCurrency, settlementCurrency: bar.settlementCurrency, lotSize: bar.lotSize, minSize: bar.minSize, priceTick: bar.priceTick },
+    { open: 60000, high: 60500, low: 59900, close: 60300, availableQty: 0.02, timestampMs: nowMs - 60_000, contractValue: 0.01, contractValueCurrency: "BTC", settlementCurrency: "USDT", lotSize: 0.01, minSize: 0.01, priceTick: 0.1 }
   );
   assert.equal(bar.source, "OKX_PUBLIC_CONFIRMED_CANDLE");
   assert.equal(bar.authenticated, false);
@@ -70,7 +70,7 @@ test("rejects inverse, inactive, wrong-settlement and invalid contract metadata"
     { ...spec, state: "suspend" },
     { ...spec, settleCcy: "BTC" },
     { ...spec, ctVal: "0" },
-    { ...spec, ctValCcy: "USDT" }
+    { ...spec, ctValCcy: "USDT" },\n    { ...spec, lotSz: "0" },\n    { ...spec, minSz: "-1" },\n    { ...spec, tickSz: "0" }
   ]) {
     const adapter = createOkxPublicPaperCandleAdapter({
       fetchImpl: async url => url.includes("/market/candles") ? response([candle]) : response([invalid])
