@@ -1,7 +1,7 @@
 const API_BASE = "https://www.okx.com";
 const MAX_RESPONSE_BYTES = 128 * 1024;
 const ALLOWED_INSTRUMENTS = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
-const ALLOWED_BARS = new Set(["1m", "5m", "15m", "1H", "4H"]);
+const ALLOWED_BARS = new Set(["1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H"]);
 
 function fail(code) { throw new Error(code); }
 function positive(value, code) {
