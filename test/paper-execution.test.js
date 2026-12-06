@@ -90,3 +90,16 @@ test("applies signed funding cash flows according to position side", () => {
   });
   assert.ok(Math.abs(shortPays.funding - 0.0404) < 1e-12);
 });
+
+test("uses contract face value when calculating USDT notional, fees and funding", () => {
+  const result = run({ market: market({ contractValue: 0.01 }) });
+  assert.equal(result.fees, 0.001);
+  assert.equal(result.funding, 0.0004);
+  assert.equal(result.assumptions.quantityUnit, "contracts");
+  assert.equal(result.assumptions.contractValue, 0.01);
+});
+
+test("rejects a missing contract multiplier instead of assuming one", () => {
+  const result = run({ market: market({ contractValue: undefined }) });
+  assert.equal(result.code, "INVALID_MARKET_BAR");
+});
