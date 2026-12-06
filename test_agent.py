@@ -123,7 +123,10 @@ class IndicatorTests(unittest.TestCase):
                     patch("agent.is_new_closed_candle", return_value=True),
                     patch("agent.time.sleep"),
                     patch("agent.send_telegram"),
-                    patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}),
+                    patch.dict(os.environ, {
+                        "PAPER_ALLOW_BUYS": "true",
+                        "PAPER_LEDGER_PATH": "data/paper_ledger.json",
+                    }),
                 ):
                     self.assertEqual(run_once(), 0)
                 self.assertNotIn("BTC-USDT", ledger["positions"])
