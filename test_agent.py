@@ -140,6 +140,18 @@ class IndicatorTests(unittest.TestCase):
             finally:
                 os.chdir(previous_directory)
 
+    def test_run_once_fails_closed_when_public_universe_is_empty(self):
+        from agent import run_once
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch("agent.get_spot_market_snapshot", return_value=([], {})):
+                    self.assertEqual(run_once(), 2)
+                self.assertFalse(Path("data/paper_ledger.json").exists())
+            finally:
+                os.chdir(previous_directory)
+
     def test_scan_does_not_count_market_with_unusable_candle_history(self):
         from agent import run_once
         with TemporaryDirectory() as directory:
