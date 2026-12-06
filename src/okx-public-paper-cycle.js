@@ -6,7 +6,7 @@ const finitePositive = value => Number.isFinite(value) && value > 0;
 const finiteNonNegative = value => Number.isFinite(value) && value >= 0;
 const onStep = (value, step) => {
   const units = value / step;
-  return Number.isFinite(units) && Math.abs(units - Math.round(units)) <= 1e-8 * Math.max(1, Math.abs(units));
+  return Number.isFinite(units) && Math.abs(units - Math.round(units)) <= Number.EPSILON * Math.max(1, Math.abs(units)) * 8;
 };
 
 /**
