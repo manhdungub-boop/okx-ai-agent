@@ -385,8 +385,8 @@ def send_telegram(message: str) -> bool:
 def run_once() -> int:
     universe, ticker_snapshot = get_spot_market_snapshot()
     if not universe:
-        print("No eligible USDT Spot markets; no signal generated.")
-        return 0
+        print("No eligible USDT Spot markets; refusing to record a successful observation.")
+        return 2
     batch_size = max(1,int(os.getenv("BATCH_SIZE","100")))
     state_path = Path("data/scan_state.json")
     try: state = json.loads(state_path.read_text()) if state_path.exists() else {}
