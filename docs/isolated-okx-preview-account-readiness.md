@@ -34,6 +34,11 @@
 10. Existing SQLite Durable Object namespaces for the OKX Demo snapshot and execution ledgers must not be created, deleted, or migrated as part of this diagnostic step.
 11. A narrowly scoped Cloudflare API token for GitHub Actions, restricted to account 92 and exact Worker/DO operations, is not yet independently verified.
 
+12. The latest read-only inventory returned 16 Worker scripts and 13 Durable Object namespaces in account 92. The dedicated Worker `okx-ai-agent-preview-sub-diagnostic` is absent. Four existing Durable Object namespaces are associated with `okx-ai-agent-preview` (two snapshot-ledger names and two execution-ledger names, including branch-suffixed namespace names). Do not infer that a new migration is safe from this inventory; verify namespace ownership and migration compatibility before any deployment.
+13. The GitHub Actions `Preview CI` run for documentation evidence commit `3efecc6bffe5069452ef115886678882b34d4f28` completed successfully as run `47698095732`. Its job executed and passed `npm run check`, `npm run check:ledger`, `npm run check:isolated-preview-config`, and `npm test`. This validates the branch at that commit, but does not deploy or prove runtime behavior.
+14. The current working branch is 108 commits ahead and 0 behind `fix/durable-object-history-recovery-v1`; comparison with `main` is divergent (1,201 ahead, 4 behind; 197 changed files). It is not suitable for a blind merge or an unreviewed PR against `main`. Existing PR #97 is a separate, older head branch and is not this working branch.
+15. The connected Runzumi workspace is currently `pending`, and its repository record is disabled with readiness reason `billing_inactive`. No Runzumi job was started and no paid runner was enabled. Keep GitHub Actions as the validated CI path while it is functioning.
+
 
 ## Release rule
 
