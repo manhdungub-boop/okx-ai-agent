@@ -50,6 +50,9 @@
 23. The GitHub Actions workflow still has an unconditional `if: ${{ false }}` deployment gate. It also expects a GitHub Actions secret named `CLOUDFLARE_API_TOKEN`; the GitHub connector cannot read Actions secret metadata or values, so existence, status, and scope of that secret are not independently verified. The workflow has not been run and must remain blocked until the token is validated through a non-deploying probe.
 24. A read-only GitHub Actions run passed all four targeted checks at commit `3efecc6bffe5069452ef115886678882b34d4f28`; this run does not certify later documentation-only commits. A separate combined GitHub commit status reported a CircleCI Pipeline error for an earlier commit. CircleCI is not connected, and plugin discovery found no CircleCI connector. Do not treat the GitHub Actions pass as proof that CircleCI is healthy; GitHub Actions is currently the validated CI path.
 
+25. A read-only GitHub Actions workflow `.github/workflows/preview-credential-readiness.yml` was added on the isolated fix branch. It checks only whether the six expected deployment/OKX Demo/Google OAuth secret names are present, verifies the Cloudflare token's active status, and checks that it can read the Worker inventory for account 92. It prints only present/missing status and fixed diagnostic messages, never secret values. It performs GET requests only and cannot deploy or alter Cloudflare resources. Its first push event has not yet been observed; wait for a workflow run before treating these checks as passed.
+
+
 
 ## Release rule
 
