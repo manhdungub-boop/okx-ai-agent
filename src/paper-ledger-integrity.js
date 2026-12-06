@@ -46,7 +46,7 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
         const fill = event.payload;
         if (!text(event.executionId) || !fill || !["BTC-USDT-SWAP", "ETH-USDT-SWAP"].includes(fill.instrument) ||
             !["buy", "sell"].includes(fill.side) || !positive(fill.quantity) ||
-            !positive(fill.price) || !nonNegative(fill.feesUsdt) || !finite(fill.fundingUsdt)) {
+            !positive(fill.price) || !positive(fill.contractValue) || !nonNegative(fill.feesUsdt) || !finite(fill.fundingUsdt)) {
           validEvents = false;
           break;
         }
