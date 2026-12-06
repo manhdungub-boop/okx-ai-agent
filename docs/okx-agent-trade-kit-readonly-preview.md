@@ -86,3 +86,11 @@ The offline simulator now preserves the signed funding cash flow: positive fundi
 Focused local Node.js 22.16.0 source-level checks for the four funding-direction cases were previously reported as 2/2 in an isolated harness, not a full repository test run or CI result. Additional SQLite pipeline integration coverage has now been added for negative funding receipts on a long (negative rate) and a short (positive rate). Inspection confirmed that the ledger already accepts signed funding values (`finite(fundingUsdt)`); no ledger validation change is required. The new SQLite integration tests have not yet been executed in this session.
 
 Official references: https://www.okx.com/help/perps-funding-fee-mechanism and https://www.okx.com/en-gb/help/funding-fees-for-perpetual-contracts-faq
+
+## Contract-unit reconciliation gate — not ready for strategy evaluation
+
+A source review found an important unit boundary that must be resolved before using this one-bar Paper Trading path for OKX USDT-margined swaps: `simulatePaperLimitOrder` and the SQLite ledger currently calculate notional/PnL as `quantity × price`, while OKX SWAP order size is expressed in contracts and the contract face value (`ctVal`) is instrument-specific. The separate public swap client already retrieves `ctVal`, and the futures risk engine includes `contracts × contractValue × price`, but the new candle-to-paper cycle does not yet pass that metadata into the paper execution/ledger path.
+
+Until this is reconciled end-to-end (contract count, face value, currency, mark-to-market PnL, fee notional, and funding notional), do not interpret the Paper Ledger USDT amounts as exchange-equivalent and do not use this cycle for strategy performance conclusions. Next implementation should source instrument metadata from the public instruments endpoint, validate exact decimal values and supported linear USDT contract currencies, and carry the normalized contract multiplier through execution, ledger position accounting, fees, funding, and tests. Keep the simulation-only boundary; do not add order routing.
+
+The signed-funding SQLite integration tests have been added, but remain unexecuted. Full repository tests and CI remain unverified.
