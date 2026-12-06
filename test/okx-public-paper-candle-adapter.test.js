@@ -5,7 +5,7 @@ import { createOkxPublicPaperCandleAdapter } from "../src/okx-public-paper-candl
 const nowMs = 1_800_000_000_000;
 const instId = "BTC-USDT-SWAP";
 const candle = [String(nowMs - 60_000), "60000", "60500", "59900", "60300", "12.5", "750000", "750000", "1"];
-const spec = { instId, instType: "SWAP", ctType: "linear", settleCcy: "USDT", ctValCcy: "BTC", ctVal: "0.01", lotSz: "0.01", minSz: "0.01", tickSz: "0.1", state: "live" };
+const spec = { instId, instType: "SWAP", ctType: "linear", settleCcy: "USDT", ctValCcy: "BTC", ctVal: "0.01", ctMult: "1", lotSz: "0.01", minSz: "0.01", tickSz: "0.1", state: "live" };
 const fetchFor = (data, opts) => async (url, options) => {
   if (url.includes("/market/candles")) return response(data, opts);
   if (url.includes("/public/instruments")) return response([spec], opts);
@@ -69,7 +69,7 @@ test("rejects inverse, inactive, wrong-settlement and invalid contract metadata"
     { ...spec, ctType: "inverse" },
     { ...spec, state: "suspend" },
     { ...spec, settleCcy: "BTC" },
-    { ...spec, ctVal: "0" },
+    { ...spec, ctVal: "0" },\n    { ...spec, ctMult: "0" },
     { ...spec, ctValCcy: "USDT" },
     { ...spec, lotSz: "0" },
     { ...spec, minSz: "-1" },
@@ -97,7 +97,7 @@ test("uses instrument-specific ETH contract face value and exchange increments",
       ? response([candle]) : response([ethSpec])
   });
   const bar = await adapter.getLatestConfirmedBar({
-    instId: "ETH-USDT-SWAP", maxFillQty: 0.1, nowMs
+    instId: "ETH-USDT-SWAP", maxFillQty: 0.01, nowMs
   });
   assert.equal(bar.contractValue, 0.1);
   assert.equal(bar.contractValueCurrency, "ETH");
