@@ -19,25 +19,26 @@ class PublicMarketDataTests(unittest.TestCase):
                 self.close()
         return Response(body if isinstance(body, bytes) else body.encode("utf-8"))
 
-    def test_get_position_mark_prices_includes_low_volume_open_positions_only(self):
+    def test_get_position_mark_prices_uses_existing_snapshot_and_filters_invalid_rows(self):
         from agent import get_position_mark_prices
-        rows = [
-            {"instId": "CT-USDT", "last": "0.025"},
-            {"instId": "CP-USDT", "last": "0.0"},
-            {"instId": "FOGO-USDT", "last": "not-a-number"},
-            {"instId": "CT-USDT", "last": True},
-            {"instId": [], "last": "1"},
-            {"instId": "BTC-USDT", "last": "100000"},
-        ]
-        with patch("agent.okx_get", return_value=rows) as get:
-            marks = get_position_mark_prices({"CT-USDT", "CP-USDT", "FOGO-USDT"})
-        get.assert_called_once_with("/api/v5/market/tickers", {"instType": "SPOT"})
+        ticker_by_id = {
+            "CT-USDT": {"instId": "CT-USDT", "last": "0.025"},
+            "CP-USDT": {"instId": "CP-USDT", "last": "0.0"},
+            "FOGO-USDT": {"instId": "FOGO-USDT", "last": "not-a-number"},
+            "BOOL-USDT": {"instId": "BOOL-USDT", "last": True},
+        }
+        with patch("agent.okx_get") as get:
+            marks = get_position_mark_prices(
+                {"CT-USDT", "CP-USDT", "FOGO-USDT", "BOOL-USDT", "MISSING-USDT"},
+                ticker_by_id,
+            )
+        get.assert_not_called()
         self.assertEqual(marks, {"CT-USDT": 0.025})
 
-    def test_get_position_mark_prices_skips_public_request_for_empty_positions(self):
+    def test_get_position_mark_prices_handles_empty_positions_without_network(self):
         from agent import get_position_mark_prices
         with patch("agent.okx_get") as get:
-            self.assertEqual(get_position_mark_prices(set()), {})
+            self.assertEqual(get_position_mark_prices(set(), {}), {})
         get.assert_not_called()
 
     def test_okx_public_get_accepts_valid_data_rows(self):
@@ -111,10 +112,10 @@ class IndicatorTests(unittest.TestCase):
                 os.chdir(directory)
                 isolated_ledger_path = Path(directory) / "isolated" / "paper_ledger.json"
                 with (
-                    patch("agent.get_spot_universe", return_value=[
-                        {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
-                    ]),
-                    patch("agent.get_position_mark_prices", return_value={}),
+                    patch("agent.get_spot_market_snapshot", return_value=(
+                        [{"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}],
+                        {},
+                    )),
                     patch("agent.load_ledger", return_value=ledger),
                     patch("agent.fetch_candles", return_value=[
                         ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
@@ -145,9 +146,10 @@ class IndicatorTests(unittest.TestCase):
             previous_directory = os.getcwd()
             try:
                 os.chdir(directory)
-                with patch("agent.get_spot_universe", return_value=[
-                    {"instId": "BTC-USDT", "last": 60000.0, "quote_volume": 5000000.0}
-                ]), patch("agent.fetch_candles", return_value=[]), patch("agent.time.sleep"), patch("agent.send_telegram"):
+                with patch("agent.get_spot_market_snapshot", return_value=(
+                    [{"instId": "BTC-USDT", "last": 60000.0, "quote_volume": 5000000.0}],
+                    {"BTC-USDT": {"instId": "BTC-USDT", "last": "60000"}},
+                )), patch("agent.fetch_candles", return_value=[]), patch("agent.time.sleep"), patch("agent.send_telegram"):
                     self.assertEqual(run_once(), 0)
                 ledger = json.loads(Path("data/paper_ledger.json").read_text(encoding="utf-8"))
                 self.assertEqual(ledger.get("paper_sessions", []), [])
@@ -163,9 +165,10 @@ class IndicatorTests(unittest.TestCase):
             try:
                 os.chdir(directory)
                 with (
-                    patch("agent.get_spot_universe", return_value=[
-                        {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
-                    ]),
+                    patch("agent.get_spot_market_snapshot", return_value=(
+                        [{"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}],
+                        {"BTC-USDT": {"instId": "BTC-USDT", "last": "100"}},
+                    )),
                     patch("agent.fetch_candles", return_value=[
                         ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
                     ]),
