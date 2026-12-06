@@ -63,3 +63,21 @@ test("rejects API errors, unexpected content types and HTTP failures", async () 
   const badHttp = createOkxPublicPaperCandleAdapter({ fetchImpl: async url => url.includes("/market/candles") ? response([candle], { status: 503 }) : response([spec]) });
   await assert.rejects(() => badHttp.getLatestConfirmedBar({ instId, maxFillQty: 1, nowMs }), /OKX_PAPER_CANDLE_HTTP_ERROR/);
 });
+
+test("rejects inverse, inactive, wrong-settlement and invalid contract metadata", async () => {
+  for (const invalid of [
+    { ...spec, ctType: "inverse" },
+    { ...spec, state: "suspend" },
+    { ...spec, settleCcy: "BTC" },
+    { ...spec, ctVal: "0" },
+    { ...spec, ctValCcy: "USDT" }
+  ]) {
+    const adapter = createOkxPublicPaperCandleAdapter({
+      fetchImpl: async url => url.includes("/market/candles") ? response([candle]) : response([invalid])
+    });
+    await assert.rejects(
+      () => adapter.getLatestConfirmedBar({ instId, maxFillQty: 1, nowMs }),
+      /OKX_SWAP_CONTRACT_SPEC_INVALID/
+    );
+  }
+});
