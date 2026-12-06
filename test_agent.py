@@ -109,6 +109,7 @@ class IndicatorTests(unittest.TestCase):
             previous_directory = os.getcwd()
             try:
                 os.chdir(directory)
+                isolated_ledger_path = Path(directory) / "isolated" / "paper_ledger.json"
                 with (
                     patch("agent.get_spot_universe", return_value=[
                         {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
@@ -125,7 +126,7 @@ class IndicatorTests(unittest.TestCase):
                     patch("agent.send_telegram"),
                     patch.dict(os.environ, {
                         "PAPER_ALLOW_BUYS": "true",
-                        "PAPER_LEDGER_PATH": "data/paper_ledger.json",
+                        "PAPER_LEDGER_PATH": str(isolated_ledger_path),
                     }),
                 ):
                     self.assertEqual(run_once(), 0)
@@ -133,7 +134,8 @@ class IndicatorTests(unittest.TestCase):
                 self.assertFalse(ledger["risk_state"]["entries_allowed"])
                 self.assertEqual(ledger["risk_state"]["halt_reason"], "MISSING_POSITION_MARK")
                 self.assertEqual(ledger["risk_state"]["missing_marks"], ["CT-USDT"])
-                self.assertTrue(Path("data/paper_ledger.json").exists())
+                self.assertTrue(isolated_ledger_path.exists())
+                self.assertEqual(json.loads(isolated_ledger_path.read_text(encoding="utf-8")), ledger)
             finally:
                 os.chdir(previous_directory)
 
