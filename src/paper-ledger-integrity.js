@@ -30,6 +30,7 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
   const snapshots = ledger.getEquitySnapshots();
   const ids = new Set();
   const quantities = {};
+  const contractValues = {};
   let expectedHalted = false;
   let expectedHaltReason = null;
   let validEvents = Array.isArray(events);
@@ -87,7 +88,8 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
     for (const instrument of instruments) {
       const expected = quantities[instrument] ?? 0;
       const received = actual[instrument]?.quantity ?? 0;
-      if (!finite(received) || Math.abs(expected - received) > toleranceUsdt) {
+      if (!finite(received) || Math.abs(expected - received) > toleranceUsdt ||
+          (expected !== 0 && actual[instrument]?.contractValue !== contractValues[instrument])) {
         mismatches.push({ instrument, expectedQuantity: expected, actualQuantity: received });
       }
     }
