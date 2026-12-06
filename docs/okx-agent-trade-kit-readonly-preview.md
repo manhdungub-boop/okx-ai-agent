@@ -87,20 +87,21 @@ Focused local Node.js 22.16.0 source-level checks for the four funding-direction
 
 Official references: https://www.okx.com/help/perps-funding-fee-mechanism and https://www.okx.com/en-gb/help/funding-fees-for-perpetual-contracts-faq
 
-## Contract-unit reconciliation gate — not ready for strategy evaluation
+## Contract-unit reconciliation — implementation present, validation pending
 
-A source review found an important unit boundary that must be resolved before using this one-bar Paper Trading path for OKX USDT-margined swaps: `simulatePaperLimitOrder` and the SQLite ledger currently calculate notional/PnL as `quantity × price`, while OKX SWAP order size is expressed in contracts and the contract face value (`ctVal`) is instrument-specific. The separate public swap client already retrieves `ctVal`, and the futures risk engine includes `contracts × contractValue × price`, but the new candle-to-paper cycle does not yet pass that metadata into the paper execution/ledger path.
-
-Until this is reconciled end-to-end (contract count, face value, currency, mark-to-market PnL, fee notional, and funding notional), do not interpret the Paper Ledger USDT amounts as exchange-equivalent and do not use this cycle for strategy performance conclusions. Next implementation should source instrument metadata from the public instruments endpoint, validate exact decimal values and supported linear USDT contract currencies, and carry the normalized contract multiplier through execution, ledger position accounting, fees, funding, and tests. Keep the simulation-only boundary; do not add order routing.
-
-The signed-funding SQLite integration tests have been added, but remain unexecuted. Full repository tests and CI remain unverified.
+The earlier gap has been addressed in the Preview branch: public OKX instrument metadata now supplies the contract face value, lot size, minimum size, and price tick. The public cycle rejects orders whose contract count, simulated fill cap, or limit price violates the fetched instrument increments. Fees, signed funding, SQLite realized/unrealized PnL, and FIFO PnL all use the contract face value. Do not evaluate strategy profitability until the complete test suite and independent accounting checks pass.
 
 ## Contract-unit normalization — implementation added, verification pending
 
-The public candle adapter now fetches both confirmed candles and the public SWAP instrument specification. It accepts only the allowlisted BTC/ETH linear USDT-settled contracts with the expected base currency, a positive ctVal, and live instrument state. The normalized market snapshot carries contractValue, contractValueCurrency, and settlementCurrency; missing, inverse, inactive, wrong-settlement, or malformed contract metadata is rejected.
+The public candle adapter now fetches confirmed candles and the public SWAP instrument specification. It accepts only allowlisted BTC/ETH linear USDT-settled contracts with the expected base currency, positive ctVal, lotSz, minSz and tickSz, and live instrument state. The normalized market snapshot carries contractValue, lotSize, minSize, priceTick, contractValueCurrency, and settlementCurrency; missing, inverse, inactive, wrong-settlement, or malformed metadata is rejected.
 
 Paper execution now treats order and fill quantities as contract counts. USDT notional for fees and funding is calculated as contracts × ctVal × fill price. The SQLite paper ledger stores the contract multiplier with each immutable fill event and uses it for realized and unrealized PnL. Open positions cannot silently change contract multipliers; a new multiplier is accepted only after the position is flat. FIFO performance reconciliation also multiplies gross PnL by the recorded contract value. The cycle verifies base/settlement currencies before writing.
 
 **Compatibility gate:** older paper fill events created before this change do not contain contractValue. Replay now fails closed with LEGACY_PAPER_FILL_REQUIRES_CONTRACT_RECONCILIATION; do not silently assume a multiplier of 1 or rewrite immutable events. Any existing paper database must be separately audited and reconciled against the historical instrument specification before it can be reused.
 
 Focused tests were added/updated for contract metadata validation, contract-scaled fees/funding, SQLite mark-to-market and realized PnL, multiplier changes while a position is open, and FIFO accounting. These changes have been committed to the feature branch, but the full test suite and GitHub Actions results have not yet been verified. No live OKX request, Demo order, or Production deployment was performed.
+
+
+## CI runner blocker — 2026-12-06
+
+Preview CI was expanded to push on feat/** and fix/** so this feature branch is tested. The first run was created, but GitHub marked its job failed before any step executed; the job record had runner_id 0, no runner name, and an empty steps array. A single retry had the same pre-execution failure. The separate Cloudflare Workers Builds check still fails because okx-ai-agent-preview does not exist in the isolated account. Neither failure is a test assertion result. Do not deploy or create a Worker to clear this status; use a verified free CI runner or inspect the GitHub Actions runner/quota configuration first.
