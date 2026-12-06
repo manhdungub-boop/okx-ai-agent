@@ -459,7 +459,7 @@ def run_once() -> int:
     recorded_today = record_completed_session(
         ledger,
         universe_size=len(universe),
-        expected_markets=len(batch),
+        expected_markets=len(universe),
         scanned_markets=completed_markets,
         failed_markets=failed_markets,
         signal_count=signals_recorded,
