@@ -20,17 +20,19 @@
 - No credentials or secret values belong in Wrangler plain-text vars.
 - The isolated deployment workflow remains intentionally blocked with `if: ${{ false }}`.
 
-## Account and usage evidence (observed 2026-12-07, after reconnection)
+## Account and usage evidence (observed 2026-12-07, after latest reconnection)
 
-1. Account ID `92cf091bbac8b4879ec65feb30b4715b` is the verified target. The connected user is `manhdungub@gmail.com`. The account member has Super Administrator / All Privileges; do not infer missing account-member role from the API failures below.
-2. Cloudflare subscription lookup returned `Teams Free Base`, price `0 USD/month`. Billing Profile API returned HTTP 200.
-3. The ChatGPT Cloudflare connection now records these granted OAuth scopes: `billing:read`, `user:read`, `offline_access`, and `account:read`. It does not record Workers metadata or Workers Observability read scopes.
-4. After reconnection, Billing Usage still returns HTTP 403, Cloudflare error 10000 `Authentication error`, despite `billing:read` being present. Treat Billing Usage as an unresolved Cloudflare endpoint/account entitlement or authorization issue; reconnecting with the same scope has not resolved it. Subscription lookup is available through the dedicated subscription tool even though the account Subscriptions API has previously returned inconsistent results.
-5. Workers Scripts list is not currently readable through this Cloudflare connection. The API response identifies accepted scopes including `workers-scripts.metadata_read` (Workers Metadata Read-Only) and `workers-scripts.read`. The Observability usage-limit endpoint also returns HTTP 403; its API specification lists no token permission, so this requires Cloudflare-side diagnosis rather than assuming a missing named scope.
-6. A previous successful read-only Analytics/usage check reported the existing `okx-ai-agent-preview` Worker at 1 request, 0 errors, and 0 subrequests for 2026-12-06 UTC, and the Free-plan Observability limit as normal with a 500,000,000-byte daily event limit. Those observations are historical and do not replace a current usage verification.
-7. Existing Worker `okx-ai-agent-preview` is deployed in account 92 and must not be overwritten. Its deployed settings previously showed Demo mode with both execution and order-write flags `false`; its deployed `GOOGLE_REVIEWER_SUBJECTS` contained the unverified placeholder `cloudflare-access-owner`. The source branch intentionally leaves this allowlist empty. The dedicated target `okx-ai-agent-preview-sub-diagnostic` has not been deployed.
-8. The account already contains SQLite Durable Object namespaces for the existing OKX Demo snapshot and execution ledgers. Do not create, delete, or migrate namespaces as part of this diagnostic step.
-9. A narrowly scoped Cloudflare API token for GitHub Actions, restricted to account 92 and the exact Worker/DO operations, is not yet independently verified.
+1. Account ID `92cf091bbac8b4879ec65feb30b4715b` is the verified target. The connected user is `manhdungub@gmail.com`. Keep all operations restricted to this account.
+2. The latest ChatGPT Cloudflare OAuth connection records `workers-scripts.metadata_read`, `workers-observability.read`, `user:read`, `offline_access`, and `account:read`. The previously granted `billing:read` scope is absent from this latest connection.
+3. Workers Scripts list now succeeds. It confirms the existing Worker `okx-ai-agent-preview` is present in account 92; do not overwrite it. The dedicated Worker `okx-ai-agent-preview-sub-diagnostic` is not present in the returned list and has not been deployed.
+4. The Observability usage-limit endpoint now succeeds and reports `plan=free`, `status=normal`, `sample_rate=1`, and a daily limit of 500,000,000 bytes. This confirms the free Observability limit, not total Cloudflare billing usage.
+5. Billing Profile and Billing Usage both return HTTP 403 Authentication error because the latest OAuth connection does not include `billing:read`. Subscription price was previously independently confirmed as `Teams Free Base`, `0 USD/month`; this latest check did not re-run that separate subscription lookup.
+6. A previous successful Worker Analytics query reported 1 request, 0 errors, and 0 subrequests for `okx-ai-agent-preview` during 2026-12-06 UTC. This is historical request analytics, not a billing statement.
+7. Observability usage detail endpoint tested at `/observability/usage?since=-24h` returned HTTP 404; do not use that path as evidence of current event consumption.
+8. Existing Worker deployed settings were previously observed as Demo mode with execution and order-write flags `false`. Its deployed `GOOGLE_REVIEWER_SUBJECTS` contained the unverified placeholder `cloudflare-access-owner`; the source branch intentionally leaves this allowlist empty. Do not treat the deployed Worker as the new isolated diagnostic build.
+9. Existing SQLite Durable Object namespaces for the OKX Demo snapshot and execution ledgers must not be created, deleted, or migrated as part of this diagnostic step.
+10. A narrowly scoped Cloudflare API token for GitHub Actions, restricted to account 92 and exact Worker/DO operations, is not yet independently verified.
+
 
 ## Release rule
 
