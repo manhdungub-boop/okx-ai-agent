@@ -223,9 +223,6 @@ export function createGoogleReviewerOAuthHandler({
     const subDiagnostic = Boolean(diagnosticTransactionCookie);
     const transactionCookie = subDiagnostic ? diagnosticTransactionCookie : normalTransactionCookie;
     const transactionCookieName = subDiagnostic ? SUB_DIAGNOSTIC_COOKIE : TX_COOKIE;
-    if (subDiagnostic && env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") {
-      return json(404, "NOT_FOUND", {}, [clearCookie(transactionCookieName, "Lax")]);
-    }
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
@@ -235,6 +232,9 @@ export function createGoogleReviewerOAuthHandler({
       if (!transaction || transaction.redirectUri !== callbackUri ||
           typeof transaction.nonce !== "string" || typeof transaction.codeVerifier !== "string") {
         return json(400, "OAUTH_TRANSACTION_INVALID");
+      }
+      if (subDiagnostic && env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") {
+        return json(404, "NOT_FOUND", {}, [clearCookie(transactionCookieName, "Lax")]);
       }
       const tokenResponse = await exchangeGoogleAuthorizationCode({
         code: codes[0], verifier: transaction.codeVerifier, redirectUri: callbackUri,

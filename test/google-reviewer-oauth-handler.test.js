@@ -89,21 +89,22 @@ function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonce
       status: 200, headers: { "content-type": "application/json" }
     });
   };
+  const env = {
+    OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
+    GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
+    GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
+    GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED: subDiagnosticEnabled ? "true" : "false",
+    OKX_DEMO_ACCESS_REVIEWER_EMAIL: diagnosticEmail
+  };
   const handler = createGoogleReviewerOAuthHandler({
-    env: {
-      OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
-      GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
-      GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
-      GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED: subDiagnosticEnabled ? "true" : "false",
-      OKX_DEMO_ACCESS_REVIEWER_EMAIL: diagnosticEmail
-    },
+    env,
     executionLedger: ledger,
     authenticateGoogle,
     fetchImpl,
     cryptoProvider: globalThis.crypto,
     clock
   });
-  return { handler, ledger, exchangeCalls, clock, get observedNonce() { return observedNonce; } };
+  return { handler, ledger, exchangeCalls, clock, env, get observedNonce() { return observedNonce; } };
 }
 
 async function startLogin(handler) {
@@ -167,7 +168,22 @@ test("Google sub diagnostic returns only the verified subject and creates no rev
   assert.equal(exchangeCalls.length, 1);
 });
 
-test("Google sub diagnostic rejects an unverified identity and creates no session", async () => {
+test("Google sub diagnostic stops if its opt-in flag is disabled before callback", async () => {
+  const { handler, ledger, exchangeCalls, env } = makeHarness({ subDiagnosticEnabled: true });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  env.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED = "false";
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 404);
+  assert.equal(ledger.transactions.size, 0);
+  assert.equal(ledger.sessions.size, 0);
+  assert.equal(exchangeCalls.length, 0);
+});
+
+test("Google sub diagnostic rejects an unverified identity and creates no session", async () =>{
   const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true, authResult: false });
   const start = await startSubDiagnostic(handler);
   const state = start.location.searchParams.get("state");
