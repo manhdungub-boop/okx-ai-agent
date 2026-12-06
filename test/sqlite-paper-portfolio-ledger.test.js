@@ -13,7 +13,7 @@ const setup = () => {
 };
 const fill = (overrides={}) => ({
   eventId:"fill-1", executionId:"order-1", occurredAt:1000,
-  instrument:"BTC-USDT-SWAP", side:"buy", quantity:2, price:100,
+  instrument:"BTC-USDT-SWAP", side:"buy", quantity:2, contractValue:1, price:100,
   feesUsdt:0.1, fundingUsdt:0, ...overrides
 });
 const cleanup = (db,temp) => { db.close(); rmSync(temp.directory,{recursive:true,force:true}); };
