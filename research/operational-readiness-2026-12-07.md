@@ -1,0 +1,96 @@
+# OKX AI Agent — Operational Readiness Review
+**Review date:** 2026-12-07  
+**Repository:** `manhdungub-boop/okx-ai-agent`  
+**Review branch:** `feat/advisor-research-framework-20261207`  
+**Decision:** **NOT READY for Demo or Live execution. Continue isolated research and public-data Paper Trading only.**
+
+This review is based on GitHub repository metadata, workflow/check results, the open pull request, and the research evidence currently recorded in this branch. It does not assert that unobserved Cloudflare or OKX runtime checks have passed.
+
+## 1. Verified progress
+
+| Area | Evidence | Status |
+|---|---|---|
+| Strategy evaluation automation | GitHub Actions run 47681926218 completed successfully on `feat/okx-spot-growth-risk-20261207` | PASS for that research workflow only |
+| Strategy lab evidence | 15 strategy/asset combinations; 15/15 failed positive results across all three OOS windows; 14/15 failed stressed PF >= 1.20; 13/15 insufficient trade counts | FAIL promotion gate |
+| Paper risk regression PR | PR #98 has `focused-tests` and `full-universe-smoke` checks completed successfully; PR description records 65 focused tests | PASS for tested PR head |
+| Code review automation | CodeRabbit check completed successfully; HeyDeer review was skipped because PR #98 remains Draft | PARTIAL |
+| Full-universe public scan | PR #98 description records 74/74 eligible markets scanned, zero failed, no virtual positions opened, BUY signals blocked by `PAPER_ALLOW_BUYS=false`; disposable ledger only | PASS for isolated smoke, not a sustained session |
+| Research knowledge | Protocol and dated research notes exist on this branch | PASS as documentation |
+
+## 2. Blocking findings
+
+### A. Scheduled Paper scan is not operationally green
+The latest scheduled run on `main` (run 47628031080, 2026-12-06) completed with failure:
+- Compile and unit-test step passed.
+- Full-universe scan step failed.
+- PR #98 describes the observed failure on the older checked-out feature branch as `KeyError: 'last_equity'`.
+- The fix is in open Draft PR #98, targeting `feature/spot-signal-paper-telegram-v1`, and is not merged.
+
+Required action: complete human/code review, merge only after approval, then run a fresh scheduled-workflow validation and verify successful journal persistence. Do not bypass the failure.
+
+### B. Cloudflare Preview Worker is missing
+The PR head has a failed check named `Workers Builds: okx-ai-agent-preview` with the explicit result:
+`Preview creation failed: This Worker does not exist on your account.`
+
+Required action: confirm the correct isolated Preview account/service and provision only after Billing Profile, Billing Usage, Subscription, free limits and potential charges are independently verified. Do not modify Production Worker, DNS, D1 or live routes. Do not create a billable resource while cost boundaries remain unknown.
+
+### C. Paper observation period is not satisfied
+The architecture policy requires at least 30 distinct completed Paper days with complete scans and recoverable state. The reported 1/30 full-universe smoke session used a disposable ledger and therefore does not prove durable operational observation. The scheduled run also failed, so it cannot count as a successful completed session.
+
+Required action: collect at least 30 distinct successful full-universe Paper days in the intended persistent, recoverable journal. Partial scans, retries on the same UTC date, failed scans and disposable smoke runs must not inflate the count.
+
+### D. Strategy evidence does not support promotion
+The recorded strategy lab found no robust strategy:
+- No candidate passed positive performance across all three chronological out-of-sample windows.
+- Most candidates failed stressed profit-factor requirements.
+- Trade counts were insufficient for many candidates.
+
+Required action: keep all candidates `RESEARCH_ONLY`; expand chronological walk-forward testing and sample size without tuning on holdout periods. Do not enable automatic Paper BUYs or live execution based on the present evidence.
+
+### E. OKX Demo end-to-end execution is unverified
+There is no verified end-to-end Demo evidence for entry, protective stop, take-profit, partial fills, cancel/replace, restart reconciliation and emergency stop. Earlier project notes include `DEMO_EXECUTION_REQUEST_FAILED`; no successful end-to-end confirmation is available in the reviewed evidence.
+
+Required action: after independent approval, test only in isolated OKX Demo with no withdrawal/transfer permission and with explicit order-write gating. Until then, no private order endpoint or Demo order write is permitted.
+
+### F. Review / CI hygiene
+- PR #98 remains Draft and open; CodeRabbit completed its review, while HeyDeer skipped the review because the PR is Draft.
+- CircleCI reports an error because no `.circleci/config.yml` exists. GitHub Actions is the validated CI path; do not add a CircleCI workflow unless its free usage and credits are verified.
+- The repository default-branch README describes the project as isolated and not production trading. This branch is research documentation, not an approved release.
+
+## 3. Release gates — all must pass conjunctively
+
+- [ ] PR #98 reviewed, no unresolved critical/high findings, approved and merged to its intended feature base; no automatic merge.
+- [ ] Fresh GitHub Actions unit, regression and full-universe smoke checks pass on the resulting commit.
+- [ ] Scheduled Paper scan succeeds repeatedly and persists a recoverable journal.
+- [ ] At least 30 distinct successful full-universe Paper observation days.
+- [ ] At least 30 independently closed trades per promoted strategy.
+- [ ] Positive net out-of-sample performance after fees, spread, slippage and stress costs in all required chronological windows.
+- [ ] Stress profit factor >= 1.20 and maximum portfolio drawdown <= 5%.
+- [ ] No strategy-selection leakage, lookahead bias, or tuning on holdout windows.
+- [ ] Cloudflare Preview exists in the correct isolated account; OAuth runtime and rollback are verified; cost/free boundaries are confirmed before provisioning.
+- [ ] OKX Demo end-to-end lifecycle tests pass with read/trade-only permissions and withdrawals/transfers disabled.
+- [ ] Idempotency, duplicate-order prevention, reconciliation, audit trail, alerting and emergency stop are tested.
+- [ ] Explicit human release approval after evidence review.
+
+## 4. Safety invariants while blocked
+
+- Public market data and Paper Trading only.
+- `PAPER_ALLOW_BUYS=false`.
+- `OKX_DEMO_EXECUTION_ENABLED=false`.
+- `OKX_DEMO_ORDER_WRITES_ENABLED=false`.
+- No real-money orders, withdrawals, transfers, leverage or margin.
+- No Production Worker, DNS, D1 Production, live routes, secrets or configuration changes.
+- No merge, deploy, public release or strategy promotion based solely on this review.
+- No paid service or metered resource until cost boundaries are verified.
+
+## 5. Next safe work sequence
+
+1. Keep PR #98 Draft while inspecting the actual review findings and ensure the fix remains scoped to the Paper scanner.
+2. Run focused tests and isolated full-universe public scan against the PR head; retain artifacts and check for secret leakage.
+3. Once approved by the repository owner/reviewer, merge PR #98 into its intended feature branch; do not merge to `main` by default.
+4. Re-run the scheduled scan and verify durable journal recovery before counting any observation day.
+5. Investigate Cloudflare account/service mismatch without creating a Worker or changing Production; verify billing/free limits first.
+6. Keep researching strategy edge until the quantitative promotion gates pass.
+7. Only then consider isolated Demo lifecycle testing, followed by a separate release review.
+
+**Final disposition:** Continue work; do not activate OKX Demo or Live trading yet. This readiness report is evidence tracking, not deployment approval.
