@@ -133,3 +133,19 @@ test("signed funding supports both payments and receipts in realized PnL",()=>{
   assert.throws(()=>db.recordFill(fill({eventId:"invalid-funding",fundingUsdt:Infinity})),/INVALID_PAPER_FILL/);
   cleanup(db,temp);
 });
+
+test("marks and realized PnL use contract face value, and reject multiplier changes while open",()=>{
+  const temp=setup(),db=temp.open();
+  db.recordFill(fill({contractValue:0.01,feesUsdt:0}));
+  const open=db.getPortfolio({marks:{"BTC-USDT-SWAP":110}});
+  assert.ok(Math.abs(open.unrealizedPnlUsdt-0.2)<1e-12);
+  assert.throws(()=>db.recordFill(fill({eventId:"bad-multiplier",executionId:"order-2",
+    contractValue:0.1,side:"buy",feesUsdt:0})),/PAPER_CONTRACT_VALUE_CHANGED/);
+  db.recordFill(fill({eventId:"close",executionId:"close-order",contractValue:0.01,
+    side:"sell",price:110,feesUsdt:0}));
+  assert.ok(Math.abs(db.getPortfolio().realizedPnlUsdt-0.2)<1e-12);
+  db.recordFill(fill({eventId:"reopen-new-spec",executionId:"new-spec-order",
+    contractValue:0.1,side:"buy",feesUsdt:0}));
+  assert.equal(db.getPortfolio({marks:{"BTC-USDT-SWAP":110}}).positions["BTC-USDT-SWAP"].contractValue,0.1);
+  cleanup(db,temp);
+});
