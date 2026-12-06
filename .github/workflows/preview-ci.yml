@@ -7,7 +7,10 @@ on:
       - "preview/**"
       - "fix/**"
   push:
-    branches: ["preview/**"]
+    branches:
+      - "preview/**"
+      - "feat/**"
+      - "fix/**"
 permissions:
   contents: read
 jobs:
