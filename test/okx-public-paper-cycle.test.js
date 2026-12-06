@@ -10,11 +10,11 @@ const market = {
   source: "OKX_PUBLIC_CONFIRMED_CANDLE", authenticated: false,
   liquidityAssumption: "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY"
 };
-function makeLedger() {
+function makeLedger({ halted = false } = {}) {
   const events = [];
   return {
     events,
-    getControlState: () => ({ halted: false }),
+    getControlState: () => ({ halted }),
     recordFill: event => { events.push(event); return { appended: true }; }
   };
 }
@@ -35,7 +35,7 @@ test("connects public confirmed candle data to the offline Paper Trading ledger 
   assert.equal(calls[0].maxFillQty, 1);
 });
 
-test("rejects mismatched or unauthenticated market data before ledger writes", async () => {
+test("rejects mismatched or authenticated market data before ledger writes", async () => {
   const ledger = makeLedger();
   const adapter = { getLatestConfirmedBar: async () => ({ ...market, authenticated: true }) };
   await assert.rejects(() => runOkxPublicPaperCycle({
@@ -44,11 +44,40 @@ test("rejects mismatched or unauthenticated market data before ledger writes", a
   assert.equal(ledger.events.length, 0);
 });
 
-test("rejects unsupported instruments and never accepts missing adapters", async () => {
+test("rejects unsupported instruments and missing adapters before any fetch", async () => {
   const ledger = makeLedger();
+  let fetches = 0;
+  const adapter = { getLatestConfirmedBar: async () => { fetches++; return market; } };
   await assert.rejects(() => runOkxPublicPaperCycle({ ledger, order, maxFillQty: 1, nowMs, feeRateBps: 5 }), /OKX_PUBLIC_PAPER_ADAPTER_REQUIRED/);
   await assert.rejects(() => runOkxPublicPaperCycle({
-    adapter: { getLatestConfirmedBar: async () => market }, ledger,
-    order: { ...order, instrument: "DOGE-USDT-SWAP" }, maxFillQty: 1, nowMs, feeRateBps: 5
-  }), /PAPER_ORDER_INSTRUMENT_NOT_ALLOWED/);
+    adapter, ledger, order: { ...order, instrument: "DOGE-USDT-SWAP" },
+    maxFillQty: 1, nowMs, feeRateBps: 5
+  }), /PAPER_ORDER_INVALID/);
+  assert.equal(fetches, 0);
+});
+
+test("rejects invalid simulation assumptions before fetching public market data", async () => {
+  const ledger = makeLedger();
+  let fetches = 0;
+  const adapter = { getLatestConfirmedBar: async () => { fetches++; return market; } };
+  await assert.rejects(() => runOkxPublicPaperCycle({
+    adapter, ledger, order, maxFillQty: 1, nowMs, feeRateBps: -1
+  }), /INVALID_OKX_PUBLIC_PAPER_CYCLE_POLICY/);
+  await assert.rejects(() => runOkxPublicPaperCycle({
+    adapter, ledger, order, maxFillQty: 0, nowMs, feeRateBps: 5
+  }), /INVALID_OKX_PUBLIC_PAPER_CYCLE_POLICY/);
+  assert.equal(fetches, 0);
+});
+
+test("kill switch stops the cycle before fetching public market data", async () => {
+  const ledger = makeLedger({ halted: true });
+  let fetches = 0;
+  const adapter = { getLatestConfirmedBar: async () => { fetches++; return market; } };
+  const result = await runOkxPublicPaperCycle({
+    adapter, ledger, order, maxFillQty: 1, nowMs, feeRateBps: 5
+  });
+  assert.equal(result.code, "PAPER_KILL_SWITCH_ACTIVE");
+  assert.equal(result.execution, null);
+  assert.equal(ledger.events.length, 0);
+  assert.equal(fetches, 0);
 });
