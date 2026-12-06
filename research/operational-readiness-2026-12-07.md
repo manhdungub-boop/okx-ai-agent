@@ -94,3 +94,23 @@ Required action: after independent approval, test only in isolated OKX Demo with
 7. Only then consider isolated Demo lifecycle testing, followed by a separate release review.
 
 **Final disposition:** Continue work; do not activate OKX Demo or Live trading yet. This readiness report is evidence tracking, not deployment approval.
+
+
+## 6. Follow-up verification — 2026-12-07
+
+The PR #98 CodeRabbit findings were checked against the code and the valid issues were fixed on the isolated PR head:
+- Malformed supplemental ticker identifiers are skipped before set membership.
+- Boolean ticker prices are rejected before numeric conversion.
+- The scanner persists `last_scan` evidence; bounded smoke validation now requires a real risk evaluation timestamp and at least one successfully processed completed market.
+- Duplicate-session tests now exercise the actual same-UTC-day deduplication path.
+- The 30-day gate counts only completed records whose stored counts prove a full, successful universe scan. Legacy partial or unverifiable records are ignored, and an invalid same-day legacy record no longer blocks a valid full-scan record.
+- The missing-mark regression test pins its ledger path inside the temporary test directory, even if an external absolute `PAPER_LEDGER_PATH` is set.
+
+Latest verified CI evidence:
+- Focused scanner/risk/session tests passed: run [47687427332](https://github.com/manhdungub-boop/okx-ai-agent/actions/runs/47687427332).
+- Full-universe public Spot smoke passed after scan/session changes: run [47687315549](https://github.com/manhdungub-boop/okx-ai-agent/actions/runs/47687315549).
+- Bounded public-market smoke passed: run [47687315502](https://github.com/manhdungub-boop/okx-ai-agent/actions/runs/47687315502).
+
+The follow-up was recorded in PR #98. PR #98 remains Draft and unmerged. The Cloudflare Workers Build check still fails because the target account does not contain `okx-ai-agent-preview`. HeyDeer review is skipped while the PR is Draft; independent security-architecture review is outstanding. These fixes do not resolve the scheduled main-branch scan failure, the 30-day durable observation requirement, strategy-performance gates, Cloudflare billing verification, or OKX Demo end-to-end testing.
+
+**Updated disposition:** Paper scanner regression improvements validated on the PR branch; operational activation remains NO-GO.
