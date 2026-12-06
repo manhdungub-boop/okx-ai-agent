@@ -5,6 +5,27 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+def _is_verified_full_scan(item: Any) -> bool:
+    """Accept only completed records that prove a full, successful universe scan."""
+    if not isinstance(item, dict) or item.get("status") != "completed":
+        return False
+    if not isinstance(item.get("session_date"), str) or not item["session_date"]:
+        return False
+    universe_size = item.get("universe_size")
+    expected_markets = item.get("expected_markets")
+    scanned_markets = item.get("scanned_markets")
+    failed_markets = item.get("failed_markets")
+    counts = (universe_size, expected_markets, scanned_markets, failed_markets)
+    if any(type(value) is not int for value in counts):
+        return False
+    return (
+        universe_size > 0
+        and expected_markets == universe_size
+        and scanned_markets == expected_markets
+        and failed_markets == 0
+    )
+
+
 def record_completed_session(
     ledger: dict[str, Any],
     *,
@@ -29,7 +50,9 @@ def record_completed_session(
     utc_timestamp = timestamp.astimezone(timezone.utc)
     session_date = utc_timestamp.date().isoformat()
     sessions = ledger.setdefault("paper_sessions", [])
-    if any(item.get("session_date") == session_date and item.get("status") == "completed" for item in sessions):
+    if not isinstance(sessions, list):
+        return False
+    if any(_is_verified_full_scan(item) and item.get("session_date") == session_date for item in sessions):
         return False
     sessions.append({
         "session_date": session_date,
@@ -51,9 +74,9 @@ def paper_session_gate(ledger: dict[str, Any], required_sessions: int = 30) -> d
     if required_sessions <= 0:
         raise ValueError("required_sessions must be positive")
     dates = {
-        item.get("session_date")
+        item["session_date"]
         for item in ledger.get("paper_sessions", [])
-        if item.get("status") == "completed" and isinstance(item.get("session_date"), str)
+        if _is_verified_full_scan(item)
     }
     completed = len(dates)
     return {
