@@ -6,7 +6,7 @@ const nowMs = 1_800_000_000_000;
 const order = { orderId: "paper-cycle-1", instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, limitPrice: 100 };
 const market = {
   open: 101, high: 103, low: 99, close: 102, availableQty: 1,
-  timestampMs: nowMs - 60_000, instrument: order.instrument,
+  timestampMs: nowMs - 60_000, instrument: order.instrument, contractValue: 1,\n  contractValueCurrency: "BTC", settlementCurrency: "USDT",
   source: "OKX_PUBLIC_CONFIRMED_CANDLE", authenticated: false,
   liquidityAssumption: "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY"
 };
