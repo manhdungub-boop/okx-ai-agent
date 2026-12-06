@@ -9,6 +9,21 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 - No Cloudflare deployment or production changes are part of this branch.
 - Telegram credentials are environment variables and must never be committed.
 
+## Operational scope: OKX Spot only
+- The growth/paper scanner uses OKX Spot-USDT crypto markets only. It does not connect to Binance, Bybit, Bitget, Gate.io, KuCoin, or MEXC.
+- Perpetual, futures, funding-rate, and hybrid research modules are not part of the operational Spot strategy and must not be used to trigger Spot entries.
+- No leverage, margin borrowing, short selling, withdrawals, transfers, or live orders.
+- `PAPER_ALLOW_BUYS=false` remains the default. Paper BUY simulation requires an explicit environment override and still never sends an exchange order.
+
+## Conservative paper risk policy
+- Risk budget per virtual trade: 0.25% of estimated paper equity.
+- Maximum simultaneous virtual positions: 2.
+- Maximum notional per position: 10% of equity.
+- Maximum gross exposure: 20% of equity.
+- Daily loss stop: 1%; peak-to-trough drawdown stop: 5%.
+- Invalid, stale, or missing position marks block new entries (fail closed).
+- These are simulation limits, not a promise of profit or authorization for real-money trading.
+
 ## Scope
 - Universe: active OKX Spot-USDT instruments whose OKX `instCategory` is `1` (Crypto); stock, commodity, forex, bond, unknown-category, stablecoin-base, and leveraged-token pairs are excluded.
 - Each live scan ranks the eligible universe by 24-hour quote volume and processes up to 100 markets per cycle (default).
@@ -24,13 +39,6 @@ Private, isolated signal-only project. It reads public OKX Spot market data, cal
 
 Run locally:
 ```bash
-python backtest.py --inst-id BTC-USDT --candles 720 --output data/backtest_BTC-USDT.json
-python walk_forward.py --inst-id BTC-USDT --candles 2220 --output data/walkforward_BTC-USDT.json
-```
-These are single-symbol simulations, not a pooled portfolio. They do not include market impact, survivorship-bias correction, spread variability, taxes, or execution latency. Results are sensitive to the selected period and are not evidence of future performance. Chronological windows are stability checks, not proof of predictive edge. Do not optimize parameters on the same periods used for evaluation.
-
-## Run locally (Python 3.11+)
-```bash
 cp .env.example .env
 python agent.py --once
 python -m unittest -v
@@ -42,30 +50,16 @@ The program uses only Python standard-library modules. Never commit your real `.
 - `MIN_QUOTE_VOLUME_USDT`: minimum 24h quote volume (default 1000000).
 - `PAPER_INITIAL_USDT`: paper ledger reference balance (default 1000).
 - `PAPER_LEDGER_PATH`: local ledger path (default `data/paper_ledger.json`).
-- `PAPER_ALLOCATION_PCT`: maximum cash allocation per new paper position (default 10%).
+- `PAPER_ALLOW_BUYS`: defaults to `false`; set `true` only for isolated virtual-trade simulation.
+- `PAPER_RISK_PER_TRADE_PCT`, `PAPER_MAX_OPEN_POSITIONS`, `PAPER_MAX_POSITION_PCT`, `PAPER_MAX_GROSS_EXPOSURE_PCT`: paper portfolio exposure controls.
+- `PAPER_MAX_DAILY_LOSS_PCT` / `PAPER_MAX_DRAWDOWN_PCT`: fail-closed paper risk stops.
 - `PAPER_FEE_RATE` / `PAPER_SLIPPAGE_RATE`: simulated costs (defaults 0.10% / 0.05%).
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: GitHub Actions secrets; never store in source.
 
 ## Paper-session accounting and observation gate
 Each successful full-universe scan is recorded as at most one completed Paper session per UTC calendar day. A partial scan with any failed market request is not counted. Repeated pushes or scans on the same UTC day cannot inflate the count. The ledger reports distinct completed days against a 30-day observation target; this is an evidence-collection gate only and does not authorize live trading.
 
-A separate, minimal scheduler controller is present on the repository's default `main` branch in `.github/workflows/daily-paper-scan.yml`. It runs at 08:00 Asia/Ho_Chi_Minh each day and explicitly checks out this feature branch for the scanner code. It does not merge this feature branch into `main`, deploy Production, or enable real trading. Its first manual validation succeeded: 27 unit tests passed, 68/68 markets scanned, and one distinct UTC-day session was recorded. The first scheduled cron execution has not yet been verified; the successful run was manually dispatched.
-
-## Persistence and automation limits
-The daily controller stores the paper state using a dedicated GitHub Actions Cache namespace and uploads a 14-day journal artifact. The feature-branch CI has its own cache namespace and a 7-day artifact. GitHub may evict caches; neither cache nor artifact is a durable database. A scheduled run is one scan per day, not continuous 24/7 execution. The daily controller sends Telegram alerts only through configured repository secrets; do not store credentials in source.
+A separate scheduler controller on the repository default branch runs a daily public OKX Spot scan. It is a scheduled observation job, not continuous 24/7 execution. GitHub Actions cache and artifacts are not a durable database.
 
 ## Release gates
-Before considering any release: evaluate multiple assets and market regimes, out-of-sample periods, at least 30 distinct completed UTC-day paper sessions, drawdown/expectancy/profit factor, duplicate-alert handling, persistence recovery, and rollback. Historical results alone do not qualify a strategy for live trading. No live-trading capability is implemented.
-
-
-## Hybrid regime paper scanner (research only)
-
-The isolated hybrid router evaluates uptrend, downtrend, range, and high-volatility regimes. Downtrend short candidates require confirmation from both Spot and the matching live USDT-M perpetual market plus a current public funding rate. The scanner uses public endpoints only and writes a `PAPER_SIGNAL_ONLY` report; it never accesses account endpoints or submits orders.
-
-Run a bounded scan locally:
-```bash
-python hybrid_paper_scan.py --max-markets 30 --output data/hybrid_paper_scan.json
-python -m unittest -v test_strategy_router test_hybrid_regime_router test_hybrid_paper_scan
-```
-
-A scanner signal is not a completed Paper trade, a backtest result, or permission to enable live execution. Spread, order-book depth, basis, fees, slippage, portfolio exposure, and protective-order behavior still require separate evaluation before any promotion.
+Before considering any real-money trading: evaluate multiple Spot assets and market regimes, out-of-sample periods, at least 30 distinct completed UTC-day paper sessions, at least 30 closed trades per strategy, positive net expectancy and profit factor >= 1.20 after fees/slippage, max drawdown <= 5%, every walk-forward window positive, stress tests, duplicate-order protection, state recovery, emergency stop, reconciliation, audit log, and rollback. Historical results alone do not qualify a strategy for live trading. No live-trading capability is implemented.

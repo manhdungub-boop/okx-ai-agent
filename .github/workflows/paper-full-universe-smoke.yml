@@ -3,11 +3,12 @@ name: Paper full-universe public scan
 on:
   push:
     branches:
-      - "fix/paper-risk-missing-mark-logging-20261206"
+      - "feat/okx-spot-growth-risk-20261207"
     paths:
       - "agent.py"
       - "paper_risk.py"
       - "paper_sessions.py"
+      - "test_okx_spot_growth_risk.py"
       - ".github/workflows/paper-full-universe-smoke.yml"
   workflow_dispatch:
 
@@ -28,10 +29,14 @@ jobs:
       PAPER_ALLOW_BUYS: "false"
       PAPER_LEDGER_PATH: "/tmp/okx-paper-full-universe-ledger.json"
       PAPER_INITIAL_USDT: "1000"
-      PAPER_MAX_DAILY_LOSS_PCT: "2"
-      PAPER_MAX_DRAWDOWN_PCT: "10"
+      PAPER_MAX_DAILY_LOSS_PCT: "1"
+      PAPER_MAX_DRAWDOWN_PCT: "5"
+      PAPER_RISK_PER_TRADE_PCT: "0.25"
+      PAPER_MAX_POSITION_PCT: "10"
+      PAPER_MAX_GROSS_EXPOSURE_PCT: "20"
+      PAPER_MAX_OPEN_POSITIONS: "2"
     steps:
-      - name: Checkout isolated fix branch
+      - name: Checkout isolated OKX Spot growth branch
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -39,18 +44,20 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile scanner
-        run: python -m compileall -q agent.py paper_risk.py paper_sessions.py
-      - name: Scan the complete eligible public Spot universe
+      - name: Compile scanner and policy tests
+        run: python -m compileall -q agent.py paper_risk.py paper_sessions.py test_okx_spot_growth_risk.py
+      - name: Run full unit suite
+        run: python -m unittest -v
+      - name: Scan the complete eligible public OKX Spot universe (no buys)
         run: python agent.py --once
-      - name: Assert complete observation-session accounting
+      - name: Assert complete observation-session accounting and no virtual positions
         run: |
           python - <<'PY'
           import json, os
           with open(os.environ["PAPER_LEDGER_PATH"], encoding="utf-8") as f:
               ledger = json.load(f)
           sessions = ledger.get("paper_sessions", [])
-          assert len(sessions) == 1, f"expected exactly one completed full-universe session, got {len(sessions)}"
+          assert len(sessions) == 1, f"expected exactly one completed session, got {len(sessions)}"
           session = sessions[0]
           assert session.get("status") == "completed"
           assert session.get("universe_size", 0) > 0
@@ -58,15 +65,6 @@ jobs:
           assert session.get("scanned_markets") == session.get("universe_size")
           assert session.get("failed_markets") == 0
           assert os.environ["PAPER_ALLOW_BUYS"] == "false"
-          assert not ledger.get("positions"), "fresh smoke ledger must not open any virtual position while BUYs are disabled"
-          print(json.dumps({
-              "session_date": session["session_date"],
-              "universe_size": session["universe_size"],
-              "expected_markets": session["expected_markets"],
-              "scanned_markets": session["scanned_markets"],
-              "failed_markets": session["failed_markets"],
-              "signals_recorded": session["signals_recorded"],
-              "paper_buy_enabled": False,
-              "virtual_positions_opened": len(ledger.get("positions", {}))
-          }, indent=2))
+          assert not ledger.get("positions"), "smoke run must not open virtual positions"
+          print(json.dumps({"universe_size": session["universe_size"], "scanned_markets": session["scanned_markets"], "failed_markets": session["failed_markets"], "signals_recorded": session["signals_recorded"], "paper_buy_enabled": False, "virtual_positions_opened": 0}, indent=2))
           PY

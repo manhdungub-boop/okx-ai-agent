@@ -269,9 +269,10 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
     slippage = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
     allocation_pct = min(max(float(os.getenv("PAPER_ALLOCATION_PCT", "10")), 0.0), 100.0)
-    risk_pct = min(max(float(os.getenv("PAPER_RISK_PER_TRADE_PCT", "0.5")), 0.0), 2.0)
+    risk_pct = min(max(float(os.getenv("PAPER_RISK_PER_TRADE_PCT", "0.25")), 0.0), 2.0)
     max_position_pct = min(max(float(os.getenv("PAPER_MAX_POSITION_PCT", "10")), 0.0), 100.0)
-    max_gross_pct = min(max(float(os.getenv("PAPER_MAX_GROSS_EXPOSURE_PCT", "30")), 0.0), 100.0)
+    max_gross_pct = min(max(float(os.getenv("PAPER_MAX_GROSS_EXPOSURE_PCT", "20")), 0.0), 100.0)
+    max_open_positions = int(os.getenv("PAPER_MAX_OPEN_POSITIONS", "2"))
 
     # Enforce the position's initial ATR stop on every fresh closed-candle signal,
     # not only when the strategy independently emits SELL. Legacy positions without
@@ -312,6 +313,9 @@ def apply_paper_trade(s: Signal, ledger: dict[str, Any]) -> str | None:
     risk_state = ledger.get("risk_state", {})
     if s.action == "BUY" and risk_state and not risk_state.get("entries_allowed", False):
         return f"PAPER BUY BLOCKED {s.inst_id}: portfolio risk halt ({risk_state.get('halt_reason', 'risk state unavailable')})"
+
+    if s.action == "BUY" and s.inst_id not in positions and len(positions) >= max_open_positions:
+        return f"PAPER BUY BLOCKED {s.inst_id}: maximum open positions reached ({max_open_positions})"
 
     if s.action == "BUY" and s.inst_id not in positions and cash > 0:
         fill = s.price * (1.0 + slippage)
@@ -408,8 +412,8 @@ def run_once() -> int:
     estimated_exit_cost_rate = 1.0 - (1.0 - paper_slippage_rate) * (1.0 - paper_fee_rate)
     risk_state = update_paper_risk_state(
         ledger, mark_prices,
-        max_daily_loss_pct=float(os.getenv("PAPER_MAX_DAILY_LOSS_PCT", "2")),
-        max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "10")),
+        max_daily_loss_pct=float(os.getenv("PAPER_MAX_DAILY_LOSS_PCT", "1")),
+        max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "5")),
         estimated_exit_cost_rate=estimated_exit_cost_rate,
     )
     equity = risk_state.get("last_equity")

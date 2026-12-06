@@ -21,8 +21,8 @@ def update_paper_risk_state(
     ledger: dict[str, Any],
     mark_prices: dict[str, float],
     *,
-    max_daily_loss_pct: float = 2.0,
-    max_drawdown_pct: float = 10.0,
+    max_daily_loss_pct: float = 1.0,
+    max_drawdown_pct: float = 5.0,
     estimated_exit_cost_rate: float = 0.0014995,
     now: datetime | None = None,
 ) -> dict[str, Any]:
