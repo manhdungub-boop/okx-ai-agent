@@ -114,3 +114,12 @@ Latest verified CI evidence:
 The follow-up was recorded in PR #98. PR #98 remains Draft and unmerged. The Cloudflare Workers Build check still fails because the target account does not contain `okx-ai-agent-preview`. HeyDeer review is skipped while the PR is Draft; independent security-architecture review is outstanding. These fixes do not resolve the scheduled main-branch scan failure, the 30-day durable observation requirement, strategy-performance gates, Cloudflare billing verification, or OKX Demo end-to-end testing.
 
 **Updated disposition:** Paper scanner regression improvements validated on the PR branch; operational activation remains NO-GO.
+
+
+## 7. Additional operational/security observations
+
+- The latest full-universe smoke scanned **69/69** eligible public Spot markets with **0 failures**, recorded 69 signals, kept `PAPER_ALLOW_BUYS=false`, and opened **0 virtual positions**. The run used a disposable `/tmp` ledger and recorded 1/30 only inside that smoke fixture; it is not durable operational observation evidence.
+- The same smoke log reported `Telegram not configured; alert skipped.` Alert delivery is therefore not verified in this run. Before unattended operation, the operator must configure and test the notification channel using repository Actions secrets only; never place bot tokens in source or logs.
+- GitHub repository metadata reports `private=false` and `visibility=public`, while the default-branch README describes the project as private. This discrepancy must be explicitly reviewed. No credential may ever be committed; review current files and history with an appropriate secret scanner before adding or using any exchange/Telegram secret. The public tree inspection did not show a root `.env` file, but that is not a substitute for a full history/secret scan.
+
+These findings do not change the NO-GO disposition.
