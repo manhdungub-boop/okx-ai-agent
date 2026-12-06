@@ -244,3 +244,26 @@ Billing Usage was not re-queried after the user declined the approval/login prom
 The Preview Worker exists and the Cloudflare connection can inspect its metadata, deployments, settings, and schedule. Do not deploy staged version 19, change traffic, create resources, or configure a schedule until the billing/free-limit gate and runtime/OAuth checks are cleared. Confirm the CI failure's target account and credential context separately.
 
 **Overall disposition remains NO-GO for Demo/Live activation.** Order writes remain disabled; continue isolated read-only/Paper validation only.
+
+
+## 13. Latest autonomous blocker triage — 2026-12-07
+
+### GitHub / PR #98
+- PR #98 is open, non-draft, unmerged, and mergeable. Head remains `9b041911819e3f5b989df607d4a796a121737b6a`.
+- Latest focused regression run: [47689649133](https://github.com/manhdungub-boop/okx-ai-agent/actions/runs/47689649133) — success.
+- Full-history Gitleaks run: [47689642705](https://github.com/manhdungub-boop/okx-ai-agent/actions/runs/47689642705) — success for this branch's full Git history only.
+- Branch inventory confirms `main`, PR base, fix branch and all other listed branches have `protected=false`. Do not change branch protection without explicit owner approval; this is a repository governance risk and a release blocker.
+- No merge or production changes were performed.
+
+### Telegram integration discovery
+- Searched available ChatGPT plugins for Telegram; no Telegram plugin was returned.
+- Do not install an unrelated messaging provider or introduce another service merely to bypass this. Telegram remains an unconfigured alert channel. A safe follow-up can use the existing GitHub Actions notification/logging path or a manually configured Telegram bot secret in Preview after a dedicated secret-handling review; no bot token was requested or exposed.
+
+### Cloudflare deployment and scheduling
+- Confirmed again that Preview Worker `okx-ai-agent-preview` exists; active deployment is version 18, while staged version 19 remains undeployed.
+- Both inspected versions have the Demo execution and order-write flags set to false. No credentials or secret values were read.
+- The Worker has a `scheduled` handler but its Cron schedule list is empty. Do not add a Cron trigger until Billing Usage/free-tier headroom is verified and the operator has reviewed the intended schedule.
+- Cloudflare connection identity is the intended account owner profile; account read access is available. Billing Usage still has no new verified result; retain the prior 403/unverified status and do not re-request the declined authorization.
+
+### Decision
+The safe integration choices currently available are GitHub Actions + existing Cloudflare Preview read access. No additional Telegram app integration was found. Keep the project in public-data/Paper-only mode. NO-GO for OKX Demo order activation and Live trading until all release gates pass, including 30-day durable Paper evidence, strategy OOS acceptance, Preview OAuth/runtime validation, full lifecycle Demo testing, Billing Usage/free-tier verification, repository-wide secret audit, and branch governance review.
