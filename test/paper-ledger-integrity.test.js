@@ -15,7 +15,7 @@ function setup() {
 test("passes read-only integrity audit for a valid open paper position", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "open-1", executionId: "order-1", occurredAt: 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 0.2, fundingUsdt: -0.1 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, contractValue: 1, price: 100, feesUsdt: 0.2, fundingUsdt: -0.1 });
   const before = ctx.ledger.getAuditEvents();
   const report = auditPaperLedgerIntegrity({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 } });
   assert.equal(report.status, "passed");
@@ -29,9 +29,9 @@ test("passes read-only integrity audit for a valid open paper position", () => {
 test("detects tampered audit payload through replay and FIFO checks", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "open-1", executionId: "order-1", occurredAt: 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0.1 });
   ctx.ledger.recordFill({ eventId: "close-1", executionId: "order-2", occurredAt: 2000,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 105, feesUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 105, feesUsdt: 0.1 });
   const events = ctx.ledger.getAuditEvents().map(event => ({ ...event, payload: { ...event.payload } }));
   events[0].payload.feesUsdt = 9;
   const ledger = {
@@ -73,7 +73,7 @@ test("requires a valid ledger contract and nonnegative reconciliation tolerance"
 test("detects snapshot claiming events that occurred after its capture time", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "late-event", executionId: "late-order", occurredAt: 2000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0 });
   const ledger = {
     getAuditEvents: () => ctx.ledger.getAuditEvents(),
     getPortfolio: options => ctx.ledger.getPortfolio(options),
@@ -90,7 +90,7 @@ test("detects snapshot claiming events that occurred after its capture time", ()
 test("rejects fill events without a stable execution identifier", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "fill-1", executionId: "order-1", occurredAt: 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0 });
   const events = ctx.ledger.getAuditEvents().map(event => ({ ...event }));
   events[0].executionId = null;
   const ledger = {
