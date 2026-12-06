@@ -1,6 +1,13 @@
 name: OKX Spot strategy evaluation (public data only)
 
 on:
+  push:
+    branches:
+      - "feat/okx-spot-growth-risk-20261207"
+    paths:
+      - "backtest.py"
+      - "walk_forward.py"
+      - ".github/workflows/okx-spot-strategy-evaluation.yml"
   workflow_dispatch:
 
 permissions:
