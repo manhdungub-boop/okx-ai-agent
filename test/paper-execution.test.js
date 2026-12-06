@@ -72,3 +72,21 @@ test("uses better opening price when market opens through a limit", () => {
   const result = run({ market: market({ open: 98, low: 97, high: 102, close: 100 }) });
   assert.equal(result.averageFillPrice, 98);
 });
+
+test("applies signed funding cash flows according to position side", () => {
+  const longPays = run({ fundingRate: 0.0001, fundingPeriods: 2 });
+  assert.equal(longPays.funding, 0.04);
+
+  const shortReceives = run({
+    order: order({ side: "sell" }), fundingRate: 0.0001, fundingPeriods: 2
+  });
+  assert.equal(shortReceives.funding, -0.04);
+
+  const longReceives = run({ fundingRate: -0.0001, fundingPeriods: 2 });
+  assert.equal(longReceives.funding, -0.04);
+
+  const shortPays = run({
+    order: order({ side: "sell" }), fundingRate: -0.0001, fundingPeriods: 2
+  });
+  assert.equal(shortPays.funding, 0.04);
+});
