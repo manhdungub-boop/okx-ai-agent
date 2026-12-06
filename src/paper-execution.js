@@ -60,9 +60,9 @@ export function simulatePaperLimitOrder({
     return reject("DUPLICATE_ORDER_ID", "This orderId already has a recorded paper execution.", orderId);
   }
 
-  const { open, high, low, close, availableQty, timestampMs } = market;
-  if (![open, high, low, close, availableQty, timestampMs].every(Number.isFinite) ||
-      ![open, high, low, close, availableQty].every(finiteNonNegative) ||
+  const { open, high, low, close, availableQty, timestampMs, contractValue } = market;
+  if (![open, high, low, close, availableQty, timestampMs, contractValue].every(Number.isFinite) ||
+      ![open, high, low, close, availableQty].every(finiteNonNegative) || !finitePositive(contractValue) ||
       ![open, high, low, close].every(finitePositive) || availableQty < 0 ||
       high < Math.max(open, close, low) || low > Math.min(open, close, high)) {
     return reject("INVALID_MARKET_BAR", "OHLC bar or availableQty is invalid.", orderId);
@@ -87,7 +87,7 @@ export function simulatePaperLimitOrder({
   const fillPrice = side === "buy" ? Math.min(limitPrice, open) : Math.max(limitPrice, open);
   const filledQty = Math.min(quantity, availableQty);
   const remainingQty = quantity - filledQty;
-  const notional = filledQty * fillPrice;
+  const notional = filledQty * contractValue * fillPrice;
   const fees = notional * feeRateBps / 10_000;
   // OKX fundingRate convention: positive rates charge longs and credit shorts;
   // negative rates reverse the cash flow. Positive funding is a cost, negative is a receipt.
@@ -106,6 +106,7 @@ export function simulatePaperLimitOrder({
       executionModel: "single_ohlc_bar_limit_touch",
       priceModel: "limit_or_better_open",
       availableQtySource: "caller_supplied",
+      quantityUnit: "contracts", contractValue,
       fundingRate, fundingPeriods
     },
     audit
