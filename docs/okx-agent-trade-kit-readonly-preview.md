@@ -78,3 +78,11 @@ The adapter returns the one-bar shape consumed by the existing offline Paper Tra
 - OKX Agent Trade Kit: https://github.com/okx/agent-trade-kit
 - OKX Agent Trade Kit configuration: https://github.com/okx/agent-trade-kit/blob/github-main/docs/configuration.md
 - OKX Agent Trade Kit architecture: https://github.com/okx/agent-trade-kit/blob/github-main/ARCHITECTURE.md
+
+## Funding sign correction — perpetual swap Paper Trading
+
+A review against OKX's published funding rules found that the existing offline simulator treated every funding amount as a cost by applying an absolute value. This incorrectly removed funding receipts and mispriced short-side funding. The simulator now preserves the signed cash flow: positive funding rates charge long (buy) positions and credit short (sell) positions; negative rates reverse the direction. This follows OKX's published perpetual funding direction. The estimate remains simplified: it applies the caller-supplied rate and period count to the simulated fill notional, and does not model exact settlement timestamps, changing position size/mark value per settlement, or contract-specific face-value conversion. Do not treat it as a broker statement or realized exchange funding.
+
+Focused local Node.js 22.16.0 source-level checks for the four funding-direction cases passed 2/2 tests (the pre-existing positive-long charge remains unchanged; short receipts and negative-rate reversals are covered). This is an isolated test harness, not a full repository test run or CI result.
+
+Official reference: https://www.okx.com/en-gb/help/funding-fees-for-perpetual-contracts-faq
