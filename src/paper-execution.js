@@ -89,7 +89,9 @@ export function simulatePaperLimitOrder({
   const remainingQty = quantity - filledQty;
   const notional = filledQty * fillPrice;
   const fees = notional * feeRateBps / 10_000;
-  const funding = notional * Math.abs(fundingRate) * fundingPeriods;
+  // OKX fundingRate convention: positive rates charge longs and credit shorts;
+  // negative rates reverse the cash flow. Positive funding is a cost, negative is a receipt.
+  const funding = notional * (side === "buy" ? fundingRate : -fundingRate) * fundingPeriods;
   const status = remainingQty === 0 ? "filled" : "partial";
   audit.push({
     type: status === "filled" ? "PAPER_ORDER_FILLED" : "PAPER_ORDER_PARTIALLY_FILLED",
