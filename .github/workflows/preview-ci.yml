@@ -23,4 +23,5 @@ jobs:
           node-version: 22
       - run: npm run check
       - run: npm run check:ledger
+      - run: npm run check:isolated-preview-config
       - run: npm test
