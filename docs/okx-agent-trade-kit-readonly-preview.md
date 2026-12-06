@@ -67,7 +67,7 @@ No market signal may bypass the existing risk checks, freshness checks, instrume
 
 ## Preview implementation progress — public candle to Paper Trading boundary
 
-A separate adapter, `src/okx-public-paper-candle-adapter.js`, now reads the official public OKX candles endpoint for the existing BTC/ETH USDT-SWAP allowlist. It accepts only confirmed candles, validates OHLC consistency, timestamp freshness, response size/content type/API status, and uses GET-only requests with redirects rejected.
+A separate adapter, `src/okx-public-paper-candle-adapter.js`, now reads the official public OKX candles endpoint for the existing BTC/ETH USDT-SWAP allowlist. It accepts only confirmed candles, validates OHLC consistency, timestamp freshness (with a per-request age ceiling for longer candle intervals), response size/content type/API status, and uses GET-only requests with redirects rejected. The returned OKX SWAP candle volume is labelled as contract volume, not base-asset volume.
 
 The adapter returns the one-bar shape consumed by the existing offline Paper Trading pipeline. Its `availableQty` is deliberately **not** inferred from exchange volume or order-book depth: the caller must provide an explicit `maxFillQty` simulation cap. The output labels this as a caller-supplied simulation assumption, not exchange liquidity. This prevents paper fills from being misrepresented as realistic executable liquidity.
 
