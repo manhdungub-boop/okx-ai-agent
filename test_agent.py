@@ -19,6 +19,25 @@ class PublicMarketDataTests(unittest.TestCase):
                 self.close()
         return Response(body if isinstance(body, bytes) else body.encode("utf-8"))
 
+    def test_get_position_mark_prices_includes_low_volume_open_positions_only(self):
+        from agent import get_position_mark_prices
+        rows = [
+            {"instId": "CT-USDT", "last": "0.025"},
+            {"instId": "CP-USDT", "last": "0.0"},
+            {"instId": "FOGO-USDT", "last": "not-a-number"},
+            {"instId": "BTC-USDT", "last": "100000"},
+        ]
+        with patch("agent.okx_get", return_value=rows) as get:
+            marks = get_position_mark_prices({"CT-USDT", "CP-USDT", "FOGO-USDT"})
+        get.assert_called_once_with("/api/v5/market/tickers", {"instType": "SPOT"})
+        self.assertEqual(marks, {"CT-USDT": 0.025})
+
+    def test_get_position_mark_prices_skips_public_request_for_empty_positions(self):
+        from agent import get_position_mark_prices
+        with patch("agent.okx_get") as get:
+            self.assertEqual(get_position_mark_prices(set()), {})
+        get.assert_not_called()
+
     def test_okx_public_get_accepts_valid_data_rows(self):
         from agent import okx_get
         body = '{"code":"0","msg":"","data":[{"instId":"BTC-USDT"}]}'
