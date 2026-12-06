@@ -23,7 +23,8 @@ function applyEvent(state, row) {
   } else if (row.event_type === "fill") {
     const current = state.positions[payload.instrument] ?? { quantity: 0, averageEntryPrice: 0, contractValue: payload.contractValue };
     const signed = payload.side === "buy" ? payload.quantity : -payload.quantity;
-    if (current.contractValue !== payload.contractValue) throw new Error("PAPER_CONTRACT_VALUE_CHANGED");\n    const oldQty = current.quantity;
+    if (current.contractValue !== payload.contractValue) throw new Error("PAPER_CONTRACT_VALUE_CHANGED");
+    const oldQty = current.quantity;
     const newQty = oldQty + signed;
     let realized = 0;
     if (oldQty !== 0 && Math.sign(oldQty) !== Math.sign(signed)) {
