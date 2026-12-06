@@ -43,6 +43,7 @@ export function runPaperTradingPipeline({
     instrument: order.instrument,
     side: order.side,
     quantity: execution.filledQty,
+    contractValue: market.contractValue,
     price: execution.averageFillPrice,
     feesUsdt: execution.fees,
     fundingUsdt: execution.funding
