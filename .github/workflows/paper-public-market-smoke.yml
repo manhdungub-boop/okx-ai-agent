@@ -68,8 +68,14 @@ jobs:
           path = os.environ["PAPER_LEDGER_PATH"]
           with open(path, encoding="utf-8") as f:
               ledger = json.load(f)
-          state = ledger.get("risk_state", {})
+          state = ledger.get("risk_state")
           assert isinstance(state, dict), "risk_state was not persisted"
+          assert isinstance(state.get("last_marked_at"), str) and state["last_marked_at"], "risk evaluation did not record a mark timestamp"
+          scan = ledger.get("last_scan")
+          assert isinstance(scan, dict), "scan observation metadata was not persisted"
+          assert scan.get("universe_size", 0) > 0, "no eligible market universe was observed"
+          assert scan.get("completed_markets", 0) > 0, "no completed market was processed"
+          assert scan.get("failed_markets") == 0, "bounded smoke scan had failed markets"
           assert os.environ["PAPER_ALLOW_BUYS"] == "false"
           assert len(ledger.get("signals", [])) <= 5, "bounded scan exceeded five symbols"
           assert ledger.get("paper_sessions", []) == [], "partial 5/75 market scan must not count as a full paper session"
