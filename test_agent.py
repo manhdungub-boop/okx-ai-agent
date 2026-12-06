@@ -111,6 +111,7 @@ class IndicatorTests(unittest.TestCase):
                     patch("agent.get_spot_universe", return_value=[
                         {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
                     ]),
+                    patch("agent.get_position_mark_prices", return_value={}),
                     patch("agent.load_ledger", return_value=ledger),
                     patch("agent.fetch_candles", return_value=[
                         ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
