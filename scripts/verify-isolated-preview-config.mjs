@@ -26,7 +26,7 @@ for (const [label, config] of [["root", root], ["isolated", isolated]]) {
     OKX_DEMO_ORDER_WRITES_ENABLED: "false",
     OKX_DEMO_EXECUTION_SCOPE_ID: "okx-demo-preview-v1",
     OKX_DEMO_OAUTH_SCOPE_ID: "okx-demo-preview-oauth-v1",
-    GOOGLE_REVIEWER_SUBJECTS: "cloudflare-access-owner",
+    GOOGLE_REVIEWER_SUBJECTS: "",
     OKX_DEMO_ACCESS_REVIEWER_SUBJECT: "cloudflare-access-owner",
     OKX_DEMO_ACCESS_REVIEWER_EMAIL: "manhdungub@gmail.com",
     GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED: "false"
