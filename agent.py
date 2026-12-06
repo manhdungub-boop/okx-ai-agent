@@ -88,6 +88,27 @@ def get_spot_universe() -> list[dict[str, Any]]:
             })
     return sorted(result, key=lambda x: x["quote_volume"], reverse=True)
 
+def get_position_mark_prices(inst_ids: set[str]) -> dict[str, float]:
+    """Fetch current public marks for open positions omitted from the eligible scan universe."""
+    requested = {inst_id for inst_id in inst_ids if isinstance(inst_id, str) and inst_id}
+    if not requested:
+        return {}
+    tickers = okx_get("/api/v5/market/tickers", {"instType": "SPOT"})
+    marks: dict[str, float] = {}
+    for ticker in tickers:
+        if not isinstance(ticker, dict):
+            continue
+        inst_id = ticker.get("instId")
+        if inst_id not in requested:
+            continue
+        try:
+            price = float(ticker.get("last"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(price) and price > 0:
+            marks[inst_id] = price
+    return marks
+
 def fetch_candles(inst_id: str, limit: int = 120) -> list[list[str]]:
     rows = okx_get("/api/v5/market/candles", {"instId": inst_id, "bar": "1H", "limit": str(limit)})
     # Ignore the still-forming candle to reduce repainting / look-ahead risk.
@@ -368,8 +389,16 @@ def run_once() -> int:
     state_path.parent.mkdir(parents=True,exist_ok=True)
     ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
-    # Mark open virtual positions from the latest public ticker snapshot.
+    # Mark positions even when their markets fall below the scanner's liquidity
+    # threshold. Only fetch a second public ticker snapshot for omitted positions.
     mark_prices = {item["instId"]: item["last"] for item in universe}
+    open_position_ids = set(ledger.get("positions", {})) if isinstance(ledger.get("positions", {}), dict) else set()
+    missing_position_ids = open_position_ids - set(mark_prices)
+    if missing_position_ids:
+        try:
+            mark_prices.update(get_position_mark_prices(missing_position_ids))
+        except MarketDataError as exc:
+            print(f"Could not refresh marks for low-volume open positions: {exc}")
     paper_fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
     paper_slippage_rate = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
     if (not math.isfinite(paper_fee_rate) or not math.isfinite(paper_slippage_rate)
