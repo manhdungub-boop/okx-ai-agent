@@ -71,10 +71,14 @@ def is_eligible_crypto_spot(item: dict[str, Any], ticker: dict[str, Any], min_vo
         return False
     return last > 0 and volume >= min_volume
 
-def get_spot_universe() -> list[dict[str, Any]]:
+def get_spot_market_snapshot() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Fetch the Spot universe and retain one ticker snapshot for all mark calculations."""
     instruments = okx_get("/api/v5/public/instruments", {"instType": "SPOT"})
     tickers = okx_get("/api/v5/market/tickers", {"instType": "SPOT"})
-    ticker_by_id = {x.get("instId"): x for x in tickers}
+    ticker_by_id = {
+        item["instId"]: item for item in tickers
+        if isinstance(item, dict) and isinstance(item.get("instId"), str) and item["instId"]
+    }
     min_volume = float(os.getenv("MIN_QUOTE_VOLUME_USDT", "1000000"))
     result = []
     for item in instruments:
@@ -86,20 +90,21 @@ def get_spot_universe() -> list[dict[str, Any]]:
                 "last": float(ticker["last"]),
                 "quote_volume": float(ticker["volCcy24h"]),
             })
-    return sorted(result, key=lambda x: x["quote_volume"], reverse=True)
+    return sorted(result, key=lambda x: x["quote_volume"], reverse=True), ticker_by_id
 
-def get_position_mark_prices(inst_ids: set[str]) -> dict[str, float]:
-    """Fetch current public marks for open positions omitted from the eligible scan universe."""
+def get_spot_universe() -> list[dict[str, Any]]:
+    """Compatibility wrapper returning only eligible markets."""
+    return get_spot_market_snapshot()[0]
+
+def get_position_mark_prices(
+    inst_ids: set[str], ticker_by_id: dict[str, dict[str, Any]]
+) -> dict[str, float]:
+    """Read open-position marks from the already-fetched public Spot ticker snapshot."""
     requested = {inst_id for inst_id in inst_ids if isinstance(inst_id, str) and inst_id}
-    if not requested:
-        return {}
-    tickers = okx_get("/api/v5/market/tickers", {"instType": "SPOT"})
     marks: dict[str, float] = {}
-    for ticker in tickers:
+    for inst_id in requested:
+        ticker = ticker_by_id.get(inst_id)
         if not isinstance(ticker, dict):
-            continue
-        inst_id = ticker.get("instId")
-        if not isinstance(inst_id, str) or inst_id not in requested:
             continue
         raw_price = ticker.get("last")
         if isinstance(raw_price, bool):
@@ -378,7 +383,7 @@ def send_telegram(message: str) -> bool:
         return False
 
 def run_once() -> int:
-    universe = get_spot_universe()
+    universe, ticker_snapshot = get_spot_market_snapshot()
     if not universe:
         print("No eligible USDT Spot markets; no signal generated.")
         return 0
@@ -388,20 +393,22 @@ def run_once() -> int:
     except (json.JSONDecodeError,OSError): state = {}
     offset = int(state.get("offset",0)) % len(universe)
     batch = [universe[(offset+i)%len(universe)] for i in range(min(batch_size,len(universe)))]
+    if len(batch) < len(universe):
+        print(
+            f"Partial scan: BATCH_SIZE={len(batch)} is below eligible universe={len(universe)}; "
+            "this run cannot count toward the 30-day full-universe observation gate."
+        )
     next_offset = (offset + len(batch)) % len(universe)
     state_path.parent.mkdir(parents=True,exist_ok=True)
     ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
-    # Mark positions even when their markets fall below the scanner's liquidity
-    # threshold. Only fetch a second public ticker snapshot for omitted positions.
+    # Mark open positions outside the eligible scan universe from the same ticker
+    # snapshot, avoiding a second network request and preserving fail-closed marks.
     mark_prices = {item["instId"]: item["last"] for item in universe}
     open_position_ids = set(ledger.get("positions", {})) if isinstance(ledger.get("positions", {}), dict) else set()
     missing_position_ids = open_position_ids - set(mark_prices)
     if missing_position_ids:
-        try:
-            mark_prices.update(get_position_mark_prices(missing_position_ids))
-        except MarketDataError as exc:
-            print(f"Could not refresh marks for low-volume open positions: {exc}")
+        mark_prices.update(get_position_mark_prices(missing_position_ids, ticker_snapshot))
     paper_fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
     paper_slippage_rate = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
     if (not math.isfinite(paper_fee_rate) or not math.isfinite(paper_slippage_rate)
