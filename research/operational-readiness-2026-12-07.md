@@ -193,3 +193,33 @@ The current Paper branch's `.env.example` contains a blank Telegram token variab
 PR #98 is open, Ready for review, and unmerged. The latest focused tests and HeyDeer review are green, but Preview creation, full-history secret audit, branch protection/visibility decision, durable 30-day observation, strategy OOS gates, Telegram alerting, Preview OAuth/runtime, and OKX Demo lifecycle validation remain outstanding.
 
 **Overall disposition: NO-GO for activation.** Continue isolated Paper validation only. Do not merge, deploy, create metered Cloudflare resources, enable Demo writes, or enable Live trading based on the smoke results.
+
+
+## 11. Security scan and persistence review — 2026-12-07
+
+### Gitleaks result on isolated Paper fix branch
+Added `.github/workflows/security-history-scan.yml` to `fix/paper-risk-missing-mark-logging-20261206`. It checks out complete Git history (`fetch-depth: 0`) and runs the repository's pinned Gitleaks Action. The run completed successfully:
+- Workflow run: [47689642705](https://github.com/manhdungub-boop/okx-ai-agent/actions/runs/47689642705).
+- Head commit: `9b041911819e3f5b989df607d4a796a121737b6a`.
+- Checkout: success.
+- Gitleaks scan: success; no findings reported.
+- Comments and artifact upload are disabled to avoid disclosing sensitive material.
+
+Scope limitation: this proves a successful scan of the checked-out fix branch's Git history only. It does not prove every repository branch or all historical refs are clean. The repository-wide/all-branches secret audit remains open.
+
+### Scheduled Paper-state persistence review
+The production-scheduled workflow on `main` (`.github/workflows/daily-paper-scan.yml`) currently:
+- Restores `data/` from GitHub Actions cache using a run-ID key and the prefix `okx-paper-scheduler-main-`.
+- Runs one full-universe public OKX scan.
+- Saves the cache only after a successful job.
+- Uploads `paper_ledger.json` and `scan_state.json` as an artifact with 14-day retention.
+
+This is a rolling continuity mechanism, not yet sufficient independent 30-day audit evidence. Cache availability/restore correctness has not been proven over a 30-day uninterrupted period, failed scan days do not save state, and the artifact retention is shorter than the 30-day observation requirement. No 30-day evidence should be credited until daily state restoration, integrity, date continuity, full-universe completion, and retention are verified. Do not modify the `main` scheduler or introduce external storage without an isolated reviewed change and verified zero-cost limits.
+
+### Current PR and workflow status
+- PR #98 remains open and unmerged; head advanced to `9b041911819e3f5b989df607d4a796a121737b6a` after adding the scan workflow.
+- The Paper risk regression workflow for that head completed successfully.
+- The new Gitleaks history scan completed successfully.
+- Cloudflare Preview, Billing Usage, full-repository secret audit, durable 30-day observation, strategy OOS acceptance, Telegram alerting, Preview OAuth/runtime, and OKX Demo lifecycle remain unresolved.
+
+**Disposition remains NO-GO for Demo/Live activation.** Continue public-data Paper testing only. Do not merge, deploy, create metered resources, or enable order writes.
