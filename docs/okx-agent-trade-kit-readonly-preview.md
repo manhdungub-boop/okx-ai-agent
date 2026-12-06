@@ -1,0 +1,71 @@
+# OKX Agent Trade Kit — read-only Preview integration
+
+## Status
+
+Design/integration preparation only. This repository does not embed or launch the OKX Agent Trade Kit MCP server. No external package was installed, no credentials were added, and no Worker was deployed.
+
+## Why this is a companion process, not a Worker dependency
+
+The official `@okx_ai/okx-trade-mcp` package exposes an MCP server over stdio. It is intended to run as a local process managed by an MCP-compatible client. A Cloudflare Worker request handler cannot spawn and supervise that long-lived stdio process. Do not add the MCP package to the Worker bundle or attempt to run its CLI from the Worker.
+
+The repository already contains a separate public OKX USDT-SWAP market-data client. Keep that implementation as the Worker-side market-data boundary. The official Agent Trade Kit may be used as a separate developer-side MCP companion after a supported always-on/local Node.js host is selected.
+
+## Approved read-only launch profile
+
+Use the public market module only. It requires no API key and cannot access private account endpoints:
+
+```sh
+npx -y @okx_ai/okx-trade-mcp --modules market --read-only
+```
+
+Equivalent MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "okx-market-readonly": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@okx_ai/okx-trade-mcp",
+        "--modules",
+        "market",
+        "--read-only"
+      ]
+    }
+  }
+}
+```
+
+Do not configure a `live` or `demo` profile for this stage. Do not add `spot`, `swap`, `account`, `bot.grid`, `bot.dca`, or other trading/account modules. The market module is public data only.
+
+## Paper Trading boundary
+
+Paper Trading remains inside this repository's existing simulation and risk-engine components. Agent Trade Kit market observations may be considered as a future read-only market-data source only after an explicit adapter is implemented and tested. They must never be treated as authenticated Demo account equity, positions, liquidation prices, or realized PnL.
+
+No market signal may bypass the existing risk checks, freshness checks, instrument allowlists, simulated portfolio limits, or approval requirements. Paper orders must remain simulated ledger events; they must not be translated into OKX order API calls.
+
+## Mandatory safety invariants
+
+- `OKX_DEMO_EXECUTION_ENABLED=false`
+- `OKX_DEMO_ORDER_WRITES_ENABLED=false`
+- No live profile, API key, secret, or passphrase in source, MCP config, logs, or Git.
+- No order placement, amend, cancel, transfer, withdrawal, or bot-management tool exposed.
+- No Production Worker, DNS, D1 Production, secret, or Cloudflare account changes.
+- No paid hosting, paid API, or auto-top-up.
+- Any future bridge must default-deny unknown MCP tools and allowlist public market read methods only.
+
+## Verification gates before implementation
+
+1. Select a persistent Node.js runner that is already available at no additional cost; do not assume a Cloudflare Worker can host stdio MCP.
+2. Pin and review the official package version, license, provenance, dependency tree, and security advisories before installation.
+3. Implement a narrow adapter that accepts only validated public market responses and emits the existing repository's normalized market snapshot shape.
+4. Add unit tests for malformed responses, timeouts, stale data, unexpected tool names, and any attempt to invoke a write-capable method.
+5. Prove Paper Trading writes only to the simulated ledger and makes zero authenticated OKX order API calls.
+6. Keep the integration in Preview and leave all execution/order-write flags false.
+
+## Official references
+
+- OKX Agent Trade Kit: https://github.com/okx/agent-trade-kit
+- OKX Agent Trade Kit configuration: https://github.com/okx/agent-trade-kit/blob/github-main/docs/configuration.md
+- OKX Agent Trade Kit architecture: https://github.com/okx/agent-trade-kit/blob/github-main/ARCHITECTURE.md
