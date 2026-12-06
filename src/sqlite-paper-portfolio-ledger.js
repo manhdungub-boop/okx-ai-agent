@@ -24,7 +24,7 @@ function applyEvent(state, row) {
     if (!positive(payload.contractValue)) throw new Error("LEGACY_PAPER_FILL_REQUIRES_CONTRACT_RECONCILIATION");
     const current = state.positions[payload.instrument] ?? { quantity: 0, averageEntryPrice: 0, contractValue: payload.contractValue };
     const signed = payload.side === "buy" ? payload.quantity : -payload.quantity;
-    if (current.contractValue !== payload.contractValue) throw new Error("PAPER_CONTRACT_VALUE_CHANGED");
+    if (current.quantity !== 0 && current.contractValue !== payload.contractValue) throw new Error("PAPER_CONTRACT_VALUE_CHANGED");
     const oldQty = current.quantity;
     const newQty = oldQty + signed;
     let realized = 0;
