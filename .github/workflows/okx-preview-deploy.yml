@@ -1,4 +1,4 @@
-name: OKX Preview Deploy (BLOCKED: account isolation required)
+name: "OKX Preview Deploy (BLOCKED: account isolation required)"
 
 on:
   workflow_dispatch:
