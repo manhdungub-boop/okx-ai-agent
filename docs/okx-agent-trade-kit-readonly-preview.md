@@ -105,3 +105,8 @@ Focused tests were added/updated for BTC/ETH contract metadata, contract multipl
 ## CI runner blocker — 2026-12-06
 
 Preview CI was expanded to push on feat/** and fix/** so this feature branch is tested. Multiple push-triggered runs were created, but GitHub marked each job failed before any step executed; the job records had runner_id 0, no runner name, and empty steps arrays. One explicit retry also had the same pre-execution failure. The separate Cloudflare Workers Builds check still fails because okx-ai-agent-preview does not exist in the isolated account. Neither failure is a test assertion result. Do not deploy or create a Worker to clear this status; use a verified free CI runner or inspect the GitHub Actions runner/quota configuration first.
+
+
+## Public repository CI cost boundary — 2026-12-06
+
+The repository is now public. GitHub documents standard GitHub-hosted runners for public repositories (including `ubuntu-latest`) as free and unlimited. The Preview CI workflow uses `runs-on: ubuntu-latest`, not a larger runner. Prefer GitHub-hosted standard runners for this repository's tests; do not enable Runzumi billing or repository execution while its workspace reports `billing_inactive`. Public visibility does not make repository contents private: review all branches and commit history for accidentally committed credentials, rotate any exposed credential immediately, and keep all secrets in protected repository/environment secrets or the external secret manager. A clean text search of the default branch is not a complete historical secret audit.
