@@ -161,3 +161,35 @@ After validating the PR-head fixes and their focused tests, PR #98 was changed f
 - PR remains open and unmerged, targeting `feature/spot-signal-paper-telegram-v1`.
 
 This is a review handoff only, not a release approval. Wait for the completed independent review, resolve any new findings, and re-run affected tests before considering integration.
+
+
+## 10. Follow-up to independent review and smoke validation — 2026-12-07
+
+### HeyDeer review findings addressed
+The independent HeyDeer review on the prior head found three low-severity items. The follow-up changes now:
+1. Reuse one public SPOT ticker snapshot for both eligible-universe construction and marks of open positions omitted by liquidity filters. No second ticker HTTP request is made; invalid/missing marks remain fail-closed.
+2. Keep the regression workflow usable after integration: push triggers cover both the isolated fix branch and destination feature branch, pull requests targeting the feature branch are covered, and manual dispatch remains available.
+3. Print an explicit warning when BATCH_SIZE is smaller than the eligible universe. Partial scans cannot count toward the observation gate. An empty eligible universe now exits non-zero (2), rather than returning success without evidence.
+
+The regression test was additionally hardened to write only to an absolute ledger path inside its own TemporaryDirectory.
+
+### Latest PR head and validation
+- PR #98 latest head: `0c8f422a39155edc31a9b0e3415936632003b2ee`.
+- Focused test workflow: success; 68 tests passed.
+- Full-universe public Spot smoke: success; 68/68 eligible markets processed, zero failed markets, 68 signals, zero virtual positions opened, and BUYs disabled.
+- Bounded public-market smoke: success; 5 markets processed, no session credit, and no virtual BUYs opened.
+- HeyDeer independent review: success, zero findings on the latest head; its security note reports no issues in the reviewed PR delta.
+- CodeRabbit remains skipped because reviews are disabled for the destination base branch.
+- Cloudflare Workers Build still fails because `okx-ai-agent-preview` does not exist in the target account.
+
+The full-universe smoke uses a disposable `/tmp` ledger. Its 1/30 session line is test output only and is **not** a durable observation day. The 30-day production-readiness observation requirement remains unmet.
+
+### Repository security posture
+A fresh GitHub metadata check confirms the repository is public. The GitHub branches endpoint reports the default `main` branch and all listed branches as unprotected. The repository README's private/isolated wording therefore does not match current visibility. Do not change repository visibility or branch protection without owner approval; both need an explicit security decision.
+
+The current Paper branch's `.env.example` contains a blank Telegram token variable, not a credential. This is only a narrow source-file check, not a full history secret scan. GitHub secret-scanning/code-scanning alert endpoints were not available through the current integration, and no completed Gitleaks history scan for this branch was found. Do not claim the repository is secret-free until a full history scan has passed. The independent HeyDeer review's "no issues" result applies to the PR delta, not every branch and historical commit.
+
+### Updated disposition
+PR #98 is open, Ready for review, and unmerged. The latest focused tests and HeyDeer review are green, but Preview creation, full-history secret audit, branch protection/visibility decision, durable 30-day observation, strategy OOS gates, Telegram alerting, Preview OAuth/runtime, and OKX Demo lifecycle validation remain outstanding.
+
+**Overall disposition: NO-GO for activation.** Continue isolated Paper validation only. Do not merge, deploy, create metered Cloudflare resources, enable Demo writes, or enable Live trading based on the smoke results.
