@@ -223,3 +223,24 @@ This is a rolling continuity mechanism, not yet sufficient independent 30-day au
 - Cloudflare Preview, Billing Usage, full-repository secret audit, durable 30-day observation, strategy OOS acceptance, Telegram alerting, Preview OAuth/runtime, and OKX Demo lifecycle remain unresolved.
 
 **Disposition remains NO-GO for Demo/Live activation.** Continue public-data Paper testing only. Do not merge, deploy, create metered resources, or enable order writes.
+
+
+## 12. Cloudflare connection re-check — 2026-12-07
+
+The Cloudflare connection is now authenticated and can read the target account's Worker Scripts list. This updates the earlier blocker statement: the Worker `okx-ai-agent-preview` **does exist** in the account (created 2026-11-30, modified 2026-12-05), with tags `okx-preview`, `demo-only`, and `no-production`. It was not missing; the earlier CI failure reflects a separate CI/account/credential context and should be investigated rather than treated as proof the Worker is absent.
+
+Read-only inspection of `okx-ai-agent-preview`:
+- Worker script list: readable.
+- Current deployment: 100% traffic to version 18 (`968706af-e357-48f7-812e-d9c86020c831`), deployed 2026-12-05 15:05 UTC.
+- Version 19 (`fe620dcd-d844-4aa2-8ed6-2636c26199de`) was uploaded 2026-12-05 15:29 UTC and is **not** the active deployment. Its annotation explicitly says stage locally / do not deploy.
+- Active Worker settings show `OKX_DEMO_MODE=demo`, `OKX_DEMO_EXECUTION_ENABLED=false`, and `OKX_DEMO_ORDER_WRITES_ENABLED=false`. Credential bindings are present as secret bindings; secret values were not read.
+- Preview subdomain and preview deployments are enabled.
+- Worker script schedule list is empty. Although the script has a `scheduled` handler, no Cron schedule is configured for this Worker.
+- Worker usage model is `standard`; this alone does not prove zero cost or confirm remaining free quota.
+
+Billing Usage was not re-queried after the user declined the approval/login prompt for that specific endpoint. Preserve its prior HTTP 403 / unverified status and do not retry that exact endpoint without fresh user authorization. Billing and free-limit verification therefore remains a release blocker.
+
+### Revised Cloudflare disposition
+The Preview Worker exists and the Cloudflare connection can inspect its metadata, deployments, settings, and schedule. Do not deploy staged version 19, change traffic, create resources, or configure a schedule until the billing/free-limit gate and runtime/OAuth checks are cleared. Confirm the CI failure's target account and credential context separately.
+
+**Overall disposition remains NO-GO for Demo/Live activation.** Order writes remain disabled; continue isolated read-only/Paper validation only.
