@@ -7,7 +7,7 @@ const order = { orderId: "paper-cycle-1", instrument: "BTC-USDT-SWAP", side: "bu
 const market = {
   open: 101, high: 103, low: 99, close: 102, availableQty: 1,
   timestampMs: nowMs - 60_000, instrument: order.instrument, contractValue: 1,
-  contractValueCurrency: "BTC", settlementCurrency: "USDT",
+  contractValueCurrency: "BTC", settlementCurrency: "USDT", lotSize: 0.01, minSize: 0.01, priceTick: 0.1,
   source: "OKX_PUBLIC_CONFIRMED_CANDLE", authenticated: false,
   liquidityAssumption: "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY"
 };
@@ -82,4 +82,20 @@ test("kill switch stops the cycle before fetching public market data", async () 
   assert.equal(result.execution, null);
   assert.equal(ledger.events.length, 0);
   assert.equal(fetches, 0);
+});
+
+test("rejects paper orders that violate OKX lot size, minimum size or tick size", async () => {
+  const ledger = makeLedger();
+  const adapter = { getLatestConfirmedBar: async () => market };
+  for (const invalidOrder of [
+    { ...order, quantity: 1.005 },
+    { ...order, quantity: 0.001 },
+    { ...order, limitPrice: 100.05 }
+  ]) {
+    await assert.rejects(() => runOkxPublicPaperCycle({
+      adapter, ledger, order: invalidOrder, maxFillQty: 1, nowMs,
+      feeRateBps: 5
+    }), /OKX_PUBLIC_PAPER_MARKET_OR_ORDER_RULES_INVALID/);
+  }
+  assert.equal(ledger.events.length, 0);
 });
