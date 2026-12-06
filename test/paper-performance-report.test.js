@@ -15,7 +15,7 @@ function setup() {
 test("reports auditable portfolio totals, provenance and explicitly unavailable ratios", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "f1", executionId: "o1", occurredAt: nowMs - 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 0.1, fundingUsdt: 0.02 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, contractValue: 1, price: 100, feesUsdt: 0.1, fundingUsdt: 0.02 });
   const report = buildPaperPortfolioReport({
     ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 }, markSource: "TEST_FIXTURE",
     marksAsOfMs: nowMs - 500, nowMs
@@ -33,7 +33,7 @@ test("reports auditable portfolio totals, provenance and explicitly unavailable 
 test("requires fresh, sourced marks for open positions", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "f1", executionId: "o1", occurredAt: nowMs - 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100 });
   assert.throws(() => buildPaperPortfolioReport({ ledger: ctx.ledger, nowMs }), /PAPER_REPORT_FRESH_MARKS_REQUIRED/);
   assert.throws(() => buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 },
     markSource: "TEST", marksAsOfMs: nowMs - 31_000, nowMs }), /PAPER_REPORT_FRESH_MARKS_REQUIRED/);
@@ -59,11 +59,11 @@ test("rejects invalid reconciliation states and timestamps", () => {
 test("reconstructs FIFO matched lots with entry/exit costs and computes realized ratios", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "entry", executionId: "open", occurredAt: nowMs - 3000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, contractValue: 1, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
   ctx.ledger.recordFill({ eventId: "exit-win", executionId: "close-a", occurredAt: nowMs - 2000,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
   ctx.ledger.recordFill({ eventId: "exit-loss", executionId: "close-b", occurredAt: nowMs - 1000,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 90, feesUsdt: 1, fundingUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 90, feesUsdt: 1, fundingUsdt: 0.1 });
   const report = buildPaperPortfolioReport({ ledger: ctx.ledger, nowMs });
   assert.equal(report.closedLots.length, 2);
   assert.equal(report.closedLots[0].matchingMethod, "FIFO");
@@ -78,9 +78,9 @@ test("reconstructs FIFO matched lots with entry/exit costs and computes realized
 test("reconstructs short exposure and handles a reversal into a new long lot", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "short", executionId: "s", occurredAt: nowMs - 3000,
-    instrument: "ETH-USDT-SWAP", side: "sell", quantity: 2, price: 100 });
+    instrument: "ETH-USDT-SWAP", side: "sell", quantity: 2, contractValue: 1, price: 100 });
   ctx.ledger.recordFill({ eventId: "reverse", executionId: "r", occurredAt: nowMs - 2000,
-    instrument: "ETH-USDT-SWAP", side: "buy", quantity: 3, price: 90 });
+    instrument: "ETH-USDT-SWAP", side: "buy", quantity: 3, contractValue: 1, price: 90 });
   const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "ETH-USDT-SWAP": 95 },
     markSource: "TEST_FIXTURE", marksAsOfMs: nowMs - 1000, nowMs });
   assert.equal(report.closedLots.length, 1);
@@ -102,7 +102,7 @@ test("rejects malformed fill events during closed-lot reconstruction", async () 
 test("calculates maximum drawdown from timestamped equity snapshots", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "drawdown-fill", executionId: "drawdown-order", occurredAt: nowMs - 3000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0, fundingUsdt: 0 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0, fundingUsdt: 0 });
   ctx.ledger.recordEquitySnapshot({ snapshotId: "equity-1", occurredAt: nowMs - 2000,
     marks: { "BTC-USDT-SWAP": 100 }, markSource: "TEST", marksAsOf: nowMs - 2000, initialEquityUsdt: 1000 });
   ctx.ledger.recordEquitySnapshot({ snapshotId: "equity-2", occurredAt: nowMs - 1000,
@@ -119,9 +119,9 @@ test("reconciles ledger realized PnL against FIFO closed lots and costs retained
   const { reconcilePaperLedgerWithFifo } = await import("../src/paper-performance-report.js");
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "partial-entry", executionId: "entry", occurredAt: nowMs - 3000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, contractValue: 1, price: 100, feesUsdt: 2, fundingUsdt: 0.2 });
   ctx.ledger.recordFill({ eventId: "partial-exit", executionId: "exit", occurredAt: nowMs - 2000,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 110, feesUsdt: 1, fundingUsdt: 0.1 });
   const portfolio = ctx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 105 } });
   const report = buildPaperPortfolioReport({ ledger: ctx.ledger, marks: { "BTC-USDT-SWAP": 105 },
     markSource: "TEST", marksAsOfMs: nowMs - 1000, nowMs });
@@ -146,13 +146,13 @@ test("reconciles fully closed long and short positions with FIFO accounting", as
   const { reconcilePaperLedgerWithFifo } = await import("../src/paper-performance-report.js");
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "long-open", executionId: "lo", occurredAt: nowMs - 4000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0.2 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0.2 });
   ctx.ledger.recordFill({ eventId: "long-close", executionId: "lc", occurredAt: nowMs - 3000,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 105, feesUsdt: 0.2 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 105, feesUsdt: 0.2 });
   ctx.ledger.recordFill({ eventId: "short-open", executionId: "so", occurredAt: nowMs - 2000,
-    instrument: "ETH-USDT-SWAP", side: "sell", quantity: 2, price: 50, feesUsdt: 0.1 });
+    instrument: "ETH-USDT-SWAP", side: "sell", quantity: 2, contractValue: 1, price: 50, feesUsdt: 0.1 });
   ctx.ledger.recordFill({ eventId: "short-close", executionId: "sc", occurredAt: nowMs - 1000,
-    instrument: "ETH-USDT-SWAP", side: "buy", quantity: 2, price: 45, feesUsdt: 0.1 });
+    instrument: "ETH-USDT-SWAP", side: "buy", quantity: 2, contractValue: 1, price: 45, feesUsdt: 0.1 });
   const portfolio = ctx.ledger.getPortfolio();
   const result = reconcilePaperLedgerWithFifo({
     events: ctx.ledger.getAuditEvents(), ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt
@@ -168,9 +168,9 @@ test("FIFO accounting and reconciliation include funding income as a signed adju
   const { reconcilePaperLedgerWithFifo } = await import("../src/paper-performance-report.js");
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "signed-entry", executionId: "entry", occurredAt: nowMs - 3000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, price: 100, feesUsdt: 0.2, fundingUsdt: -0.4 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 2, contractValue: 1, price: 100, feesUsdt: 0.2, fundingUsdt: -0.4 });
   ctx.ledger.recordFill({ eventId: "signed-partial-exit", executionId: "exit", occurredAt: nowMs - 2000,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 105, feesUsdt: 0.1, fundingUsdt: -0.2 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 105, feesUsdt: 0.1, fundingUsdt: -0.2 });
   const portfolio = ctx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 105 } });
   const result = reconcilePaperLedgerWithFifo({
     events: ctx.ledger.getAuditEvents(), ledgerRealizedPnlUsdt: portfolio.realizedPnlUsdt
