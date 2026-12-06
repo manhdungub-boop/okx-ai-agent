@@ -5,9 +5,11 @@ on:
     branches:
       - "preview/**"
       - "fix/**"
+      - "feat/**"
   push:
     branches:
       - "preview/**"
+      - "feat/**"
 permissions:
   contents: read
 concurrency:
