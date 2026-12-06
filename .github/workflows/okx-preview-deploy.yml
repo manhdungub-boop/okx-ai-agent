@@ -1,13 +1,10 @@
-name: OKX Preview Deploy (Execution Disabled)
+name: "OKX Preview Deploy (BLOCKED: account isolation required)"
 
 on:
-  push:
-    branches:
-      - preview/integrate-oauth-with-pnl-freshness-v1
   workflow_dispatch:
     inputs:
       confirm_deployment:
-        description: "Deploy the isolated Preview Worker and SQLite ledgers with all order-writing flags absent"
+        description: "Deployment is currently blocked until an isolated account, security controls, and a dedicated Wrangler config are verified"
         required: true
         type: boolean
         default: false
@@ -21,37 +18,41 @@ concurrency:
 
 jobs:
   deploy-inert-preview:
-    if: github.ref == 'refs/heads/preview/integrate-oauth-with-pnl-freshness-v1' && ((github.event_name == 'workflow_dispatch' && inputs.confirm_deployment == true) || (github.event_name == 'push' && github.event.head_commit.message == '[deploy-preview] deploy inert OKX Preview runtime'))
+    # Fail closed: wrangler.jsonc still targets the Primary account, not the isolated Preview account.
+    # Re-enable only after a dedicated isolated config, account security review, and scoped credentials are verified.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout exact Preview branch
+      - name: Checkout exact Preview fix branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
       - name: Verify scoped deployment credentials exist
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: test -n "$CLOUDFLARE_API_TOKEN"
-      - name: Assert isolated account and inert execution flags
+      - name: Assert exact isolated Preview account, Worker, and inert execution flags
         env:
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
           test "$CLOUDFLARE_ACCOUNT_ID" = "859ef7c124fc1dd9bdd0e38d70ee10c9"
           node --input-type=module -e '
             import fs from "node:fs";
-            const config = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+            const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
             if (config.account_id !== process.env.CLOUDFLARE_ACCOUNT_ID) throw new Error("PREVIEW_ACCOUNT_SCOPE_MISMATCH");
             if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_EXECUTION_MUST_REMAIN_DISABLED");
           '
-      - name: Revalidate Worker bundle and SQLite migrations
+      - name: Revalidate isolated Worker bundle and SQLite migrations
         env:
           WRANGLER_SEND_METRICS: "false"
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
-        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.jsonc
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.isolated-preview.jsonc
       - name: Deploy isolated Preview Worker and SQLite Durable Object migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
-        run: npx --yes wrangler@4 deploy --config wrangler.jsonc
+        run: npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
