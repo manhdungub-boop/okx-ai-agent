@@ -1,4 +1,4 @@
-name: Paper risk missing-mark regression
+name: Paper risk and market-mark regression
 
 on:
   push:
