@@ -150,3 +150,14 @@ The zero-price Teams subscription does **not** establish that Workers, Durable O
 - Preview runtime/OAuth, security review, and OKX Demo lifecycle remain unverified.
 
 **Disposition remains NO-GO.** Do not mark PR #98 ready or merge it automatically; obtain the required review/approval and verify the base-branch scheduled workflow after an approved integration.
+
+
+## 9. Review handoff — 2026-12-07
+
+After validating the PR-head fixes and their focused tests, PR #98 was changed from Draft to Ready for review (no merge performed). This enabled the independent HeyDeer review:
+- HeyDeer Review: queued, then in progress at the latest check; no final result available yet.
+- Focused tests: success.
+- Cloudflare Workers Build: still failed because the target account does not contain the named Preview Worker.
+- PR remains open and unmerged, targeting `feature/spot-signal-paper-telegram-v1`.
+
+This is a review handoff only, not a release approval. Wait for the completed independent review, resolve any new findings, and re-run affected tests before considering integration.
