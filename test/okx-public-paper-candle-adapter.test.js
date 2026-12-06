@@ -90,8 +90,8 @@ test("rejects inverse, inactive, wrong-settlement and invalid contract metadata"
 test("uses instrument-specific ETH contract face value and exchange increments", async () => {
   const ethSpec = {
     instId: "ETH-USDT-SWAP", instType: "SWAP", ctType: "linear",
-    settleCcy: "USDT", ctValCcy: "ETH", ctVal: "0.1",
-    lotSz: "0.1", minSz: "0.1", tickSz: "0.01", state: "live"
+    settleCcy: "USDT", ctValCcy: "ETH", ctVal: "0.1", ctMult: "1",
+    lotSz: "0.01", minSz: "0.01", tickSz: "0.01", state: "live"
   };
   const adapter = createOkxPublicPaperCandleAdapter({
     fetchImpl: async url => url.includes("/market/candles")
@@ -101,8 +101,10 @@ test("uses instrument-specific ETH contract face value and exchange increments",
     instId: "ETH-USDT-SWAP", maxFillQty: 0.01, nowMs
   });
   assert.equal(bar.contractValue, 0.1);
+  assert.equal(bar.contractValueBase, 0.1);
+  assert.equal(bar.contractMultiplier, 1);
   assert.equal(bar.contractValueCurrency, "ETH");
-  assert.equal(bar.lotSize, 0.1);
-  assert.equal(bar.minSize, 0.1);
+  assert.equal(bar.lotSize, 0.01);
+  assert.equal(bar.minSize, 0.01);
   assert.equal(bar.priceTick, 0.01);
 });
