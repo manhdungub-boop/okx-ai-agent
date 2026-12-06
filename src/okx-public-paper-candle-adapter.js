@@ -1,0 +1,104 @@
+const API_BASE = "https://www.okx.com";
+const MAX_RESPONSE_BYTES = 128 * 1024;
+const ALLOWED_INSTRUMENTS = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
+const ALLOWED_BARS = new Set(["1m", "5m", "15m", "1H", "4H"]);
+
+function fail(code) { throw new Error(code); }
+function positive(value, code) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) fail(code);
+  return number;
+}
+
+async function readCandles(fetchImpl, instId, bar, timeoutMs) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("OKX_PAPER_CANDLE_TIMEOUT"));
+      }, timeoutMs);
+    });
+    const url = API_BASE + "/api/v5/market/candles?instId=" +
+      encodeURIComponent(instId) + "&bar=" + encodeURIComponent(bar) + "&limit=3";
+    const response = await Promise.race([fetchImpl(url, {
+      method: "GET",
+      headers: { accept: "application/json" },
+      redirect: "error",
+      signal: controller.signal
+    }), timeout]);
+    if (!response || response.status !== 200 || response.ok !== true) fail("OKX_PAPER_CANDLE_HTTP_ERROR");
+    const declared = response.headers?.get?.("content-length");
+    if (declared !== null && declared !== undefined) {
+      const length = Number(declared);
+      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_RESPONSE_BYTES) fail("OKX_PAPER_CANDLE_TOO_LARGE");
+    }
+    const contentType = response.headers?.get?.("content-type") ?? "";
+    if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("OKX_PAPER_CANDLE_CONTENT_TYPE_INVALID");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_PAPER_CANDLE_TOO_LARGE");
+    let payload;
+    try { payload = JSON.parse(new TextDecoder().decode(bytes)); }
+    catch { fail("OKX_PAPER_CANDLE_JSON_INVALID"); }
+    if (!payload || payload.code !== "0" || !Array.isArray(payload.data)) fail("OKX_PAPER_CANDLE_API_ERROR");
+    return payload.data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Read-only bridge from OKX's public confirmed candles to the repository's
+ * one-bar Paper Trading input. Fillable quantity is an explicit simulation
+ * assumption supplied by the caller; it is NOT exchange order-book liquidity.
+ */
+export function createOkxPublicPaperCandleAdapter({
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 5000,
+  maxMarketAgeMs = 120_000
+} = {}) {
+  if (typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) ||
+      timeoutMs < 100 || timeoutMs > 30_000 ||
+      !Number.isSafeInteger(maxMarketAgeMs) || maxMarketAgeMs < 1_000 ||
+      maxMarketAgeMs > 3_600_000) fail("INVALID_OKX_PAPER_CANDLE_CONFIGURATION");
+
+  async function getLatestConfirmedBar({ instId, bar = "1m", maxFillQty, nowMs = Date.now() } = {}) {
+    if (!ALLOWED_INSTRUMENTS.has(instId)) fail("INSTRUMENT_NOT_ALLOWED");
+    if (!ALLOWED_BARS.has(bar)) fail("BAR_NOT_ALLOWED");
+    const simulatedAvailableQty = positive(maxFillQty, "SIMULATED_FILL_CAP_REQUIRED");
+    if (!Number.isSafeInteger(nowMs) || nowMs <= 0) fail("INVALID_PAPER_CLOCK");
+
+    const rows = await readCandles(fetchImpl, instId, bar, timeoutMs);
+    const row = rows.find(item => Array.isArray(item) && item.length >= 9 && item[8] === "1");
+    if (!row) fail("OKX_CONFIRMED_CANDLE_MISSING");
+    const timestampMs = Number(row[0]);
+    if (!Number.isSafeInteger(timestampMs) || timestampMs <= 0 ||
+        timestampMs > nowMs || nowMs - timestampMs > maxMarketAgeMs) {
+      fail("OKX_CONFIRMED_CANDLE_STALE");
+    }
+    const open = positive(row[1], "OKX_CANDLE_OHLC_INVALID");
+    const high = positive(row[2], "OKX_CANDLE_OHLC_INVALID");
+    const low = positive(row[3], "OKX_CANDLE_OHLC_INVALID");
+    const close = positive(row[4], "OKX_CANDLE_OHLC_INVALID");
+    if (high < Math.max(open, close, low) || low > Math.min(open, close, high)) {
+      fail("OKX_CANDLE_OHLC_INVALID");
+    }
+    const volume = Number(row[5]);
+    if (!Number.isFinite(volume) || volume < 0) fail("OKX_CANDLE_VOLUME_INVALID");
+
+    return Object.freeze({
+      open, high, low, close,
+      availableQty: simulatedAvailableQty,
+      timestampMs,
+      instrument: instId,
+      interval: bar,
+      source: "OKX_PUBLIC_CONFIRMED_CANDLE",
+      authenticated: false,
+      liquidityAssumption: "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY",
+      exchangeBaseVolume: volume
+    });
+  }
+
+  return Object.freeze({ getLatestConfirmedBar });
+}
