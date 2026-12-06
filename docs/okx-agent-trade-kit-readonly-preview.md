@@ -94,3 +94,13 @@ A source review found an important unit boundary that must be resolved before us
 Until this is reconciled end-to-end (contract count, face value, currency, mark-to-market PnL, fee notional, and funding notional), do not interpret the Paper Ledger USDT amounts as exchange-equivalent and do not use this cycle for strategy performance conclusions. Next implementation should source instrument metadata from the public instruments endpoint, validate exact decimal values and supported linear USDT contract currencies, and carry the normalized contract multiplier through execution, ledger position accounting, fees, funding, and tests. Keep the simulation-only boundary; do not add order routing.
 
 The signed-funding SQLite integration tests have been added, but remain unexecuted. Full repository tests and CI remain unverified.
+
+## Contract-unit normalization — implementation added, verification pending
+
+The public candle adapter now fetches both confirmed candles and the public SWAP instrument specification. It accepts only the allowlisted BTC/ETH linear USDT-settled contracts with the expected base currency, a positive ctVal, and live instrument state. The normalized market snapshot carries contractValue, contractValueCurrency, and settlementCurrency; missing, inverse, inactive, wrong-settlement, or malformed contract metadata is rejected.
+
+Paper execution now treats order and fill quantities as contract counts. USDT notional for fees and funding is calculated as contracts × ctVal × fill price. The SQLite paper ledger stores the contract multiplier with each immutable fill event and uses it for realized and unrealized PnL. Open positions cannot silently change contract multipliers; a new multiplier is accepted only after the position is flat. FIFO performance reconciliation also multiplies gross PnL by the recorded contract value. The cycle verifies base/settlement currencies before writing.
+
+**Compatibility gate:** older paper fill events created before this change do not contain contractValue. Replay now fails closed with LEGACY_PAPER_FILL_REQUIRES_CONTRACT_RECONCILIATION; do not silently assume a multiplier of 1 or rewrite immutable events. Any existing paper database must be separately audited and reconciled against the historical instrument specification before it can be reused.
+
+Focused tests were added/updated for contract metadata validation, contract-scaled fees/funding, SQLite mark-to-market and realized PnL, multiplier changes while a position is open, and FIFO accounting. These changes have been committed to the feature branch, but the full test suite and GitHub Actions results have not yet been verified. No live OKX request, Demo order, or Production deployment was performed.
