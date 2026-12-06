@@ -99,10 +99,13 @@ def get_position_mark_prices(inst_ids: set[str]) -> dict[str, float]:
         if not isinstance(ticker, dict):
             continue
         inst_id = ticker.get("instId")
-        if inst_id not in requested:
+        if not isinstance(inst_id, str) or inst_id not in requested:
+            continue
+        raw_price = ticker.get("last")
+        if isinstance(raw_price, bool):
             continue
         try:
-            price = float(ticker.get("last"))
+            price = float(raw_price)
         except (TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(price) and price > 0:
@@ -456,6 +459,14 @@ def run_once() -> int:
         if s.action in ("BUY","SELL","NO_TRADE"): alerts.append(s)
         print(f"{s.inst_id}: {s.action} | price={s.price:g} | RSI={s.rsi:.1f} | {s.reason}")
         time.sleep(0.12)
+    ledger["last_scan"] = {
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "universe_size": len(universe),
+        "batch_size": len(batch),
+        "completed_markets": completed_markets,
+        "failed_markets": failed_markets,
+        "signals_recorded": signals_recorded,
+    }
     recorded_today = record_completed_session(
         ledger,
         universe_size=len(universe),
