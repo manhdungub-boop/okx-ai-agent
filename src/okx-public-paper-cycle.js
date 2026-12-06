@@ -62,7 +62,10 @@ export async function runOkxPublicPaperCycle({
   });
   if (!market || market.source !== "OKX_PUBLIC_CONFIRMED_CANDLE" ||
       market.authenticated !== false || market.instrument !== order.instrument ||
-      market.liquidityAssumption !== "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY") {
+      market.liquidityAssumption !== "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY" ||
+      !finitePositive(market.contractValue) ||
+      market.contractValueCurrency !== (order.instrument.startsWith("BTC-") ? "BTC" : "ETH") ||
+      market.settlementCurrency !== "USDT") {
     throw new Error("OKX_PUBLIC_PAPER_MARKET_UNTRUSTED");
   }
 
