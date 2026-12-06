@@ -383,12 +383,17 @@ def run_once() -> int:
         max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "10")),
         estimated_exit_cost_rate=estimated_exit_cost_rate,
     )
+    equity = risk_state.get("last_equity")
+    daily_pnl = risk_state.get("daily_pnl_pct")
+    peak_drawdown = risk_state.get("peak_drawdown_pct")
+    equity_text = f"{equity:.4f} USDT" if isinstance(equity, (int, float)) and math.isfinite(equity) else "unavailable"
+    daily_text = f"{daily_pnl:.2f}%" if isinstance(daily_pnl, (int, float)) and math.isfinite(daily_pnl) else "unavailable"
+    drawdown_text = f"{peak_drawdown:.2f}%" if isinstance(peak_drawdown, (int, float)) and math.isfinite(peak_drawdown) else "unavailable"
     print(
-        f"Paper risk: equity={risk_state['last_equity']:.4f} USDT | "
-        f"daily={risk_state['daily_pnl_pct']:.2f}% | "
-        f"peak_DD={risk_state['peak_drawdown_pct']:.2f}% | "
-        f"new_entries_allowed={risk_state['entries_allowed']} | "
-        f"reason={risk_state['halt_reason']}"
+        f"Paper risk: equity={equity_text} | daily={daily_text} | "
+        f"peak_DD={drawdown_text} | "
+        f"new_entries_allowed={risk_state.get('entries_allowed', False)} | "
+        f"reason={risk_state.get('halt_reason', 'risk state unavailable')}"
     )
     alerts = []
     completed_markets = 0
