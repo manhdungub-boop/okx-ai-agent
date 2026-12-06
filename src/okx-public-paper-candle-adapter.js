@@ -71,13 +71,13 @@ export function createOkxPublicPaperCandleAdapter({
     ]);
     const spec = instruments.find(item => item?.instId === instId);
     const expectedBase = instId.startsWith("BTC-") ? "BTC" : "ETH";
-    const contractValue = Number(spec?.ctVal);
+    const contractValueBase = Number(spec?.ctVal);\n    const contractMultiplier = Number(spec?.ctMult);\n    const contractValue = contractValueBase * contractMultiplier;
     const lotSize = Number(spec?.lotSz);
     const minSize = Number(spec?.minSz);
     const priceTick = Number(spec?.tickSz);
     if (!spec || spec.instType !== "SWAP" || spec.ctType !== "linear" ||
         spec.settleCcy !== "USDT" || spec.ctValCcy !== expectedBase ||
-        !Number.isFinite(contractValue) || contractValue <= 0 ||
+        !Number.isFinite(contractValueBase) || contractValueBase <= 0 ||\n        !Number.isFinite(contractMultiplier) || contractMultiplier <= 0 ||\n        !Number.isFinite(contractValue) || contractValue <= 0 ||
         !Number.isFinite(lotSize) || lotSize <= 0 ||
         !Number.isFinite(minSize) || minSize <= 0 ||
         !Number.isFinite(priceTick) || priceTick <= 0 || spec.state !== "live") {
@@ -101,7 +101,7 @@ export function createOkxPublicPaperCandleAdapter({
 
     return Object.freeze({
       open, high, low, close, availableQty: simulatedAvailableQty,
-      contractValue, lotSize, minSize, priceTick,
+      contractValue, contractValueBase, contractMultiplier, lotSize, minSize, priceTick,
       contractValueCurrency: spec.ctValCcy,
       settlementCurrency: spec.settleCcy, timestampMs, instrument: instId,
       interval: bar, source: "OKX_PUBLIC_CONFIRMED_CANDLE", authenticated: false,
