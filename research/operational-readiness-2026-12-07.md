@@ -123,3 +123,30 @@ The follow-up was recorded in PR #98. PR #98 remains Draft and unmerged. The Clo
 - GitHub repository metadata reports `private=false` and `visibility=public`, while the default-branch README describes the project as private. This discrepancy must be explicitly reviewed. No credential may ever be committed; review current files and history with an appropriate secret scanner before adding or using any exchange/Telegram secret. The public tree inspection did not show a root `.env` file, but that is not a substitute for a full history/secret scan.
 
 These findings do not change the NO-GO disposition.
+
+
+## 8. Re-check of live GitHub and Cloudflare access — 2026-12-07
+
+### GitHub scheduled workflow root cause
+The latest scheduled run on `main` (run 47628031080) still fails at the scan step with `KeyError: 'last_equity'`. Its workflow explicitly checks out `feature/spot-signal-paper-telegram-v1`, not the PR head. PR #98 targets that feature branch and remains Draft/unmerged. Therefore the regression fix validated on the PR head is not yet present in the code used by the scheduled workflow. This is an expected integration blocker, not evidence that the fix failed its PR-branch tests.
+
+The workflow currently restores/saves state through GitHub Actions cache using a per-run key and uploads a journal artifact with 14-day retention. This is not yet a sufficiently durable, independently auditable 30-day observation store. The workflow also skips cache save on failure, correctly avoiding promotion of a failed scan, but means failed days cannot count.
+
+### Cloudflare read-only API re-check
+The connected Cloudflare identity can read the account's billing profile and account subscriptions:
+- Billing Profile GET: success.
+- Account Subscriptions GET: success; one `Teams Free Base` subscription is returned with displayed price `0 USD` for the current subscription period.
+- Billing Usage GET: still HTTP 403, authentication error, despite the connection having Billing Read.
+- Workers Scripts list: unavailable; the connection lacks a recognized Workers Scripts read scope, and the API wrapper refused an ambiguous empty-list response.
+- The existing PR check still reports Preview creation failed because `okx-ai-agent-preview` does not exist in the target account.
+
+The zero-price Teams subscription does **not** establish that Workers, Durable Objects, or other products have no billable usage or that the account's free limits are sufficient. Billing Usage remains unverified; no Worker or metered resource was created.
+
+### Updated operational decision
+- PR-branch fixes are validated (67 focused tests passed), but remain unmerged.
+- The scheduled workflow remains red because it checks out the feature base branch that does not yet contain those fixes.
+- 30-day state persistence remains insufficiently durable for release evidence.
+- Cloudflare Billing Usage and Worker read access remain blocked.
+- Preview runtime/OAuth, security review, and OKX Demo lifecycle remain unverified.
+
+**Disposition remains NO-GO.** Do not mark PR #98 ready or merge it automatically; obtain the required review/approval and verify the base-branch scheduled workflow after an approved integration.
