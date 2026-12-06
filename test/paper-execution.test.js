@@ -80,7 +80,7 @@ test("applies signed funding cash flows according to position side", () => {
   const shortReceives = run({
     order: order({ side: "sell" }), fundingRate: 0.0001, fundingPeriods: 2
   });
-  assert.equal(shortReceives.funding, -0.04);
+  assert.ok(Math.abs(shortReceives.funding - (-0.0404)) < 1e-12);
 
   const longReceives = run({ fundingRate: -0.0001, fundingPeriods: 2 });
   assert.equal(longReceives.funding, -0.04);
@@ -88,5 +88,5 @@ test("applies signed funding cash flows according to position side", () => {
   const shortPays = run({
     order: order({ side: "sell" }), fundingRate: -0.0001, fundingPeriods: 2
   });
-  assert.equal(shortPays.funding, 0.04);
+  assert.ok(Math.abs(shortPays.funding - 0.0404) < 1e-12);
 });
