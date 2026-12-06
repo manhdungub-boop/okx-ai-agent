@@ -34,6 +34,14 @@ Empty, malformed, duplicate, or oversized subject lists are rejected. Email addr
 7. Never commit OAuth values, ID tokens, reviewer subjects, or secrets to Git, issue comments, logs, or this document.
 8. Do not add a reviewer subject until the identity and reviewer role have been verified out of band.
 
-## Current state
+## One-time Google subject diagnostic
 
-The Worker-compatible Google ID-token verifier, Durable Object approval re-verification, and Preview execution HTTP composition are present on the Draft Preview branch. The Worker route returns 404 unless `OKX_DEMO_EXECUTION_ENABLED=true`; the runtime additionally refuses to start unless `OKX_DEMO_ORDER_WRITES_ENABLED=true` and all Demo/Google configuration is present. No real Google OAuth client ID, reviewer subject, callback hostname, or browser OAuth/PKCE session flow has been provisioned. The Cloudflare account has no execution Durable Object namespace or deployed Worker. Demo trading is therefore still blocked.
+The Worker includes an opt-in `GET /auth/google/sub-diagnostic/start` route for recovering the intended reviewer's stable Google `sub` before the subject allowlist is populated. It is disabled by default with `GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED=false` and is intended only for the isolated Preview Worker.
+
+When explicitly enabled in Preview, the route reuses the existing Authorization Code + PKCE flow, single-use state, transaction-bound nonce, pinned Google JWKS signature verification, exact OAuth audience, issuer, expiry, and authorized-party checks. It additionally requires `email_verified=true` and an exact match to the Preview-only `OKX_DEMO_ACCESS_REVIEWER_EMAIL`. The callback returns only `{ "sub": "..." }` with `Cache-Control: no-store`; it does not create a reviewer session, add an allowlist entry, approve an order, or enable order writes. The diagnostic principal has no reviewer role.
+
+Enable the flag only after the isolated Preview account and cost boundary are verified. Obtain the subject, add it manually to `GOOGLE_REVIEWER_SUBJECTS`, then immediately disable the diagnostic flag. Never log or share the ID token, access token, transaction cookie, or client secret. Do not enable this route in Production.
+
+## Current deployment gate
+
+The Google OIDC verifier and OAuth/PKCE handler are present in this source branch, but this diagnostic change is not deployed. The deployment workflow remains intentionally disabled until the isolated Cloudflare account, account-scoped credentials, dedicated Wrangler configuration, and billing/cost boundary are independently verified. The existing Worker in another account must not be modified. The isolated target account currently has no Worker, and the workflow references a dedicated Wrangler config that must be verified before deployment. The diagnostic flag remains `false`; execution and order writes remain disabled. Do not manually bypass the workflow gate or deploy from the primary account.

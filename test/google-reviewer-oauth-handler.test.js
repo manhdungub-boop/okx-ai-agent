@@ -69,13 +69,18 @@ function cookieValue(headers, name) {
   return match?.[1] || null;
 }
 
-function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true } = {}) {
+function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true,
+  subDiagnosticEnabled = false, diagnosticEmail = "owner@example.com" } = {}) {
   const ledger = makeLedger();
   const exchangeCalls = [];
   let observedNonce = null;
-  const authenticateGoogle = async (_request, { expectedNonce } = {}) => {
-    observedNonce = expectedNonce;
-    if (authResult !== true || !nonceMatches || typeof expectedNonce !== "string") return null;
+  const authenticateGoogle = async (_request, options = {}) => {
+    observedNonce = options.expectedNonce;
+    if (authResult !== true || !nonceMatches || typeof options.expectedNonce !== "string") return null;
+    if (options.diagnosticEmail !== undefined) {
+      if (options.diagnosticEmail !== diagnosticEmail) return null;
+      return { subject: "google-subject-123", roles: [], diagnostic: true };
+    }
     return { subject: "google-subject-123", roles: ["reviewer"] };
   };
   const fetchImpl = async (url, init) => {
@@ -88,7 +93,9 @@ function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonce
     env: {
       OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
       GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
-      GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET
+      GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
+      GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED: subDiagnosticEnabled ? "true" : "false",
+      OKX_DEMO_ACCESS_REVIEWER_EMAIL: diagnosticEmail
     },
     executionLedger: ledger,
     authenticateGoogle,
@@ -107,6 +114,70 @@ async function startLogin(handler) {
     transactionCookie: cookieValue(response.headers, "__Host-okx_oauth_tx")
   };
 }
+
+async function startSubDiagnostic(handler) {
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/start", {
+    headers: { "cf-connecting-ip": "192.0.2.10" }
+  }));
+  const location = response.status === 302 ? new URL(response.headers.get("location")) : null;
+  return {
+    response, location,
+    transactionCookie: cookieValue(response.headers, "__Host-okx_sub_diagnostic_tx")
+  };
+}
+
+test("Google sub diagnostic is disabled by default", async () => {
+  const { handler, ledger } = makeHarness();
+  const result = await startSubDiagnostic(handler);
+  assert.equal(result.response.status, 404);
+  assert.equal(ledger.transactions.size, 0);
+});
+
+test("Google sub diagnostic uses PKCE and a separate host-only transaction cookie", async () => {
+  const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true });
+  const { response, location, transactionCookie } = await startSubDiagnostic(handler);
+  assert.equal(response.status, 302);
+  assert.equal(location.origin, "https://accounts.google.com");
+  assert.equal(location.searchParams.get("redirect_uri"), ORIGIN + "/auth/google/callback");
+  assert.equal(location.searchParams.get("scope"), "openid email");
+  assert.equal(location.searchParams.get("code_challenge_method"), "S256");
+  assert.ok(transactionCookie);
+  assert.match(response.headers.get("set-cookie"), /HttpOnly/);
+  assert.match(response.headers.get("set-cookie"), /Secure/);
+  assert.match(response.headers.get("set-cookie"), /SameSite=Lax/);
+  assert.doesNotMatch(response.headers.get("set-cookie"), /__Host-okx_oauth_tx=/);
+  assert.equal(ledger.transactions.size, 1);
+});
+
+test("Google sub diagnostic returns only the verified subject and creates no reviewer session", async () => {
+  const { handler, ledger, exchangeCalls } = makeHarness({ subDiagnosticEnabled: true });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 200);
+  assert.deepEqual(await callback.json(), { sub: "google-subject-123" });
+  assert.equal(callback.headers.get("cache-control"), "no-store, max-age=0");
+  assert.match(callback.headers.get("set-cookie"), /__Host-okx_sub_diagnostic_tx=; Path=\/; Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
+  assert.doesNotMatch(callback.headers.get("set-cookie"), /reviewer_session|reviewer_csrf/);
+  assert.equal(ledger.sessions.size, 0);
+  assert.equal(ledger.transactions.size, 0);
+  assert.equal(exchangeCalls.length, 1);
+});
+
+test("Google sub diagnostic rejects an unverified identity and creates no session", async () => {
+  const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true, authResult: false });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 401);
+  assert.equal(ledger.sessions.size, 0);
+});
 
 test("OAuth start uses fixed origin/callback, PKCE S256 and a host-only transaction cookie", async () => {
   const { handler, ledger } = makeHarness();
