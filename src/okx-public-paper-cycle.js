@@ -3,7 +3,11 @@ import { runPaperTradingPipeline } from "./paper-trading-pipeline.js";
 const ALLOWED_INSTRUMENTS = new Set(["BTC-USDT-SWAP", "ETH-USDT-SWAP"]);
 const ALLOWED_BARS = new Set(["1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H"]);
 const finitePositive = value => Number.isFinite(value) && value > 0;
-const finiteNonNegative = value => Number.isFinite(value) && value >= 0;\nconst onStep = (value, step) => {\n  const units = value / step;\n  return Number.isFinite(units) && Math.abs(units - Math.round(units)) <= 1e-8 * Math.max(1, Math.abs(units));\n};
+const finiteNonNegative = value => Number.isFinite(value) && value >= 0;
+const onStep = (value, step) => {
+  const units = value / step;
+  return Number.isFinite(units) && Math.abs(units - Math.round(units)) <= 1e-8 * Math.max(1, Math.abs(units));
+};
 
 /**
  * Fetches one public, confirmed OKX candle and passes it only to the offline
