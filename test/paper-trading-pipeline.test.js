@@ -91,3 +91,25 @@ test("requires a durable ledger and safe event timestamp", () => {
   assert.equal(ctx.ledger.getAuditEvents().length, 0);
   ctx.cleanup();
 });
+
+test("persists signed funding receipts in the SQLite paper ledger", () => {
+  const longCtx = make();
+  const long = run(longCtx.ledger, { fundingRate: -0.0001, fundingPeriods: 2 });
+  assert.equal(long.status, "filled");
+  assert.equal(long.execution.funding, -0.04);
+  const longPortfolio = longCtx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 100 } });
+  assert.ok(Math.abs(longPortfolio.fundingUsdt - (-0.04)) < 1e-12);
+  assert.ok(Math.abs(longPortfolio.realizedPnlUsdt - (-0.06)) < 1e-12);
+  longCtx.cleanup();
+
+  const shortCtx = make();
+  const short = run(shortCtx.ledger, {
+    order: order({ side: "sell" }), fundingRate: 0.0001, fundingPeriods: 2
+  });
+  assert.equal(short.status, "filled");
+  assert.ok(Math.abs(short.execution.funding - (-0.0404)) < 1e-12);
+  const shortPortfolio = shortCtx.ledger.getPortfolio({ marks: { "BTC-USDT-SWAP": 101 } });
+  assert.ok(Math.abs(shortPortfolio.fundingUsdt - (-0.0404)) < 1e-12);
+  assert.ok(Math.abs(shortPortfolio.realizedPnlUsdt - (-0.0606)) < 1e-12);
+  shortCtx.cleanup();
+});
