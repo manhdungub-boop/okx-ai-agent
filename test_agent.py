@@ -88,15 +88,21 @@ class IndicatorTests(unittest.TestCase):
             previous_directory = os.getcwd()
             try:
                 os.chdir(directory)
-                with patch("agent.get_spot_universe", return_value=[
-                    {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
-                ]), patch("agent.load_ledger", return_value=ledger), \\
-                     patch("agent.fetch_candles", return_value=[["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]]), \\
-                     patch("agent.analyze", return_value=signal), \\
-                     patch("agent.is_fresh_closed_candle", return_value=True), \\
-                     patch("agent.is_new_closed_candle", return_value=True), \\
-                     patch("agent.time.sleep"), patch("agent.send_telegram"), \\
-                     patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}):
+                with (
+                    patch("agent.get_spot_universe", return_value=[
+                        {"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}
+                    ]),
+                    patch("agent.load_ledger", return_value=ledger),
+                    patch("agent.fetch_candles", return_value=[
+                        ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
+                    ]),
+                    patch("agent.analyze", return_value=signal),
+                    patch("agent.is_fresh_closed_candle", return_value=True),
+                    patch("agent.is_new_closed_candle", return_value=True),
+                    patch("agent.time.sleep"),
+                    patch("agent.send_telegram"),
+                    patch.dict(os.environ, {"PAPER_ALLOW_BUYS": "true"}),
+                ):
                     self.assertEqual(run_once(), 0)
                 self.assertNotIn("BTC-USDT", ledger["positions"])
                 self.assertFalse(ledger["risk_state"]["entries_allowed"])
