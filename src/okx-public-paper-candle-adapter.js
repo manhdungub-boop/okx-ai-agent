@@ -71,10 +71,16 @@ export function createOkxPublicPaperCandleAdapter({
     ]);
     const spec = instruments.find(item => item?.instId === instId);
     const expectedBase = instId.startsWith("BTC-") ? "BTC" : "ETH";
-    const contractValue = Number(spec?.ctVal);\n    const lotSize = Number(spec?.lotSz);\n    const minSize = Number(spec?.minSz);\n    const priceTick = Number(spec?.tickSz);
+    const contractValue = Number(spec?.ctVal);
+    const lotSize = Number(spec?.lotSz);
+    const minSize = Number(spec?.minSz);
+    const priceTick = Number(spec?.tickSz);
     if (!spec || spec.instType !== "SWAP" || spec.ctType !== "linear" ||
         spec.settleCcy !== "USDT" || spec.ctValCcy !== expectedBase ||
-        !Number.isFinite(contractValue) || contractValue <= 0 ||\n        !Number.isFinite(lotSize) || lotSize <= 0 ||\n        !Number.isFinite(minSize) || minSize <= 0 ||\n        !Number.isFinite(priceTick) || priceTick <= 0 || spec.state !== "live") {
+        !Number.isFinite(contractValue) || contractValue <= 0 ||
+        !Number.isFinite(lotSize) || lotSize <= 0 ||
+        !Number.isFinite(minSize) || minSize <= 0 ||
+        !Number.isFinite(priceTick) || priceTick <= 0 || spec.state !== "live") {
       fail("OKX_SWAP_CONTRACT_SPEC_INVALID");
     }
 
@@ -95,7 +101,8 @@ export function createOkxPublicPaperCandleAdapter({
 
     return Object.freeze({
       open, high, low, close, availableQty: simulatedAvailableQty,
-      contractValue, lotSize, minSize, priceTick,\n      contractValueCurrency: spec.ctValCcy,
+      contractValue, lotSize, minSize, priceTick,
+      contractValueCurrency: spec.ctValCcy,
       settlementCurrency: spec.settleCcy, timestampMs, instrument: instId,
       interval: bar, source: "OKX_PUBLIC_CONFIRMED_CANDLE", authenticated: false,
       liquidityAssumption: "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY",
