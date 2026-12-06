@@ -9,7 +9,7 @@ const order = (overrides = {}) => ({
 });
 const market = (overrides = {}) => ({
   open: 101, high: 103, low: 99, close: 102,
-  availableQty: 2, timestampMs: nowMs - 1_000, ...overrides
+  availableQty: 2, contractValue: 1, timestampMs: nowMs - 1_000, ...overrides
 });
 const run = (overrides = {}) => simulatePaperLimitOrder({
   order: order(), market: market(), feeRateBps: 5,
