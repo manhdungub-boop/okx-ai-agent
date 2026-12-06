@@ -19,10 +19,25 @@ class PaperSessionTests(unittest.TestCase):
         self.assertFalse(recorded)
         self.assertEqual(ledger.get("paper_sessions", []), [])
 
+    def test_partial_universe_batch_never_counts_as_completed_session(self):
+        ledger = {"cash_usdt": 729.0, "positions": {}}
+        recorded = record_completed_session(
+            ledger,
+            universe_size=75,
+            expected_markets=5,
+            scanned_markets=5,
+            failed_markets=0,
+            signal_count=0,
+            now=datetime(2026, 12, 6, 16, tzinfo=timezone.utc),
+        )
+        self.assertFalse(recorded)
+        self.assertEqual(ledger.get("paper_sessions", []), [])
+        self.assertEqual(paper_session_gate(ledger)["completed_sessions"], 0)
+
     def test_counts_at_most_one_session_per_utc_day(self):
         ledger = {"cash_usdt": 900.0, "positions": {"BTC-USDT": {}}}
         first = record_completed_session(
-            ledger, universe_size=65, expected_markets=10, scanned_markets=10,
+            ledger, universe_size=10, expected_markets=10, scanned_markets=10,
             failed_markets=0, signal_count=7,
             now=datetime(2026, 12, 3, 6, tzinfo=timezone.utc),
         )
@@ -40,7 +55,7 @@ class PaperSessionTests(unittest.TestCase):
         ledger = {}
         local_plus_7 = timezone(timedelta(hours=7))
         first = record_completed_session(
-            ledger, universe_size=65, expected_markets=1, scanned_markets=1,
+            ledger, universe_size=1, expected_markets=1, scanned_markets=1,
             failed_markets=0, signal_count=1,
             now=datetime(2026, 12, 3, 1, tzinfo=local_plus_7),
         )
