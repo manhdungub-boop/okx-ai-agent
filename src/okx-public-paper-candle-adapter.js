@@ -10,7 +10,7 @@ function positive(value, code) {
   return number;
 }
 
-async function readCandles(fetchImpl, instId, bar, timeoutMs) {
+async function readJson(fetchImpl, path, timeoutMs) {
   const controller = new AbortController();
   let timer;
   try {
@@ -70,7 +70,7 @@ export function createOkxPublicPaperCandleAdapter({
     if (!Number.isSafeInteger(nowMs) || nowMs <= 0) fail("INVALID_PAPER_CLOCK");
     if (!Number.isSafeInteger(requestMaxMarketAgeMs) || requestMaxMarketAgeMs < 1_000 || requestMaxMarketAgeMs > 21_600_000) fail("INVALID_PAPER_MARKET_AGE_LIMIT");
 
-    const rows = await readCandles(fetchImpl, instId, bar, timeoutMs);
+    const queryId = encodeURIComponent(instId);\n    const [rows, instruments] = await Promise.all([\n      readJson(fetchImpl, "/api/v5/market/candles?instId=" + queryId + "&bar=" + encodeURIComponent(bar) + "&limit=3", timeoutMs),\n      readJson(fetchImpl, "/api/v5/public/instruments?instType=SWAP&instId=" + queryId, timeoutMs)\n    ]);\n    const spec = instruments.find(item => item?.instId === instId);\n    const expectedBase = instId.startsWith("BTC-") ? "BTC" : "ETH";\n    const contractValue = Number(spec?.ctVal);\n    if (!spec || spec.instType !== "SWAP" || spec.ctType !== "linear" ||\n        spec.settleCcy !== "USDT" || spec.ctValCcy !== expectedBase ||\n        !Number.isFinite(contractValue) || contractValue <= 0 || spec.state !== "live") {\n      fail("OKX_SWAP_CONTRACT_SPEC_INVALID");\n    }
     const row = rows.find(item => Array.isArray(item) && item.length >= 9 && item[8] === "1");
     if (!row) fail("OKX_CONFIRMED_CANDLE_MISSING");
     const timestampMs = Number(row[0]);
@@ -90,7 +90,7 @@ export function createOkxPublicPaperCandleAdapter({
 
     return Object.freeze({
       open, high, low, close,
-      availableQty: simulatedAvailableQty,
+      availableQty: simulatedAvailableQty,\n      contractValue,\n      contractValueCurrency: spec.ctValCcy,\n      settlementCurrency: spec.settleCcy,
       timestampMs,
       instrument: instId,
       interval: bar,
