@@ -21,7 +21,7 @@ function setup() {
 test("recovery assessment passes after SQLite close and reopen without changing the event stream", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "open-1", executionId: "order-1", occurredAt: 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0.1 });
   ctx.ledger.recordEquitySnapshot({ snapshotId: "equity-1", occurredAt: 2000,
     marks: { "BTC-USDT-SWAP": 105 }, markSource: "TEST_MARKS", marksAsOf: 1990,
     initialEquityUsdt: 1000 });
@@ -40,12 +40,12 @@ test("recovery assessment passes after SQLite close and reopen without changing 
 test("flags an equity snapshot that trails the event stream after restart", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "open-1", executionId: "order-1", occurredAt: 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0.1 });
   ctx.ledger.recordEquitySnapshot({ snapshotId: "equity-1", occurredAt: 1100,
     marks: { "BTC-USDT-SWAP": 100 }, markSource: "TEST_MARKS", marksAsOf: 1090,
     initialEquityUsdt: 1000 });
   ctx.ledger.recordFill({ eventId: "close-1", executionId: "order-2", occurredAt: 1200,
-    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, price: 101, feesUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "sell", quantity: 1, contractValue: 1, price: 101, feesUsdt: 0.1 });
   ctx.reopen();
   const report = buildPaperRecoveryReport({ ledger: ctx.ledger, nowMs: 1300 });
   assert.equal(report.status, "attention_required");
@@ -57,7 +57,7 @@ test("flags an equity snapshot that trails the event stream after restart", () =
 test("blocks recovery when open-position marks are unavailable", () => {
   const ctx = setup();
   ctx.ledger.recordFill({ eventId: "open-1", executionId: "order-1", occurredAt: 1000,
-    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, price: 100, feesUsdt: 0.1 });
+    instrument: "BTC-USDT-SWAP", side: "buy", quantity: 1, contractValue: 1, price: 100, feesUsdt: 0.1 });
   const report = buildPaperRecoveryReport({ ledger: ctx.ledger, nowMs: 1100 });
   assert.equal(report.status, "blocked");
   assert.equal(report.replay.available, false);
