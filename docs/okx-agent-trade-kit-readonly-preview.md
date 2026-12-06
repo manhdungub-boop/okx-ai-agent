@@ -64,6 +64,15 @@ No market signal may bypass the existing risk checks, freshness checks, instrume
 5. Prove Paper Trading writes only to the simulated ledger and makes zero authenticated OKX order API calls.
 6. Keep the integration in Preview and leave all execution/order-write flags false.
 
+
+## Preview implementation progress — public candle to Paper Trading boundary
+
+A separate adapter, `src/okx-public-paper-candle-adapter.js`, now reads the official public OKX candles endpoint for the existing BTC/ETH USDT-SWAP allowlist. It accepts only confirmed candles, validates OHLC consistency, timestamp freshness, response size/content type/API status, and uses GET-only requests with redirects rejected.
+
+The adapter returns the one-bar shape consumed by the existing offline Paper Trading pipeline. Its `availableQty` is deliberately **not** inferred from exchange volume or order-book depth: the caller must provide an explicit `maxFillQty` simulation cap. The output labels this as a caller-supplied simulation assumption, not exchange liquidity. This prevents paper fills from being misrepresented as realistic executable liquidity.
+
+Tests were added in `test/okx-public-paper-candle-adapter.test.js`; `npm test` discovers them automatically, and the syntax-check script now includes the adapter. These tests have been authored but have not yet been executed in a working Node.js runner. No exchange account credentials, private endpoints, order methods, or Worker wiring were added. The adapter is a library boundary only; an orchestrator must still explicitly pass its result into `runPaperTradingPipeline` and supply reviewed fee/funding assumptions.
+
 ## Official references
 
 - OKX Agent Trade Kit: https://github.com/okx/agent-trade-kit
