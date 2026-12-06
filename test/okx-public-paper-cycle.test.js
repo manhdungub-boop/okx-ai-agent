@@ -42,7 +42,7 @@ test("rejects mismatched or authenticated market data before ledger writes", asy
   const adapter = { getLatestConfirmedBar: async () => ({ ...market, authenticated: true }) };
   await assert.rejects(() => runOkxPublicPaperCycle({
     adapter, ledger, order, maxFillQty: 1, nowMs, feeRateBps: 5
-  }), /OKX_PUBLIC_PAPER_MARKET_UNTRUSTED/);
+  }), /OKX_PUBLIC_PAPER_MARKET_OR_ORDER_RULES_INVALID/);
   assert.equal(ledger.events.length, 0);
 });
 
