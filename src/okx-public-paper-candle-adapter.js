@@ -20,9 +20,7 @@ async function readJson(fetchImpl, path, timeoutMs) {
         reject(new Error("OKX_PAPER_CANDLE_TIMEOUT"));
       }, timeoutMs);
     });
-    const url = API_BASE + "/api/v5/market/candles?instId=" +
-      encodeURIComponent(instId) + "&bar=" + encodeURIComponent(bar) + "&limit=3";
-    const response = await Promise.race([fetchImpl(url, {
+    const response = await Promise.race([fetchImpl(API_BASE + path, {
       method: "GET",
       headers: { accept: "application/json" },
       redirect: "error",
@@ -35,7 +33,7 @@ async function readJson(fetchImpl, path, timeoutMs) {
       if (!Number.isSafeInteger(length) || length < 0 || length > MAX_RESPONSE_BYTES) fail("OKX_PAPER_CANDLE_TOO_LARGE");
     }
     const contentType = response.headers?.get?.("content-type") ?? "";
-    if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("OKX_PAPER_CANDLE_CONTENT_TYPE_INVALID");
+    if (!/^application\\/(?:[a-z0-9.+-]+\\+)?json(?:\\s*;|$)/i.test(contentType)) fail("OKX_PAPER_CANDLE_CONTENT_TYPE_INVALID");
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength > MAX_RESPONSE_BYTES) fail("OKX_PAPER_CANDLE_TOO_LARGE");
     let payload;
