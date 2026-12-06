@@ -20,7 +20,8 @@ def record_completed_session(
     Partial scans never count. Multiple workflow pushes/scans on one UTC date
     cannot inflate the distinct-session count.
     """
-    if expected_markets <= 0 or scanned_markets != expected_markets or failed_markets:
+    if (universe_size <= 0 or expected_markets != universe_size
+            or scanned_markets != expected_markets or failed_markets):
         return False
     timestamp = now or datetime.now(timezone.utc)
     if timestamp.tzinfo is None:
