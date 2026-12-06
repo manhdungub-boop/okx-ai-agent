@@ -72,6 +72,7 @@ jobs:
           assert isinstance(state, dict), "risk_state was not persisted"
           assert os.environ["PAPER_ALLOW_BUYS"] == "false"
           assert len(ledger.get("signals", [])) <= 5, "bounded scan exceeded five symbols"
+          assert ledger.get("paper_sessions", []) == [], "partial 5/75 market scan must not count as a full paper session"
           assert set(ledger.get("positions", {})).issubset({"CT-USDT", "CP-USDT", "FOGO-USDT"})
           print(json.dumps({
               "positions_preserved_or_closed_by_paper_exit_signal": sorted(ledger.get("positions", {})),
