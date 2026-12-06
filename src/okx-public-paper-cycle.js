@@ -69,7 +69,13 @@ export async function runOkxPublicPaperCycle({
       market.liquidityAssumption !== "CALLER_SUPPLIED_SIMULATED_FILL_CAP_NOT_EXCHANGE_LIQUIDITY" ||
       !finitePositive(market.contractValue) ||
       market.contractValueCurrency !== (order.instrument.startsWith("BTC-") ? "BTC" : "ETH") ||
-      market.settlementCurrency !== "USDT") {
+      market.settlementCurrency !== "USDT" ||
+      !finitePositive(market.lotSize) || !finitePositive(market.minSize) ||
+      !finitePositive(market.priceTick) || market.minSize < market.lotSize ||
+      !onStep(market.minSize, market.lotSize) ||
+      !onStep(order.quantity, market.lotSize) || order.quantity < market.minSize ||
+      !onStep(maxFillQty, market.lotSize) || maxFillQty < market.minSize ||
+      !onStep(order.limitPrice, market.priceTick)) {
     throw new Error("OKX_PUBLIC_PAPER_MARKET_OR_ORDER_RULES_INVALID");
   }
 
