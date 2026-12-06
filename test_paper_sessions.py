@@ -42,7 +42,7 @@ class PaperSessionTests(unittest.TestCase):
             now=datetime(2026, 12, 3, 6, tzinfo=timezone.utc),
         )
         duplicate = record_completed_session(
-            ledger, universe_size=65, expected_markets=10, scanned_markets=10,
+            ledger, universe_size=10, expected_markets=10, scanned_markets=10,
             failed_markets=0, signal_count=8,
             now=datetime(2026, 12, 3, 22, tzinfo=timezone.utc),
         )
@@ -60,7 +60,7 @@ class PaperSessionTests(unittest.TestCase):
             now=datetime(2026, 12, 3, 1, tzinfo=local_plus_7),
         )
         second = record_completed_session(
-            ledger, universe_size=65, expected_markets=1, scanned_markets=1,
+            ledger, universe_size=1, expected_markets=1, scanned_markets=1,
             failed_markets=0, signal_count=1,
             now=datetime(2026, 12, 2, 18, tzinfo=timezone.utc),
         )
