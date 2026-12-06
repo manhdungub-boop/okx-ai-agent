@@ -53,6 +53,7 @@ export function auditPaperLedgerIntegrity({ ledger, marks = {}, toleranceUsdt = 
         }
         quantities[fill.instrument] = (quantities[fill.instrument] ?? 0) +
           (fill.side === "buy" ? fill.quantity : -fill.quantity);
+        contractValues[fill.instrument] = fill.contractValue;
         if (!finite(quantities[fill.instrument])) { validEvents = false; break; }
       } else if (event.eventType === "kill_switch_halted") {
         if (event.executionId !== null || !event.payload || !text(event.payload.reason)) {
