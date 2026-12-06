@@ -159,7 +159,7 @@ export function buildPaperPortfolioReport({
   const positions = Object.entries(portfolio.positions)
     .filter(([, position]) => position.quantity !== 0)
     .map(([instrument, position]) => Object.freeze({
-      instrument, quantity: position.quantity, averageEntryPrice: position.averageEntryPrice,
+      instrument, quantity: position.quantity, contractValue: position.contractValue, averageEntryPrice: position.averageEntryPrice,
       markPrice: marks[instrument]
     }));
   const equitySnapshots = ledger.getEquitySnapshots();
