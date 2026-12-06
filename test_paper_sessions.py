@@ -89,7 +89,11 @@ class PaperSessionTests(unittest.TestCase):
         self.assertEqual(gate["completed_sessions"], 29)
         self.assertEqual(gate["remaining_sessions"], 1)
         self.assertFalse(gate["ready"])
-        ledger["paper_sessions"].append({"session_date": "2026-11-30", "status": "completed"})
+        ledger["paper_sessions"].append({
+            "session_date": "2026-11-30", "status": "completed",
+            "universe_size": 1, "expected_markets": 1,
+            "scanned_markets": 1, "failed_markets": 0,
+        })
         self.assertTrue(paper_session_gate(ledger)["ready"])
 
     def test_gate_ignores_incomplete_or_unverified_legacy_entries(self):
