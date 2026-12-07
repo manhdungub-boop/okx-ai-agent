@@ -458,6 +458,38 @@ test("unknown paths are not captured by the OAuth handler", async () => {
 });
 
 
+test("Google JWKS diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
+  const { handler } = makeHarness();
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.20" } }));
+  assert.equal(response.status, 404);
+});
+
+test("Google JWKS diagnostic probes the fixed trust URL and returns metadata only", async () => {
+  let observed;
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(JSON.stringify({ keys: [{ kid: "not-returned", kty: "RSA", n: "private-key-material-must-not-leak", e: "AQAB" }] }), {
+      status: 200, headers: { "content-type": "application/json", "cf-cache-status": "HIT", age: "30" }
+    });
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.21" } }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, { reachable: true, status: 200, contentType: "application/json", cfCacheStatus: "HIT", age: "30", bodyReadable: true, bodyBytes: result.bodyBytes, jsonShapeValid: true, keyCount: 1 });
+  assert.equal(typeof result.bodyBytes, "number");
+  assert.equal(JSON.stringify(result).includes("private-key-material"), false);
+  assert.equal(observed.url, "https://www.googleapis.com/oauth2/v3/certs");
+  assert.equal(observed.init.method, "GET");
+  assert.equal(observed.init.redirect, "error");
+});
+
+test("Google JWKS diagnostic returns a safe network failure category", async () => {
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => { throw new TypeError("private transport detail"); } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.22" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: false, code: "network_error" });
+});
+
 test("Google connectivity diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
   const { handler } = makeHarness();
   const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.10" } }));
