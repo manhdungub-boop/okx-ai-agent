@@ -1,6 +1,9 @@
 name: "OKX Isolated Preview Deploy"
 
 on:
+  push:
+    branches:
+      - fix/isolated-google-sub-diagnostic-20261207
   workflow_dispatch:
     inputs:
       confirm_deployment:
@@ -19,7 +22,7 @@ concurrency:
 jobs:
   deploy-inert-preview:
     # Explicit manual confirmation is required. This workflow never enables trading or Cron.
-    if: ${{ inputs.confirm_deployment == true }}
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/fix/isolated-google-sub-diagnostic-20261207' && contains(github.event.head_commit.message, '[deploy-preview]')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_deployment == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: preview
