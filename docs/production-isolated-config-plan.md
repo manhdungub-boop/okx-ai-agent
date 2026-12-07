@@ -51,5 +51,5 @@ A successful read-only smoke test proves connectivity and account reads only; it
 - The Preview readiness workflow checks Cloudflare account `859ef7c124fc1dd9bdd0e38d70ee10c9` and is scoped to the Preview candidate. It is not a Production configuration.
 - The Workers Builds integration has an account/Worker mismatch. Do not create duplicate Workers or redirect Production to work around it.
 - Cloudflare billing usage remains unverified because the API read returned HTTP 403.
-- Demo order lifecycle has not passed an end-to-end test.
+- Demo order lifecycle has not passed an end-to-end test. Current HTTP handler lacks a cancel route, so full lifecycle coverage requires a reviewed code change.
 - This plan creates no Cloudflare resources, does not change secrets, and does not enable order writes.
