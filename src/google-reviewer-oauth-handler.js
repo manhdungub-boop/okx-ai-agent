@@ -203,6 +203,25 @@ export function createGoogleReviewerOAuthHandler({
     }
   }
 
+function safeJwksFetchFailureCode(error) {
+  const candidates = [error, error?.cause, error?.cause?.cause].filter(Boolean);
+  for (const candidate of candidates) {
+    const code = typeof candidate?.code === "string" ? candidate.code.toUpperCase() : "";
+    if (["ENOTFOUND", "EAI_AGAIN", "EAI_FAIL"].includes(code)) return "dns_error";
+    if (["ECONNRESET", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"].includes(code)) return "connection_error";
+    if (["ETIMEDOUT", "ESOCKETTIMEDOUT"].includes(code)) return "timeout";
+    if (["CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "ERR_TLS_CERT_ALTNAME_INVALID"].includes(code)) return "tls_error";
+  }
+  const message = [error?.message, error?.cause?.message].filter(value => typeof value === "string").join(" ").toLowerCase();
+  if (/redirect/.test(message)) return "redirect_error";
+  if (/timed? ?out|timeout|deadline/.test(message)) return "timeout";
+  if (/dns|enotfound|eai_again|name resolution/.test(message)) return "dns_error";
+  if (/tls|certificate|ssl|handshake/.test(message)) return "tls_error";
+  if (/connect|socket|reset|refused|unreachable/.test(message)) return "connection_error";
+  if (error?.name === "TypeError") return "type_error";
+  return "fetch_error";
+}
+
 // Preview-only JWKS probe is rate-limited and returns metadata, never key material.
   async function jwksConnectivity(request) {
     if (env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") return json(404, "NOT_FOUND");
@@ -220,8 +239,8 @@ export function createGoogleReviewerOAuthHandler({
         response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
           method: "GET", redirect: "error", headers: { accept: "application/json" }
         });
-      } catch {
-        return new Response(JSON.stringify({ reachable: false, code: "network_error" }), {
+      } catch (error) {
+        return new Response(JSON.stringify({ reachable: false, code: "network_error", reason: safeJwksFetchFailureCode(error) }), {
           status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" })
         });
       }
