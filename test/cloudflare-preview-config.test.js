@@ -35,5 +35,5 @@ test("Cloudflare config has no Cron, route or secret and keeps Demo execution di
   assert.equal(config.vars?.OKX_DEMO_ACCESS_REVIEWER_SUBJECT, "cloudflare-access-owner");
   assert.equal(config.vars?.OKX_DEMO_ACCESS_REVIEWER_EMAIL, "manhdungub@gmail.com");
   assert.equal(config.preview_urls, false);
-  assert.equal(config.preview?.vars?.OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED, "false");
+  assert.equal(config.previews?.vars?.OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED, "false");
 });
