@@ -42,11 +42,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
           OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
+          OKX_PREVIEW_GOOGLE_REVIEWER_SUB: ${{ secrets.OKX_PREVIEW_GOOGLE_REVIEWER_SUB }}
         run: |
           set +x
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_TOKEN_MISSING"; exit 1; }
           test -n "$OKX_PREVIEW_GOOGLE_CLIENT_ID" || { echo "PREVIEW_GOOGLE_CLIENT_ID_MISSING"; exit 1; }
           test -n "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" || { echo "PREVIEW_GOOGLE_CLIENT_SECRET_MISSING"; exit 1; }
+          test -n "$OKX_PREVIEW_GOOGLE_REVIEWER_SUB" || { echo "PREVIEW_REVIEWER_SUBJECT_SECRET_MISSING"; exit 1; }
       - name: Assert exact isolated Preview account and inert execution flags
         shell: bash
         env:
@@ -65,6 +67,24 @@ jobs:
             if (config.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "false") throw new Error("GOOGLE_SUB_DIAGNOSTIC_MUST_REMAIN_DISABLED");
             if ((config.triggers?.crons ?? []).length !== 0) throw new Error("PREVIEW_CRON_MUST_REMAIN_DISABLED");
           '
+      - name: Build isolated runtime config with the protected reviewer subject
+        shell: bash
+        env:
+          OKX_PREVIEW_GOOGLE_REVIEWER_SUB: ${{ secrets.OKX_PREVIEW_GOOGLE_REVIEWER_SUB }}
+        run: |
+          set +x
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const subject = process.env.OKX_PREVIEW_GOOGLE_REVIEWER_SUB;
+            if (typeof subject !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(subject)) throw new Error("PREVIEW_REVIEWER_SUBJECT_INVALID");
+            const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
+            if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_TRADING_FLAGS_MUST_REMAIN_DISABLED");
+            config.vars.GOOGLE_REVIEWER_SUBJECTS = subject;
+            config.vars.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED = "false";
+            fs.writeFileSync("wrangler.isolated-preview.runtime.jsonc", JSON.stringify(config, null, 2));
+            console.log("PROTECTED_REVIEWER_SUBJECT_CONFIG_READY");
+          '
       - name: Deploy inert Preview Worker and isolated SQLite Durable Object migrations
         shell: bash
         env:
@@ -73,7 +93,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: |
           set +x
-          npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
+          npx --yes wrangler@4 deploy --config wrangler.isolated-preview.runtime.jsonc
       - name: Provision dedicated Google OAuth credentials as Worker secrets
         shell: bash
         env:
@@ -85,8 +105,8 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID --config wrangler.isolated-preview.jsonc
-          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET --config wrangler.isolated-preview.jsonc
+          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID --config wrangler.isolated-preview.runtime.jsonc
+          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET --config wrangler.isolated-preview.runtime.jsonc
       - name: Verify deployed Worker endpoint without exposing credentials
         shell: bash
         run: |
