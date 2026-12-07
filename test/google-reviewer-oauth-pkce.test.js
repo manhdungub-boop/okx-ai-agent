@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   createPkceTransaction,
   createS256Challenge,
-  exchangeGoogleAuthorizationCode
+  exchangeGoogleAuthorizationCode,
+  probeGoogleTokenEndpoint
 } from "../src/google-reviewer-oauth-pkce.js";
 
 const RFC_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -176,4 +177,27 @@ test("Google token exchange keeps public errors generic while attaching safe net
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, fetchImpl: async () => new Response("denied", { status: 503, headers: { "content-type": "text/plain" } })
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "http_status_503");
+});
+
+
+test("Google token endpoint probe confirms network reachability using an empty credential-free POST", async () => {
+  let observed;
+  const result = await probeGoogleTokenEndpoint({ fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400, headers: { "content-type": "application/json" } });
+  } });
+  assert.deepEqual(result, { reachable: true, status: 400 });
+  assert.equal(observed.url, "https://oauth2.googleapis.com/token");
+  assert.equal(observed.init.method, "POST");
+  assert.equal(observed.init.body, "");
+  assert.equal(observed.init.redirect, "error");
+});
+
+test("Google token endpoint probe returns only an allowlisted network error category", async () => {
+  const result = await probeGoogleTokenEndpoint({ fetchImpl: async () => {
+    const error = new TypeError("private transport details");
+    error.cause = { code: "ECONNRESET", message: "do not expose" };
+    throw error;
+  } });
+  assert.deepEqual(result, { reachable: false, code: "network_econnreset" });
 });

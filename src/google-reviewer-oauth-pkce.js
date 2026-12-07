@@ -6,12 +6,57 @@ function fail(code) {
   throw new Error(code);
 }
 
+function safeNetworkDiagnosticCode(error, aborted = false) {
+  if (aborted || error?.name === "AbortError") return "timeout";
+  const rawCode = error?.cause?.code ?? error?.code;
+  const codes = new Map([
+    ["ECONNRESET", "network_econnreset"], ["ECONNREFUSED", "network_econnrefused"],
+    ["ENOTFOUND", "network_enotfound"], ["EAI_AGAIN", "network_eai_again"],
+    ["ETIMEDOUT", "network_etimedout"], ["UND_ERR_CONNECT_TIMEOUT", "network_connect_timeout"],
+    ["UND_ERR_HEADERS_TIMEOUT", "network_headers_timeout"], ["UND_ERR_SOCKET", "network_socket_error"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "network_tls_certificate_error"], ["ERR_SSL_PROTOCOL_ERROR", "network_tls_protocol_error"]
+  ]);
+  if (typeof rawCode === "string" && codes.has(rawCode)) return codes.get(rawCode);
+  if (error?.name === "TypeError") return "network_type_error";
+  return "network_error";
+}
+
 function failWithDiagnostic(code, diagnosticCode) {
   const error = new Error(code);
-  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_error|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
+  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
     Object.defineProperty(error, "diagnosticCode", { value: diagnosticCode, enumerable: false });
   }
   throw error;
+}
+
+export async function probeGoogleTokenEndpoint({ fetchImpl = globalThis.fetch, timeoutMs = 5000 } = {}) {
+  if (typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000 || typeof AbortController !== "function") {
+    return Object.freeze({ reachable: false, code: "probe_configuration_invalid" });
+  }
+  const controller = new AbortController();
+  let timer;
+  try {
+    const request = fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+      method: "POST", redirect: "error", cache: "no-store",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "", signal: controller.signal
+    });
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Error("timeout")); }, timeoutMs);
+    });
+    const response = await Promise.race([request, timeout]);
+    if (!response || typeof response.status !== "number") {
+      cancelQuietly(response?.body);
+      return Object.freeze({ reachable: false, code: "invalid_probe_response" });
+    }
+    const status = response.status;
+    cancelQuietly(response.body);
+    return Object.freeze({ reachable: true, status });
+  } catch (error) {
+    return Object.freeze({ reachable: false, code: safeNetworkDiagnosticCode(error, error?.message === "timeout") });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function cancelQuietly(target) {
@@ -165,8 +210,8 @@ export async function exchangeGoogleAuthorizationCode({
           body,
           signal: controller.signal
         });
-      } catch {
-        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", controller.signal.aborted ? "timeout" : "network_error");
+      } catch (error) {
+        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", safeNetworkDiagnosticCode(error, controller.signal.aborted));
       }
       if (!response || response.redirected === true ||
           typeof response.headers?.get !== "function") {

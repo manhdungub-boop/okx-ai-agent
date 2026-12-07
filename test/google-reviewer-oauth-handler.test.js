@@ -70,7 +70,7 @@ function cookieValue(headers, name) {
 }
 
 function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true,
-  subDiagnosticEnabled = false, diagnosticEmail = "owner@example.com" } = {}) {
+  subDiagnosticEnabled = false, diagnosticEmail = "owner@example.com", fetchImpl: fetchOverride = null } = {}) {
   const ledger = makeLedger();
   const exchangeCalls = [];
   let observedNonce = null;
@@ -83,12 +83,12 @@ function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonce
     }
     return { subject: "google-subject-123", roles: ["reviewer"] };
   };
-  const fetchImpl = async (url, init) => {
+  const fetchImpl = fetchOverride || (async (url, init) => {
     exchangeCalls.push({ url, init });
     return new Response(JSON.stringify({ id_token: "signed-google-id-token" }), {
       status: 200, headers: { "content-type": "application/json" }
     });
-  };
+  });
   const env = {
     OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
     GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
@@ -437,4 +437,25 @@ test("unknown paths are not captured by the OAuth handler", async () => {
   const { handler } = makeHarness();
   assert.equal(await handler(new Request(ORIGIN + "/unrelated")), null);
   assert.equal(await handler(new Request(ORIGIN + "/auth/google/start", { method: "POST" })), null);
+});
+
+
+test("Google connectivity diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
+  const { handler } = makeHarness();
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.10" } }));
+  assert.equal(response.status, 404);
+});
+
+test("Google connectivity diagnostic probes the token endpoint without sending OAuth credentials", async () => {
+  let observed;
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400, headers: { "content-type": "application/json" } });
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.11" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: true, status: 400 });
+  assert.equal(observed.url, "https://oauth2.googleapis.com/token");
+  assert.equal(observed.init.body, "");
+  assert.equal(observed.init.method, "POST");
 });

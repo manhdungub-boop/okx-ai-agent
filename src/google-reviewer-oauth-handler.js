@@ -1,4 +1,4 @@
-import { createPkceTransaction, exchangeGoogleAuthorizationCode } from "./google-reviewer-oauth-pkce.js";
+import { createPkceTransaction, exchangeGoogleAuthorizationCode, probeGoogleTokenEndpoint } from "./google-reviewer-oauth-pkce.js";
 
 const TX_COOKIE = "__Host-okx_oauth_tx";
 const SUB_DIAGNOSTIC_COOKIE = "__Host-okx_sub_diagnostic_tx";
@@ -202,6 +202,24 @@ export function createGoogleReviewerOAuthHandler({
     }
   }
 
+  async function connectivity(request) {
+    if (env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") return json(404, "NOT_FOUND");
+    if (!origin || !originAllowed(request, origin) || request.body !== null) return json(403, "OAUTH_ORIGIN_INVALID");
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
+    try {
+      const bucket = await admissionBucket(request, cryptoProvider, clientSecret);
+      if (!bucket) return json(503, "OAUTH_UNAVAILABLE");
+      const admission = await executionLedger.admitOAuthStart({ now, bucket });
+      if (!admission?.allowed) return json(429, "OAUTH_RATE_LIMITED", { "retry-after": String(Math.max(1, Math.ceil(((admission.retryAt || now + 60000) - now) / 1000))) });
+      const result = await probeGoogleTokenEndpoint({ fetchImpl, timeoutMs: 5000 });
+      const headers = new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" });
+      return new Response(JSON.stringify(result), { status: result.reachable ? 200 : 503, headers });
+    } catch {
+      return json(503, "OAUTH_CONNECTIVITY_DIAGNOSTIC_UNAVAILABLE");
+    }
+  }
+
   async function callback(request) {
     let failureStage = "transaction_validation";
     let diagnosticFlow = false;
@@ -286,7 +304,7 @@ export function createGoogleReviewerOAuthHandler({
       const safeGoogleError = typeof error?.message === "string" &&
         error.message.match(/^GOOGLE_TOKEN_EXCHANGE_(INVALID_GRANT|INVALID_CLIENT|UNAUTHORIZED_CLIENT|REDIRECT_URI_MISMATCH|ACCESS_DENIED|INVALID_REQUEST|UNSUPPORTED_GRANT_TYPE)$/);
       const safeDiagnosticCode = typeof error?.diagnosticCode === "string" &&
-        /^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_error|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(error.diagnosticCode)
+        /^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(error.diagnosticCode)
         ? error.diagnosticCode : null;
       if (diagnosticFlow && safeDiagnosticCode) {
         failureStage = "google_token_exchange:" + safeDiagnosticCode;
@@ -354,6 +372,7 @@ export function createGoogleReviewerOAuthHandler({
     if (url.pathname === "/auth/google/sub-diagnostic/start" && request.method === "GET") {
       return start(request, { subDiagnostic: true });
     }
+    if (url.pathname === "/auth/google/sub-diagnostic/connectivity" && request.method === "GET") return connectivity(request);
     if (url.pathname === "/auth/google/callback" && request.method === "GET") return callback(request);
     if (url.pathname === "/auth/logout" && request.method === "POST") return logout(request);
     return null;
