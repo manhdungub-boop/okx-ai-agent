@@ -215,7 +215,7 @@ export function createGoogleReviewerOAuthHandler({
       if (!admission?.allowed) return json(429, "OAUTH_RATE_LIMITED", { "retry-after": String(Math.max(1, Math.ceil(((admission.retryAt || now + 60000) - now) / 1000))) });
       const result = await probeGoogleTokenEndpoint({ fetchImpl, timeoutMs: 5000 });
       const headers = new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" });
-      return new Response(JSON.stringify(result), { status: result.reachable ? 200 : 503, headers });
+      // HTTP 200 means the diagnostic executed; reachability is reported only in the JSON payload.\n      return new Response(JSON.stringify(result), { status: 200, headers });
     } catch {
       return json(503, "OAUTH_CONNECTIVITY_DIAGNOSTIC_UNAVAILABLE");
     }
