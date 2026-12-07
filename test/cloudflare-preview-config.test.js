@@ -32,7 +32,6 @@ test("Cloudflare config has no Cron, route or secret and keeps Demo execution di
   assert.equal(config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED, "false");
   assert.equal(config.vars?.GOOGLE_REVIEWER_SUBJECTS, "cloudflare-access-owner");
   assert.equal(config.vars?.OKX_DEMO_ACCESS_REVIEWER_SUBJECT, "cloudflare-access-owner");
-  assert.equal(config.vars?.OKX_DEMO_ACCESS_REVIEWER_EMAIL, "manhdungub@gmail.com");
   assert.equal(config.preview_urls, false);
 });
 
@@ -41,8 +40,6 @@ const isolatedConfig = JSON.parse(await readFile(new URL("../wrangler.isolated-p
 test("isolated OKX Preview config targets only the dedicated account and its workers.dev origin", () => {
   assert.equal(isolatedConfig.name, "okx-ai-agent-preview");
   assert.equal(isolatedConfig.account_id, "859ef7c124fc1dd9bdd0e38d70ee10c9");
-  assert.equal(isolatedConfig.vars?.GOOGLE_REVIEWER_SUBJECTS, "113179886917161122091");
-  assert.equal(isolatedConfig.vars?.OKX_DEMO_ACCESS_REVIEWER_SUBJECT, "113179886917161122091");
   assert.equal(isolatedConfig.vars?.OKX_DEMO_PREVIEW_ORIGIN, "https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev");
   assert.equal(isolatedConfig.workers_dev, true);
   assert.equal(isolatedConfig.preview_urls, false);
@@ -56,4 +53,23 @@ test("isolated OKX Preview config remains inert and has no scheduled execution",
   assert.deepEqual(isolatedConfig.triggers?.crons, []);
   assert.equal(isolatedConfig.routes, undefined);
   assert.equal(isolatedConfig.secrets, undefined);
+});
+const diagnosticConfig = JSON.parse(await readFile(new URL("../wrangler.isolated-preview-diagnostic.jsonc", import.meta.url), "utf8"));
+const deployWorkflow = await readFile(new URL("../.github/workflows/okx-preview-deploy.yml", import.meta.url), "utf8");
+
+test("isolated Preview configs do not commit reviewer identity values", () => {
+  for (const candidate of [isolatedConfig, diagnosticConfig]) {
+    assert.equal(candidate.vars?.GOOGLE_REVIEWER_SUBJECTS, undefined);
+    assert.equal(candidate.vars?.OKX_DEMO_ACCESS_REVIEWER_SUBJECT, undefined);
+    assert.equal(candidate.vars?.OKX_DEMO_ACCESS_REVIEWER_EMAIL, undefined);
+    assert.equal(candidate.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED, "false");
+    assert.equal(candidate.vars?.OKX_DEMO_EXECUTION_ENABLED, "false");
+    assert.equal(candidate.vars?.OKX_DEMO_ORDER_WRITES_ENABLED, "false");
+  }
+});
+
+test("isolated Preview deployment sources reviewer subject from protected environment secret", () => {
+  assert.match(deployWorkflow, /secrets\.OKX_PREVIEW_GOOGLE_REVIEWER_SUB/);
+  assert.match(deployWorkflow, /config\.vars\.GOOGLE_REVIEWER_SUBJECTS\s*=\s*subject/);
+  assert.match(deployWorkflow, /PROTECTED_REVIEWER_SUBJECT_CONFIG_READY/);
 });
