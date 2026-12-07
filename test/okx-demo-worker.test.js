@@ -161,3 +161,59 @@ test("scheduled handler registers a caught task and does not leak Cron errors", 
     console.error = previousError;
   }
 });
+
+test("Worker keeps read-only diagnostics HTTP closed unless its separate flag is enabled", async () => {
+  const response = await worker.fetch(
+    new Request("https://preview.invalid/internal/diagnostics/okx-demo"),
+    {
+      OKX_DEMO_MODE: "demo",
+      OKX_DEMO_EXECUTION_ENABLED: "false",
+      OKX_DEMO_ORDER_WRITES_ENABLED: "false",
+      OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED: "false"
+    }
+  );
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), "Not Found");
+});
+
+test("Worker keeps order execution routes closed even when diagnostics is enabled", async () => {
+  const response = await worker.fetch(
+    new Request("https://preview.invalid/api/demo/execution/health"),
+    {
+      OKX_DEMO_EXECUTION_ENABLED: "false",
+      OKX_DEMO_ORDER_WRITES_ENABLED: "false",
+      OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED: "true"
+    }
+  );
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), "Not Found");
+});
+
+test("Worker diagnostics route still requires a reviewer session before exchange reads", async () => {
+  let exchangeCalls = 0;
+  const ledger = {
+    async resolveReviewerSession() { return null; },
+    async touchReviewerSession() { throw new Error("must_not_touch"); }
+  };
+  const response = await worker.fetch(
+    new Request("https://preview.invalid/internal/diagnostics/okx-demo"),
+    {
+      OKX_DEMO_MODE: "demo",
+      OKX_DEMO_EXECUTION_ENABLED: "false",
+      OKX_DEMO_ORDER_WRITES_ENABLED: "false",
+      OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED: "true",
+      OKX_DEMO_OAUTH_SCOPE_ID: "okx-demo-preview-oauth-v1",
+      OKX_DEMO_API_KEY: "demo-key",
+      OKX_DEMO_SECRET_KEY: "demo-secret",
+      OKX_DEMO_PASSPHRASE: "demo-passphrase",
+      OKX_DEMO_EXECUTION_LEDGER: {
+        idFromName() { return "ledger-id"; },
+        get() { return ledger; }
+      }
+    }
+  );
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "REVIEWER_AUTHENTICATION_REQUIRED" });
+  assert.equal(exchangeCalls, 0);
+});
+
