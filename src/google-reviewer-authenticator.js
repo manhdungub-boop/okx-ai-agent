@@ -59,9 +59,14 @@ export function createGoogleReviewerAuthenticator({
   let cachedUntil = 0;
   async function getJwks(now) {
     if (cachedJwks && now < cachedUntil) return cachedJwks;
-    const response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
-      method: "GET", redirect: "error", headers: { accept: "application/json" }
-    });
+    let response;
+    try {
+      response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
+        method: "GET", redirect: "error", headers: { accept: "application/json" }
+      });
+    } catch {
+      fail("GOOGLE_JWKS_UNAVAILABLE");
+    }
     if (!response || response.status !== 200 || response.ok !== true) fail("GOOGLE_JWKS_UNAVAILABLE");
     const contentType = response.headers?.get?.("content-type") ?? "";
     if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("GOOGLE_JWKS_CONTENT_TYPE_INVALID");
