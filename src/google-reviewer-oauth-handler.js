@@ -1,4 +1,5 @@
 import { createPkceTransaction, exchangeGoogleAuthorizationCode, probeGoogleTokenEndpoint } from "./google-reviewer-oauth-pkce.js";
+import { GOOGLE_OIDC_JWKS_URI } from "./google-reviewer-authenticator.js";
 
 const TX_COOKIE = "__Host-okx_oauth_tx";
 const SUB_DIAGNOSTIC_COOKIE = "__Host-okx_sub_diagnostic_tx";
@@ -202,6 +203,57 @@ export function createGoogleReviewerOAuthHandler({
     }
   }
 
+  async function jwksConnectivity(request) {
+    if (env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") return json(404, "NOT_FOUND");
+    if (!origin || !originAllowed(request, origin) || request.body !== null) return json(403, "OAUTH_ORIGIN_INVALID");
+    const now = clock();
+    if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
+    try {
+      const sourceBucket = await admissionBucket(request, cryptoProvider, clientSecret);
+      if (!sourceBucket) return json(503, "OAUTH_UNAVAILABLE");
+      const bucket = await hashHex(cryptoProvider, "okx-google-jwks-probe", sourceBucket);
+      const admission = await executionLedger.admitOAuthStart({ now, bucket });
+      if (!admission?.allowed) return json(429, "OAUTH_RATE_LIMITED", { "retry-after": String(Math.max(1, Math.ceil(((admission.retryAt || now + 60000) - now) / 1000))) });
+      let response;
+      try {
+        response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
+          method: "GET", redirect: "error", headers: { accept: "application/json" }
+        });
+      } catch {
+        return new Response(JSON.stringify({ reachable: false, code: "network_error" }), {
+          status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" })
+        });
+      }
+      const contentType = response?.headers?.get?.("content-type") || "";
+      const metadata = {
+        reachable: Boolean(response && response.status >= 200 && response.status < 300),
+        status: Number.isInteger(response?.status) ? response.status : null,
+        contentType: contentType.slice(0, 100),
+        cfCacheStatus: response?.headers?.get?.("cf-cache-status") || null,
+        age: response?.headers?.get?.("age") || null
+      };
+      if (!response || response.status !== 200 || response.ok !== true) {
+        return new Response(JSON.stringify(metadata), { status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" }) });
+      }
+      let bytes;
+      try { bytes = new Uint8Array(await response.arrayBuffer()); }
+      catch { metadata.bodyReadable = false; return new Response(JSON.stringify(metadata), { status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" }) }); }
+      metadata.bodyReadable = true;
+      metadata.bodyBytes = bytes.byteLength;
+      if (!bytes.length || bytes.byteLength > 65536) metadata.jsonShapeValid = false;
+      else {
+        try {
+          const parsed = JSON.parse(new TextDecoder().decode(bytes));
+          metadata.jsonShapeValid = Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed) && Array.isArray(parsed.keys) && parsed.keys.length > 0);
+          metadata.keyCount = metadata.jsonShapeValid ? parsed.keys.length : 0;
+        } catch { metadata.jsonShapeValid = false; }
+      }
+      return new Response(JSON.stringify(metadata), { status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" }) });
+    } catch {
+      return json(503, "OAUTH_CONNECTIVITY_DIAGNOSTIC_UNAVAILABLE");
+    }
+  }
+
   async function connectivity(request) {
     if (env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") return json(404, "NOT_FOUND");
     if (!origin || !originAllowed(request, origin) || request.body !== null) return json(403, "OAUTH_ORIGIN_INVALID");
@@ -382,6 +434,7 @@ export function createGoogleReviewerOAuthHandler({
       return start(request, { subDiagnostic: true });
     }
     if (url.pathname === "/auth/google/sub-diagnostic/connectivity" && request.method === "GET") return connectivity(request);
+    if (url.pathname === "/auth/google/sub-diagnostic/jwks" && request.method === "GET") return jwksConnectivity(request);
     if (url.pathname === "/auth/google/callback" && request.method === "GET") return callback(request);
     if (url.pathname === "/auth/logout" && request.method === "POST") return logout(request);
     return null;
