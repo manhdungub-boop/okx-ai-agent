@@ -70,12 +70,13 @@ function cookieValue(headers, name) {
 }
 
 function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true,
-  subDiagnosticEnabled = false, diagnosticEmail = "owner@example.com", fetchImpl: fetchOverride = null } = {}) {
+  subDiagnosticEnabled = false, diagnosticEmail = "owner@example.com", authError = null, fetchImpl: fetchOverride = null } = {}) {
   const ledger = makeLedger();
   const exchangeCalls = [];
   let observedNonce = null;
   const authenticateGoogle = async (_request, options = {}) => {
     observedNonce = options.expectedNonce;
+    if (authError) throw new Error(authError);
     if (authResult !== true || !nonceMatches || typeof options.expectedNonce !== "string") return null;
     if (options.diagnosticEmail !== undefined) {
       if (options.diagnosticEmail !== diagnosticEmail) return null;
@@ -181,6 +182,23 @@ test("Google sub diagnostic stops if its opt-in flag is disabled before callback
   assert.equal(ledger.transactions.size, 0);
   assert.equal(ledger.sessions.size, 0);
   assert.equal(exchangeCalls.length, 0);
+});
+
+test("Google sub diagnostic exposes only allowlisted JWKS failure categories", async () => {
+  const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true, authError: "GOOGLE_JWKS_UNAVAILABLE" });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 401);
+  assert.deepEqual(await callback.json(), {
+    error: "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED",
+    stage: "google_id_token_verification:google_jwks_unavailable"
+  });
+  assert.equal(ledger.sessions.size, 0);
+  assert.equal(ledger.transactions.size, 0);
 });
 
 test("Google sub diagnostic rejects an unverified identity and creates no session", async () =>{
