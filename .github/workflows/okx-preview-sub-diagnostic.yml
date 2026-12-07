@@ -50,7 +50,7 @@ jobs:
       - name: Assert diagnostic is isolated and trading remains disabled
         shell: bash
         env:
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
           set -euo pipefail
           node --input-type=module -e '
@@ -65,7 +65,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
         run: |
           set +x
@@ -74,7 +74,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
           OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
           OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           headers="$(mktemp)"
-          status="$(curl --silent --show-error --dump-header "$headers" --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.manhdungub.workers.dev/auth/google/sub-diagnostic/start)"
+          status="$(curl --silent --show-error --dump-header "$headers" --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/sub-diagnostic/start)"
           test "$status" = "302" || { echo "DIAGNOSTIC_START_EXPECTED_302_GOT_$status"; exit 1; }
           OAUTH_HEADERS_FILE="$headers" node --input-type=module <<'NODE'
           import fs from "node:fs";
@@ -99,11 +99,11 @@ jobs:
           if (!m) throw new Error("DIAGNOSTIC_LOCATION_MISSING");
           const u = new URL(m[1].trim());
           if (u.origin !== "https://accounts.google.com" || u.pathname !== "/o/oauth2/v2/auth") throw new Error("GOOGLE_AUTHORITY_INVALID");
-          if (u.searchParams.get("redirect_uri") !== "https://okx-ai-agent-preview.manhdungub.workers.dev/auth/google/callback") throw new Error("CALLBACK_URI_MISMATCH");
+          if (u.searchParams.get("redirect_uri") !== "https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/callback") throw new Error("CALLBACK_URI_MISMATCH");
           if (u.searchParams.get("code_challenge_method") !== "S256" || !u.searchParams.get("code_challenge")) throw new Error("PKCE_REQUIRED");
           console.log("ONE_TIME_DIAGNOSTIC_OAUTH_START_VALID");
           NODE
           rm -f "$headers"
-          execution="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.manhdungub.workers.dev/api/execute)"
+          execution="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/execute)"
           test "$execution" = "404" || { echo "EXECUTION_ROUTE_EXPECTED_404_GOT_$execution"; exit 1; }
           echo "TRADING_ENDPOINTS_STILL_CLOSED"
