@@ -76,7 +76,7 @@ test("verifies a Google OIDC token and derives reviewer role from server-side su
  assert.equal(calls.length,1);
  assert.equal(calls[0].url,GOOGLE_OIDC_JWKS_URI);
  assert.equal(calls[0].options.method,"GET");
- assert.equal(calls[0].options.redirect,"error");
+ assert.equal(calls[0].options.redirect,"manual");
 });
 
 test("rejects unlisted subjects even when the token claims reviewer role",async()=>{

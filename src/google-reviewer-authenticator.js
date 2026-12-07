@@ -62,7 +62,7 @@ export function createGoogleReviewerAuthenticator({
     let response;
     try {
       response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
-        method: "GET", redirect: "error", headers: { accept: "application/json" }
+        method: "GET", redirect: "manual", headers: { accept: "application/json" }
       });
     } catch {
       fail("GOOGLE_JWKS_UNAVAILABLE");
