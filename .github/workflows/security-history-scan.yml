@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "fix/paper-risk-missing-mark-logging-20261206"
+      - "feature/spot-signal-paper-telegram-v1"
   pull_request:
     branches:
       - "feature/spot-signal-paper-telegram-v1"
