@@ -203,6 +203,7 @@ export function createGoogleReviewerOAuthHandler({
     }
   }
 
+// Preview-only sanitized transport classification; never expose raw fetch exceptions.
 function safeJwksFetchFailureCode(error) {
   const candidates = [error, error?.cause, error?.cause?.cause].filter(Boolean);
   for (const candidate of candidates) {
