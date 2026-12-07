@@ -39,7 +39,7 @@ jobs:
       - name: Verify required secrets are present without printing values
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
           OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
           OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
           OKX_PREVIEW_GOOGLE_REVIEWER_SUB: ${{ secrets.OKX_PREVIEW_GOOGLE_REVIEWER_SUB }}
@@ -94,7 +94,7 @@ jobs:
       - name: Deploy inert Preview Worker and isolated SQLite Durable Object migrations
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
         run: |
@@ -103,7 +103,7 @@ jobs:
       - name: Provision dedicated Google OAuth credentials as Worker secrets
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
           OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
@@ -116,7 +116,7 @@ jobs:
       - name: Provision OKX Demo API credentials as isolated Preview Worker secrets
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
           OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
