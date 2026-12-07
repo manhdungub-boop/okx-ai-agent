@@ -1,7 +1,6 @@
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024;
-// Diagnostic metadata is non-enumerable and never includes provider response bodies or credentials.
 
 function fail(code) {
   throw new Error(code);
@@ -9,7 +8,7 @@ function fail(code) {
 
 function failWithDiagnostic(code, diagnosticCode) {
   const error = new Error(code);
-  if (/^(?:network_error|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
+  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_error|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
     Object.defineProperty(error, "diagnosticCode", { value: diagnosticCode, enumerable: false });
   }
   throw error;
