@@ -8,13 +8,29 @@
   "preview_urls": false,
   "durable_objects": {
     "bindings": [
-      {"name": "OKX_DEMO_LEDGER", "class_name": "OkxDemoSnapshotLedger"},
-      {"name": "OKX_DEMO_EXECUTION_LEDGER", "class_name": "OkxDemoExecutionLedger"}
+      {
+        "name": "OKX_DEMO_LEDGER",
+        "class_name": "OkxDemoSnapshotLedger"
+      },
+      {
+        "name": "OKX_DEMO_EXECUTION_LEDGER",
+        "class_name": "OkxDemoExecutionLedger"
+      }
     ]
   },
   "migrations": [
-    {"tag": "v1", "new_sqlite_classes": ["OkxDemoSnapshotLedger"]},
-    {"tag": "v2", "new_sqlite_classes": ["OkxDemoExecutionLedger"]}
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "OkxDemoSnapshotLedger"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "OkxDemoExecutionLedger"
+      ]
+    }
   ],
   "vars": {
     "OKX_DEMO_MODE": "demo",
@@ -25,7 +41,8 @@
     "GOOGLE_REVIEWER_SUBJECTS": "cloudflare-access-owner",
     "OKX_DEMO_ACCESS_REVIEWER_SUBJECT": "cloudflare-access-owner",
     "OKX_DEMO_ACCESS_REVIEWER_EMAIL": "manhdungub@gmail.com",
-    "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.manhdungub.workers.dev"
+    "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.manhdungub.workers.dev",
+    "OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED": "false"
   },
   "previews": {
     "vars": {
@@ -40,10 +57,23 @@
     },
     "durable_objects": {
       "bindings": [
-        {"name": "OKX_DEMO_LEDGER", "class_name": "OkxDemoSnapshotLedger"},
-        {"name": "OKX_DEMO_EXECUTION_LEDGER", "class_name": "OkxDemoExecutionLedger"}
+        {
+          "name": "OKX_DEMO_LEDGER",
+          "class_name": "OkxDemoSnapshotLedger"
+        },
+        {
+          "name": "OKX_DEMO_EXECUTION_LEDGER",
+          "class_name": "OkxDemoExecutionLedger"
+        }
       ]
     }
   },
-  "triggers": {"crons": []}
+  "triggers": {
+    "crons": []
+  },
+  "preview": {
+    "vars": {
+      "OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED": "false"
+    }
+  }
 }
