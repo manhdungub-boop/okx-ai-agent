@@ -1,4 +1,5 @@
 name: "OKX Isolated Preview Deploy"
+# One-time deployment authorization: this commit is limited to the isolated inert Preview account.
 
 on:
   push:
