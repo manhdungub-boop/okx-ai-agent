@@ -85,6 +85,7 @@ export default {
       (url.pathname === "/auth/google/start" && request.method === "GET") ||
       (url.pathname === "/auth/google/sub-diagnostic/start" && request.method === "GET") ||
       (url.pathname === "/auth/google/sub-diagnostic/connectivity" && request.method === "GET") ||
+      (url.pathname === "/auth/google/sub-diagnostic/jwks" && request.method === "GET") ||
       (url.pathname === "/auth/google/callback" && request.method === "GET") ||
       (url.pathname === "/auth/logout" && request.method === "POST");
     if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true" && !oauthRoute) {
