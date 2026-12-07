@@ -78,6 +78,7 @@ export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
   }
 }
 
+// Keep the JWKS diagnostic route explicitly forwarded only on the isolated Preview worker.
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
