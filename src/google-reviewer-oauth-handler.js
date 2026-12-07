@@ -159,8 +159,9 @@ export function createGoogleReviewerOAuthHandler({
     if (!origin || !validClientId(clientId) ||
         typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
-    const url = new URL(request.url);
-    if (url.search || url.hash) return json(400, "OAUTH_REQUEST_INVALID");
+    // OAuth start does not consume inbound query parameters. Ignore benign browser
+    // tracking parameters rather than failing the login flow; redirect_uri, state,
+    // nonce and PKCE are generated server-side and cannot be overridden by callers.
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
