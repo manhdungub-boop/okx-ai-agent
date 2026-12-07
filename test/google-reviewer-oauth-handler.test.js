@@ -459,3 +459,14 @@ test("Google connectivity diagnostic probes the token endpoint without sending O
   assert.equal(observed.init.body, "");
   assert.equal(observed.init.method, "POST");
 });
+
+test("Google connectivity diagnostic returns safe network failure details in a successful diagnostic response", async () => {
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => {
+    const error = new TypeError("private transport details");
+    error.cause = { code: "ECONNRESET", message: "must not leak" };
+    throw error;
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.12" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: false, code: "network_econnreset" });
+});
