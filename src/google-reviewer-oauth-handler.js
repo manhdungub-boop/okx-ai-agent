@@ -203,6 +203,8 @@ export function createGoogleReviewerOAuthHandler({
   }
 
   async function callback(request) {
+    let failureStage = "transaction_validation";
+    let diagnosticFlow = false;
     if (!origin || !validClientId(clientId) ||
         typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
@@ -222,6 +224,7 @@ export function createGoogleReviewerOAuthHandler({
       return json(400, "OAUTH_TRANSACTION_REQUIRED");
     }
     const subDiagnostic = Boolean(diagnosticTransactionCookie);
+    diagnosticFlow = subDiagnostic;
     const transactionCookie = subDiagnostic ? diagnosticTransactionCookie : normalTransactionCookie;
     const transactionCookieName = subDiagnostic ? SUB_DIAGNOSTIC_COOKIE : TX_COOKIE;
     const now = clock();
@@ -237,10 +240,12 @@ export function createGoogleReviewerOAuthHandler({
       if (subDiagnostic && env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") {
         return json(404, "NOT_FOUND", {}, [clearCookie(transactionCookieName, "Lax")]);
       }
+      failureStage = "google_token_exchange";
       const tokenResponse = await exchangeGoogleAuthorizationCode({
         code: codes[0], verifier: transaction.codeVerifier, redirectUri: callbackUri,
         clientId, clientSecret, fetchImpl
       });
+      failureStage = "google_id_token_verification";
       const idTokenRequest = new Request("https://internal.invalid/google-reviewer-callback", {
         headers: { authorization: "Bearer " + tokenResponse.id_token }
       });
@@ -249,6 +254,7 @@ export function createGoogleReviewerOAuthHandler({
         ...(subDiagnostic ? { diagnosticEmail: env?.OKX_DEMO_ACCESS_REVIEWER_EMAIL } : {})
       });
       if (subDiagnostic) {
+        failureStage = "diagnostic_identity_validation";
         if (!principal || principal.diagnostic !== true || typeof principal.subject !== "string" ||
             !principal.subject.trim() || !Array.isArray(principal.roles) || principal.roles.length !== 0) {
           return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED", {}, [clearCookie(transactionCookieName, "Lax")]);
@@ -277,7 +283,19 @@ export function createGoogleReviewerOAuthHandler({
         clearCookie(transactionCookieName, "Lax")
       ]);
     } catch {
-      return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED", {}, [clearCookie(transactionCookieName, "Lax")]);
+      const cookies = [clearCookie(transactionCookieName, "Lax")];
+      if (diagnosticFlow) {
+        const headers = new Headers({
+          ...RESPONSE_HEADERS,
+          "content-type": "application/json; charset=utf-8"
+        });
+        for (const cookie of cookies) headers.append("set-cookie", cookie);
+        return new Response(JSON.stringify({
+          error: "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED",
+          stage: failureStage
+        }), { status: 401, headers });
+      }
+      return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED", {}, cookies);
     }
   }
 
