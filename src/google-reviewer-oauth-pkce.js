@@ -17,13 +17,21 @@ function safeNetworkDiagnosticCode(error, aborted = false) {
     ["ERR_TLS_CERT_ALTNAME_INVALID", "network_tls_certificate_error"], ["ERR_SSL_PROTOCOL_ERROR", "network_tls_protocol_error"]
   ]);
   if (typeof rawCode === "string" && codes.has(rawCode)) return codes.get(rawCode);
+  const causeMessage = typeof error?.cause?.message === "string" ? error.cause.message.toLowerCase() : "";
+  if (/\\benotfound\\b/.test(causeMessage)) return "network_enotfound";
+  if (/\\beai_again\\b/.test(causeMessage)) return "network_eai_again";
+  if (/\\beconnrefused\\b/.test(causeMessage)) return "network_econnrefused";
+  if (/\\beconnreset\\b|socket hang up|connection reset/.test(causeMessage)) return "network_econnreset";
+  if (/connect(?:ion)? timeout|timed out/.test(causeMessage)) return "network_connect_timeout";
+  if (/tls|ssl|certificate/.test(causeMessage)) return "network_tls_protocol_error";
+  if (error?.cause && typeof error.cause === "object") return "network_cause_error";
   if (error?.name === "TypeError") return "network_type_error";
   return "network_error";
 }
 
 function failWithDiagnostic(code, diagnosticCode) {
   const error = new Error(code);
-  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
+  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|cause_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
     Object.defineProperty(error, "diagnosticCode", { value: diagnosticCode, enumerable: false });
   }
   throw error;
