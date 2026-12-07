@@ -26,7 +26,7 @@ jobs:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/fix/isolated-google-sub-diagnostic-20261207' && contains(github.event.head_commit.message, '[deploy-preview]')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_deployment == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: preview
+    environment: okx-preview-deploy
     steps:
       - name: Checkout selected isolated Preview branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
