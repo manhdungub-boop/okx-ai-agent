@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_deployment:
-        description: "Deployment is currently blocked until an isolated account, security controls, and a dedicated Wrangler config are verified"
+        description: "Deployment is currently blocked until an isolated account, billing limits, scoped deployment token, and a dedicated Wrangler config are verified"
         required: true
         type: boolean
         default: false
@@ -36,9 +36,9 @@ jobs:
         run: test -n "$CLOUDFLARE_API_TOKEN"
       - name: Assert exact isolated Preview account, Worker, and inert execution flags
         env:
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
-          test "$CLOUDFLARE_ACCOUNT_ID" = "92cf091bbac8b4879ec65feb30b4715b"
+          test "$CLOUDFLARE_ACCOUNT_ID" = "859ef7c124fc1dd9bdd0e38d70ee10c9"
           node --input-type=module -e '
             import fs from "node:fs";
             const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
@@ -53,11 +53,11 @@ jobs:
       - name: Revalidate isolated Worker bundle and SQLite migrations
         env:
           WRANGLER_SEND_METRICS: "false"
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: npx --yes wrangler@4 deploy --dry-run --config wrangler.isolated-preview.jsonc
       - name: Deploy isolated Preview Worker and SQLite Durable Object migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
         run: npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
