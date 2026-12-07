@@ -65,16 +65,24 @@ def is_eligible_crypto_spot(item: dict[str, Any], ticker: dict[str, Any], min_vo
     }
     if base in excluded or base.endswith(("3L", "3S", "5L", "5S")):
         return False
+    raw_volume, raw_last = ticker.get("volCcy24h"), ticker.get("last")
+    # bool is a subclass of int in Python; reject it before float() can turn True into 1.0.
+    if isinstance(raw_volume, bool) or isinstance(raw_last, bool):
+        return False
     try:
-        volume, last = float(ticker.get("volCcy24h") or 0), float(ticker.get("last") or 0)
-    except (TypeError, ValueError):
+        volume, last = float(raw_volume or 0), float(raw_last or 0)
+    except (TypeError, ValueError, OverflowError):
         return False
     return last > 0 and volume >= min_volume
 
-def get_spot_universe() -> list[dict[str, Any]]:
+def get_spot_market_snapshot() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Fetch the Spot universe and retain one ticker snapshot for all mark calculations."""
     instruments = okx_get("/api/v5/public/instruments", {"instType": "SPOT"})
     tickers = okx_get("/api/v5/market/tickers", {"instType": "SPOT"})
-    ticker_by_id = {x.get("instId"): x for x in tickers}
+    ticker_by_id = {
+        item["instId"]: item for item in tickers
+        if isinstance(item, dict) and isinstance(item.get("instId"), str) and item["instId"]
+    }
     min_volume = float(os.getenv("MIN_QUOTE_VOLUME_USDT", "1000000"))
     result = []
     for item in instruments:
@@ -86,7 +94,32 @@ def get_spot_universe() -> list[dict[str, Any]]:
                 "last": float(ticker["last"]),
                 "quote_volume": float(ticker["volCcy24h"]),
             })
-    return sorted(result, key=lambda x: x["quote_volume"], reverse=True)
+    return sorted(result, key=lambda x: x["quote_volume"], reverse=True), ticker_by_id
+
+def get_spot_universe() -> list[dict[str, Any]]:
+    """Compatibility wrapper returning only eligible markets."""
+    return get_spot_market_snapshot()[0]
+
+def get_position_mark_prices(
+    inst_ids: set[str], ticker_by_id: dict[str, dict[str, Any]]
+) -> dict[str, float]:
+    """Read open-position marks from the already-fetched public Spot ticker snapshot."""
+    requested = {inst_id for inst_id in inst_ids if isinstance(inst_id, str) and inst_id}
+    marks: dict[str, float] = {}
+    for inst_id in requested:
+        ticker = ticker_by_id.get(inst_id)
+        if not isinstance(ticker, dict):
+            continue
+        raw_price = ticker.get("last")
+        if isinstance(raw_price, bool):
+            continue
+        try:
+            price = float(raw_price)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(price) and price > 0:
+            marks[inst_id] = price
+    return marks
 
 def fetch_candles(inst_id: str, limit: int = 120) -> list[list[str]]:
     rows = okx_get("/api/v5/market/candles", {"instId": inst_id, "bar": "1H", "limit": str(limit)})
@@ -354,22 +387,32 @@ def send_telegram(message: str) -> bool:
         return False
 
 def run_once() -> int:
-    universe = get_spot_universe()
+    universe, ticker_snapshot = get_spot_market_snapshot()
     if not universe:
-        print("No eligible USDT Spot markets; no signal generated.")
-        return 0
+        print("No eligible USDT Spot markets; refusing to record a successful observation.")
+        return 2
     batch_size = max(1,int(os.getenv("BATCH_SIZE","100")))
     state_path = Path("data/scan_state.json")
     try: state = json.loads(state_path.read_text()) if state_path.exists() else {}
     except (json.JSONDecodeError,OSError): state = {}
     offset = int(state.get("offset",0)) % len(universe)
     batch = [universe[(offset+i)%len(universe)] for i in range(min(batch_size,len(universe)))]
+    if len(batch) < len(universe):
+        print(
+            f"Partial scan: BATCH_SIZE={len(batch)} is below eligible universe={len(universe)}; "
+            "this run cannot count toward the 30-day full-universe observation gate."
+        )
     next_offset = (offset + len(batch)) % len(universe)
     state_path.parent.mkdir(parents=True,exist_ok=True)
     ledger_path = Path(os.getenv("PAPER_LEDGER_PATH","data/paper_ledger.json"))
     ledger = load_ledger(ledger_path,float(os.getenv("PAPER_INITIAL_USDT","1000")))
-    # Mark open virtual positions from the latest public ticker snapshot.
+    # Mark open positions outside the eligible scan universe from the same ticker
+    # snapshot, avoiding a second network request and preserving fail-closed marks.
     mark_prices = {item["instId"]: item["last"] for item in universe}
+    open_position_ids = set(ledger.get("positions", {})) if isinstance(ledger.get("positions", {}), dict) else set()
+    missing_position_ids = open_position_ids - set(mark_prices)
+    if missing_position_ids:
+        mark_prices.update(get_position_mark_prices(missing_position_ids, ticker_snapshot))
     paper_fee_rate = float(os.getenv("PAPER_FEE_RATE", "0.001"))
     paper_slippage_rate = float(os.getenv("PAPER_SLIPPAGE_RATE", "0.0005"))
     if (not math.isfinite(paper_fee_rate) or not math.isfinite(paper_slippage_rate)
@@ -383,12 +426,17 @@ def run_once() -> int:
         max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "10")),
         estimated_exit_cost_rate=estimated_exit_cost_rate,
     )
+    equity = risk_state.get("last_equity")
+    daily_pnl = risk_state.get("daily_pnl_pct")
+    peak_drawdown = risk_state.get("peak_drawdown_pct")
+    equity_text = f"{equity:.4f} USDT" if isinstance(equity, (int, float)) and math.isfinite(equity) else "unavailable"
+    daily_text = f"{daily_pnl:.2f}%" if isinstance(daily_pnl, (int, float)) and math.isfinite(daily_pnl) else "unavailable"
+    drawdown_text = f"{peak_drawdown:.2f}%" if isinstance(peak_drawdown, (int, float)) and math.isfinite(peak_drawdown) else "unavailable"
     print(
-        f"Paper risk: equity={risk_state['last_equity']:.4f} USDT | "
-        f"daily={risk_state['daily_pnl_pct']:.2f}% | "
-        f"peak_DD={risk_state['peak_drawdown_pct']:.2f}% | "
-        f"new_entries_allowed={risk_state['entries_allowed']} | "
-        f"reason={risk_state['halt_reason']}"
+        f"Paper risk: equity={equity_text} | daily={daily_text} | "
+        f"peak_DD={drawdown_text} | "
+        f"new_entries_allowed={risk_state.get('entries_allowed', False)} | "
+        f"reason={risk_state.get('halt_reason', 'risk state unavailable')}"
     )
     alerts = []
     completed_markets = 0
@@ -422,10 +470,18 @@ def run_once() -> int:
         if s.action in ("BUY","SELL","NO_TRADE"): alerts.append(s)
         print(f"{s.inst_id}: {s.action} | price={s.price:g} | RSI={s.rsi:.1f} | {s.reason}")
         time.sleep(0.12)
+    ledger["last_scan"] = {
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "universe_size": len(universe),
+        "batch_size": len(batch),
+        "completed_markets": completed_markets,
+        "failed_markets": failed_markets,
+        "signals_recorded": signals_recorded,
+    }
     recorded_today = record_completed_session(
         ledger,
         universe_size=len(universe),
-        expected_markets=len(batch),
+        expected_markets=len(universe),
         scanned_markets=completed_markets,
         failed_markets=failed_markets,
         signal_count=signals_recorded,

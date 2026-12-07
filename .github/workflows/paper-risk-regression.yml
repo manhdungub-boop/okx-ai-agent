@@ -1,0 +1,36 @@
+name: Paper risk and market-mark regression
+
+on:
+  push:
+    branches:
+      - "fix/paper-risk-missing-mark-logging-20261206"
+      - "feature/spot-signal-paper-telegram-v1"
+  pull_request:
+    branches:
+      - "feature/spot-signal-paper-telegram-v1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-paper-risk-regression-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout PR or target branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile paper scanner and risk modules
+        run: python -m compileall -q agent.py paper_risk.py paper_sessions.py test_agent.py test_paper_risk.py test_paper_sessions.py
+      - name: Run focused paper scanner and risk tests
+        run: python -m unittest -v test_agent test_paper_risk test_paper_sessions

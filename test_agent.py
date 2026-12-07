@@ -19,6 +19,28 @@ class PublicMarketDataTests(unittest.TestCase):
                 self.close()
         return Response(body if isinstance(body, bytes) else body.encode("utf-8"))
 
+    def test_get_position_mark_prices_uses_existing_snapshot_and_filters_invalid_rows(self):
+        from agent import get_position_mark_prices
+        ticker_by_id = {
+            "CT-USDT": {"instId": "CT-USDT", "last": "0.025"},
+            "CP-USDT": {"instId": "CP-USDT", "last": "0.0"},
+            "FOGO-USDT": {"instId": "FOGO-USDT", "last": "not-a-number"},
+            "BOOL-USDT": {"instId": "BOOL-USDT", "last": True},
+        }
+        with patch("agent.okx_get") as get:
+            marks = get_position_mark_prices(
+                {"CT-USDT", "CP-USDT", "FOGO-USDT", "BOOL-USDT", "MISSING-USDT"},
+                ticker_by_id,
+            )
+        get.assert_not_called()
+        self.assertEqual(marks, {"CT-USDT": 0.025})
+
+    def test_get_position_mark_prices_handles_empty_positions_without_network(self):
+        from agent import get_position_mark_prices
+        with patch("agent.okx_get") as get:
+            self.assertEqual(get_position_mark_prices(set(), {}), {})
+        get.assert_not_called()
+
     def test_okx_public_get_accepts_valid_data_rows(self):
         from agent import okx_get
         body = '{"code":"0","msg":"","data":[{"instId":"BTC-USDT"}]}'
@@ -71,18 +93,117 @@ class IndicatorTests(unittest.TestCase):
     def test_analyze_history_guard(self):
         self.assertIsNone(analyze("BTC-USDT", [candle(100.0)] * 30))
 
+    def test_run_once_missing_position_mark_fails_closed_without_crashing(self):
+        from agent import Signal, run_once
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        ledger = {
+            "cash_usdt": 729.0,
+            "positions": {"CT-USDT": {"quantity": 1.0, "entry_price": 1.0}},
+            "signals": [],
+            "closed_trades": [],
+            "risk_state": None,
+        }
+        signal = Signal("BTC-USDT", "BUY", 100.0, 55.0, 101.0, 99.0, 0.2, 2.0, "test")
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                isolated_ledger_path = Path(directory) / "isolated" / "paper_ledger.json"
+                with (
+                    patch("agent.get_spot_market_snapshot", return_value=(
+                        [{"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}],
+                        {},
+                    )),
+                    patch("agent.load_ledger", return_value=ledger),
+                    patch("agent.fetch_candles", return_value=[
+                        ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
+                    ]),
+                    patch("agent.analyze", return_value=signal),
+                    patch("agent.is_fresh_closed_candle", return_value=True),
+                    patch("agent.is_new_closed_candle", return_value=True),
+                    patch("agent.time.sleep"),
+                    patch("agent.send_telegram"),
+                    patch.dict(os.environ, {
+                        "PAPER_ALLOW_BUYS": "true",
+                        "PAPER_LEDGER_PATH": str(isolated_ledger_path),
+                    }),
+                ):
+                    self.assertEqual(run_once(), 0)
+                self.assertNotIn("BTC-USDT", ledger["positions"])
+                self.assertFalse(ledger["risk_state"]["entries_allowed"])
+                self.assertEqual(ledger["risk_state"]["halt_reason"], "MISSING_POSITION_MARK")
+                self.assertEqual(ledger["risk_state"]["missing_marks"], ["CT-USDT"])
+                self.assertTrue(isolated_ledger_path.exists())
+                self.assertEqual(json.loads(isolated_ledger_path.read_text(encoding="utf-8")), ledger)
+            finally:
+                os.chdir(previous_directory)
+
+    def test_run_once_fails_closed_when_public_universe_is_empty(self):
+        from agent import run_once
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                with patch("agent.get_spot_market_snapshot", return_value=([], {})):
+                    self.assertEqual(run_once(), 2)
+                self.assertFalse(Path("data/paper_ledger.json").exists())
+            finally:
+                os.chdir(previous_directory)
+
     def test_scan_does_not_count_market_with_unusable_candle_history(self):
         from agent import run_once
         with TemporaryDirectory() as directory:
             previous_directory = os.getcwd()
             try:
                 os.chdir(directory)
-                with patch("agent.get_spot_universe", return_value=[
-                    {"instId": "BTC-USDT", "last": 60000.0, "quote_volume": 5000000.0}
-                ]), patch("agent.fetch_candles", return_value=[]), patch("agent.time.sleep"), patch("agent.send_telegram"):
+                with patch("agent.get_spot_market_snapshot", return_value=(
+                    [{"instId": "BTC-USDT", "last": 60000.0, "quote_volume": 5000000.0}],
+                    {"BTC-USDT": {"instId": "BTC-USDT", "last": "60000"}},
+                )), patch("agent.fetch_candles", return_value=[]), patch("agent.time.sleep"), patch("agent.send_telegram"):
                     self.assertEqual(run_once(), 0)
                 ledger = json.loads(Path("data/paper_ledger.json").read_text(encoding="utf-8"))
                 self.assertEqual(ledger.get("paper_sessions", []), [])
+            finally:
+                os.chdir(previous_directory)
+
+    def test_run_once_persists_risk_and_scan_observation_metadata(self):
+        from agent import Signal, run_once
+
+        signal = Signal("BTC-USDT", "NO_TRADE", 100.0, 50.0, 101.0, 99.0, 0.0, 2.0, "test")
+        with TemporaryDirectory() as directory:
+            previous_directory = os.getcwd()
+            try:
+                os.chdir(directory)
+                with (
+                    patch("agent.get_spot_market_snapshot", return_value=(
+                        [{"instId": "BTC-USDT", "last": 100.0, "quote_volume": 5000000.0}],
+                        {"BTC-USDT": {"instId": "BTC-USDT", "last": "100"}},
+                    )),
+                    patch("agent.fetch_candles", return_value=[
+                        ["1796571000000", "100", "101", "99", "100", "1", "1", "1", "1"]
+                    ]),
+                    patch("agent.analyze", return_value=signal),
+                    patch("agent.is_fresh_closed_candle", return_value=True),
+                    patch("agent.is_new_closed_candle", return_value=True),
+                    patch("agent.time.sleep"),
+                    patch("agent.send_telegram"),
+                    patch.dict(os.environ, {
+                        "PAPER_ALLOW_BUYS": "false",
+                        "PAPER_LEDGER_PATH": "data/paper_ledger.json",
+                        "BATCH_SIZE": "5",
+                    }),
+                ):
+                    self.assertEqual(run_once(), 0)
+                ledger = json.loads(Path("data/paper_ledger.json").read_text(encoding="utf-8"))
+                self.assertIsInstance(ledger.get("risk_state"), dict)
+                self.assertTrue(ledger["risk_state"].get("last_marked_at"))
+                scan = ledger.get("last_scan", {})
+                self.assertEqual(scan.get("universe_size"), 1)
+                self.assertEqual(scan.get("completed_markets"), 1)
+                self.assertEqual(scan.get("failed_markets"), 0)
+                self.assertEqual(scan.get("signals_recorded"), 1)
             finally:
                 os.chdir(previous_directory)
 
@@ -289,6 +410,18 @@ class IndicatorTests(unittest.TestCase):
         item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"1","instId":"BTC-USDT"}
         ticker = {"last":"60000","volCcy24h":"5000000"}
         self.assertTrue(is_eligible_crypto_spot(item,ticker,1000000))
+
+    def test_universe_rejects_boolean_market_price_and_volume(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"1","instId":"BTC-USDT"}
+        valid_volume = {"volCcy24h":"5000000"}
+        for bad_price in (True, False):
+            with self.subTest(last=bad_price):
+                self.assertFalse(is_eligible_crypto_spot(item, {**valid_volume, "last": bad_price}, 1000000))
+        valid_price = {"last":"60000"}
+        for bad_volume in (True, False):
+            with self.subTest(volume=bad_volume):
+                self.assertFalse(is_eligible_crypto_spot(item, {**valid_price, "volCcy24h": bad_volume}, 1000000))
 
     def test_universe_rejects_unknown_category(self):
         from agent import is_eligible_crypto_spot

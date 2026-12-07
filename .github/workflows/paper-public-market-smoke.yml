@@ -1,0 +1,95 @@
+name: Paper public-market smoke test
+
+on:
+  push:
+    branches:
+      - "fix/paper-risk-missing-mark-logging-20261206"
+    paths:
+      - "agent.py"
+      - "paper_risk.py"
+      - "paper_sessions.py"
+      - ".github/workflows/paper-public-market-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: okx-paper-public-market-smoke
+  cancel-in-progress: false
+
+jobs:
+  public-market-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      BATCH_SIZE: "5"
+      MIN_QUOTE_VOLUME_USDT: "1000000"
+      PAPER_ALLOW_BUYS: "false"
+      PAPER_LEDGER_PATH: "/tmp/okx-paper-smoke-ledger.json"
+      PAPER_INITIAL_USDT: "729"
+      PAPER_MAX_DAILY_LOSS_PCT: "2"
+      PAPER_MAX_DRAWDOWN_PCT: "10"
+    steps:
+      - name: Checkout isolated fix branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Seed disposable legacy Paper positions
+        run: |
+          python - <<'PY'
+          import json, os
+          ledger = {
+              "cash_usdt": 729.0,
+              "initial_balance_usdt": 1000.0,
+              "positions": {
+                  "CT-USDT": {"quantity": 100.0, "entry_price": 0.03, "entry_fee": 0.003},
+                  "CP-USDT": {"quantity": 100.0, "entry_price": 0.02, "entry_fee": 0.002},
+                  "FOGO-USDT": {"quantity": 100.0, "entry_price": 0.01, "entry_fee": 0.001}
+              },
+              "signals": [],
+              "closed_trades": []
+          }
+          with open(os.environ["PAPER_LEDGER_PATH"], "w", encoding="utf-8") as f:
+              json.dump(ledger, f)
+          PY
+      - name: Compile scanner
+        run: python -m compileall -q agent.py paper_risk.py paper_sessions.py
+      - name: Run bounded public OKX market scan
+        run: python agent.py --once
+      - name: Verify disposable ledger and fail-closed BUY gate
+        run: |
+          python - <<'PY'
+          import json, os
+          path = os.environ["PAPER_LEDGER_PATH"]
+          with open(path, encoding="utf-8") as f:
+              ledger = json.load(f)
+          state = ledger.get("risk_state")
+          assert isinstance(state, dict), "risk_state was not persisted"
+          assert isinstance(state.get("last_marked_at"), str) and state["last_marked_at"], "risk evaluation did not record a mark timestamp"
+          scan = ledger.get("last_scan")
+          assert isinstance(scan, dict), "scan observation metadata was not persisted"
+          assert scan.get("universe_size", 0) > 0, "no eligible market universe was observed"
+          assert scan.get("completed_markets", 0) > 0, "no completed market was processed"
+          assert scan.get("failed_markets") == 0, "bounded smoke scan had failed markets"
+          assert os.environ["PAPER_ALLOW_BUYS"] == "false"
+          assert len(ledger.get("signals", [])) <= 5, "bounded scan exceeded five symbols"
+          assert ledger.get("paper_sessions", []) == [], "partial 5/75 market scan must not count as a full paper session"
+          assert set(ledger.get("positions", {})).issubset({"CT-USDT", "CP-USDT", "FOGO-USDT"})
+          print(json.dumps({
+              "positions_preserved_or_closed_by_paper_exit_signal": sorted(ledger.get("positions", {})),
+              "risk_entries_allowed": state.get("entries_allowed", False),
+              "risk_halt_reason": state.get("halt_reason"),
+              "missing_marks": state.get("missing_marks", []),
+              "equity_available": "last_equity" in state,
+              "signals_recorded": len(ledger.get("signals", [])),
+              "paper_buy_enabled": False
+          }, indent=2))
+          if state.get("missing_marks"):
+              assert state.get("entries_allowed") is False
+              assert state.get("halt_reason") == "MISSING_POSITION_MARK"
+          PY
