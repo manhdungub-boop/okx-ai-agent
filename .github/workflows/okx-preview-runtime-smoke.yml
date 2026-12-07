@@ -14,13 +14,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify public root remains closed
+      - name: Verify Preview root serves the authentication status UI
         shell: bash
         run: |
           set -euo pipefail
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
-          test "$status" = "404" || { echo "PREVIEW_ROOT_EXPECTED_404_GOT_$status"; exit 1; }
-          echo "PREVIEW_ROOT_CLOSED"
+          body="$(mktemp)"
+          status="$(curl --silent --show-error --output "$body" --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
+          test "$status" = "200" || { echo "PREVIEW_ROOT_EXPECTED_200_GOT_$status"; exit 1; }
+          grep -q 'id="auth-status"' "$body" || { echo "PREVIEW_AUTH_STATUS_UI_MISSING"; exit 1; }
+          grep -q 'fetch("/auth/session")' "$body" || { echo "PREVIEW_SESSION_CHECK_MISSING"; exit 1; }
+          rm -f "$body"
+          echo "PREVIEW_AUTH_STATUS_UI_AVAILABLE"
 
       - name: Verify Google OAuth start returns a valid PKCE authorization redirect
         shell: bash
