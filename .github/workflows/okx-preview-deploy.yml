@@ -58,10 +58,10 @@ jobs:
       - name: Assert exact isolated Preview account and inert execution flags
         shell: bash
         env:
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
           set -euo pipefail
-          test "$CLOUDFLARE_ACCOUNT_ID" = "92cf091bbac8b4879ec65feb30b4715b"
+          test "$CLOUDFLARE_ACCOUNT_ID" = "859ef7c124fc1dd9bdd0e38d70ee10c9"
           node --input-type=module -e '
             import fs from "node:fs";
             const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
@@ -95,7 +95,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
         run: |
           set +x
@@ -104,7 +104,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
           OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
           WRANGLER_SEND_METRICS: "false"
@@ -117,7 +117,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
           OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
           OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
@@ -142,6 +142,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://okx-ai-agent-preview.manhdungub.workers.dev/)"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
           test "$status" = "404" || { echo "PREVIEW_ROOT_EXPECTED_404_GOT_$status"; exit 1; }
           echo "PREVIEW_ROOT_CLOSED_AS_EXPECTED"
