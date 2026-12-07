@@ -130,8 +130,10 @@ test("Worker serves a minimal Preview landing page while execution APIs remain c
   });
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type"), /text\/html/);
-  assert.match(await response.clone().text(), /href="\\/auth\\/google\\/start"/);
-  assert.match(await response.clone().text(), /auth\\/session/);
+  const html = await response.clone().text();
+  assert.ok(html.includes('href="/auth/google/start"'));
+  assert.ok(html.includes('fetch("/auth/session"'));
+  assert.ok(html.includes('id="auth-status"'));
   const sessionStatus = await worker.fetch(new Request("https://preview.invalid/auth/session"), { OKX_DEMO_EXECUTION_ENABLED: "false" });
   assert.notEqual(sessionStatus.status, 404);
   const execution = await worker.fetch(
