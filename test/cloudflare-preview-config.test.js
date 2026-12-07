@@ -6,7 +6,7 @@ const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.met
 
 test("Cloudflare config targets the isolated Demo Preview entry point behind Access", () => {
   assert.equal(config.name, "okx-ai-agent-preview");
-  assert.equal(config.account_id, "859ef7c124fc1dd9bdd0e38d70ee10c9");
+  assert.equal(config.account_id, "92cf091bbac8b4879ec65feb30b4715b");
   assert.equal(config.main, "src/okx-demo-worker-cloudflare.js");
   assert.equal(config.workers_dev, true);
   assert.equal(config.preview_urls, false);
