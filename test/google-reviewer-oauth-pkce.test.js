@@ -170,6 +170,9 @@ test("Google token exchange keeps public errors generic while attaching safe net
     ...base, fetchImpl: async () => { throw new TypeError("network failure containing secret"); }
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "network_type_error");
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => { throw new TypeError("fetch failed"); }
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "network_fetch_failed");
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, fetchImpl: async () => new Response(JSON.stringify({ error: "invalid_client" }), {
       status: 401, headers: { "content-type": "application/json" }
     })
