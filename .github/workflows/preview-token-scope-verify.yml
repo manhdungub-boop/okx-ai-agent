@@ -1,12 +1,7 @@
 name: "Verify isolated Preview deploy token (read only)"
 
 on:
-  push:
-    branches:
-      - fix/isolated-google-sub-diagnostic-20261207
-  pull_request:
-    branches:
-      - fix/preview-oauth-scope-account-20261205
+  workflow_dispatch:
 
 permissions:
   contents: read
