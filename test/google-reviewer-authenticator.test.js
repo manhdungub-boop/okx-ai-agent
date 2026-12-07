@@ -146,6 +146,11 @@ test("fails closed when Google's pinned JWKS endpoint is unavailable or malforme
   fetchImpl:async()=>response({keys:[]},503),cryptoProvider,clock:()=>now
  });
  await assert.rejects(()=>unavailable(request(jwt)),/GOOGLE_JWKS_UNAVAILABLE/);
+ const networkUnavailable=createGoogleReviewerAuthenticator({
+  clientId,allowedSubjects:["google-reviewer-subject"],
+  fetchImpl:async()=>{ throw new TypeError("private transport detail"); },cryptoProvider,clock:()=>now
+ });
+ await assert.rejects(()=>networkUnavailable(request(jwt)),/GOOGLE_JWKS_UNAVAILABLE/);
  const malformed=createGoogleReviewerAuthenticator({
   clientId,allowedSubjects:["google-reviewer-subject"],
   fetchImpl:async()=>new Response("not-json",{status:200,headers:{"content-type":"text/plain"}}),
