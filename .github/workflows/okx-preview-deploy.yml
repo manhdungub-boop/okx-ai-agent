@@ -142,6 +142,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
-          test "$status" = "404" || { echo "PREVIEW_ROOT_EXPECTED_404_GOT_$status"; exit 1; }
-          echo "PREVIEW_ROOT_CLOSED_AS_EXPECTED"
+          body="$(curl --silent --show-error --fail https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
+          grep -q 'href="/auth/google/start"' <<< "$body" || { echo "PREVIEW_ROOT_LOGIN_LINK_MISSING"; exit 1; }
+          echo "PREVIEW_ROOT_LANDING_PAGE_OK"
