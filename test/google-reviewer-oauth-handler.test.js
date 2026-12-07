@@ -498,8 +498,9 @@ test("Google JWKS diagnostic classifies transport causes without exposing raw er
   } });
   const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.23" } }));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { reachable: false, code: "network_error", reason: "connection_error" });
-  assert.equal((await response.clone().text()).includes("must not leak"), false);
+  const result = await response.json();
+  assert.deepEqual(result, { reachable: false, code: "network_error", reason: "connection_error" });
+  assert.equal(JSON.stringify(result).includes("must not leak"), false);
 });
 
 test("Google connectivity diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
