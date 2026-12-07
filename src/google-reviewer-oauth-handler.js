@@ -282,7 +282,12 @@ export function createGoogleReviewerOAuthHandler({
         CSRF_COOKIE + "=" + csrfToken + "; Path=/; Max-Age=43200; Secure; SameSite=Strict",
         clearCookie(transactionCookieName, "Lax")
       ]);
-    } catch {
+    } catch (error) {
+      const safeGoogleError = typeof error?.message === "string" &&
+        error.message.match(/^GOOGLE_TOKEN_EXCHANGE_(INVALID_GRANT|INVALID_CLIENT|UNAUTHORIZED_CLIENT|REDIRECT_URI_MISMATCH|ACCESS_DENIED|INVALID_REQUEST|UNSUPPORTED_GRANT_TYPE)$/);
+      if (diagnosticFlow && safeGoogleError) {
+        failureStage = "google_token_exchange:" + safeGoogleError[1].toLowerCase();
+      }
       const cookies = [clearCookie(transactionCookieName, "Lax")];
       if (diagnosticFlow) {
         const headers = new Headers({
