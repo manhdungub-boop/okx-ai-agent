@@ -31,7 +31,7 @@ jobs:
             import fs from "node:fs";
             const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
             if (config.name !== "okx-ai-agent-preview") throw new Error("PREVIEW_WORKER_NAME_MISMATCH");
-            if (config.account_id !== "92cf091bbac8b4879ec65feb30b4715b") throw new Error("PREVIEW_ACCOUNT_SCOPE_MISMATCH");
+            if (config.account_id !== "859ef7c124fc1dd9bdd0e38d70ee10c9") throw new Error("PREVIEW_ACCOUNT_SCOPE_MISMATCH");
             if (config.vars?.OKX_DEMO_MODE !== "demo") throw new Error("PREVIEW_DEMO_MODE_REQUIRED");
             if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_EXECUTION_MUST_REMAIN_DISABLED");
             if (config.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "false") throw new Error("GOOGLE_SUB_DIAGNOSTIC_MUST_REMAIN_DISABLED");
