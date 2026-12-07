@@ -30,6 +30,7 @@ async function token(pair,claims={},header={}){
  const h=b64url(JSON.stringify({alg:"RS256",kid:"google-preview-key",typ:"JWT",...header}));
  const p=b64url(JSON.stringify({
   iss:GOOGLE_OIDC_ISSUER,aud:clientId,sub:"google-reviewer-subject",
+  email:"owner@example.com",email_verified:true,
   iat:Math.floor(now/1000)-1,exp:Math.floor(now/1000)+300,
   roles:["attacker"],...claims
  }));
@@ -81,6 +82,25 @@ test("verifies a Google OIDC token and derives reviewer role from server-side su
 test("rejects unlisted subjects even when the token claims reviewer role",async()=>{
  const {pair,auth}=await fixture();
  assert.equal(await auth(request(await token(pair,{sub:"attacker-subject",roles:["reviewer"]}))),null);
+});
+
+test("reveals an unlisted subject only for the exact verified diagnostic email without reviewer role",async()=>{
+ const {pair,auth}=await fixture();
+ const jwt=await token(pair,{sub:"new-google-subject-456",email:"owner@example.com",email_verified:true,roles:["reviewer"]});
+ assert.deepEqual(await auth(request(jwt),{diagnosticEmail:"owner@example.com"}),{
+  subject:"new-google-subject-456",roles:[],diagnostic:true
+ });
+ assert.equal(await auth(request(jwt)),null);
+ assert.equal(await auth(request(jwt),{diagnosticEmail:"other@example.com"}),null);
+ const unverified=await token(pair,{sub:"new-google-subject-456",email:"owner@example.com",email_verified:false});
+ assert.equal(await auth(request(unverified),{diagnosticEmail:"owner@example.com"}),null);
+ const missingEmail=await token(pair,{sub:"new-google-subject-456",email:""});
+ assert.equal(await auth(request(missingEmail),{diagnosticEmail:"owner@example.com"}),null);
+ assert.equal(await auth(request(jwt),{diagnosticEmail:"not-an-email"}),null);
+ const wrongAudience=await token(pair,{sub:"new-google-subject-456",email:"owner@example.com",aud:"another-client"});
+ assert.equal(await auth(request(wrongAudience),{diagnosticEmail:"owner@example.com"}),null);
+ const wrongNonce=await token(pair,{sub:"new-google-subject-456",email:"owner@example.com",nonce:"other-nonce"});
+ assert.equal(await auth(request(wrongNonce),{diagnosticEmail:"owner@example.com",expectedNonce:"expected-diagnostic-nonce"}),null);
 });
 
 test("rejects wrong issuer, audience, expired and future-issued Google tokens",async()=>{
