@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.manhdungub.workers.dev/)"
           test "$status" = "404" || { echo "PREVIEW_ROOT_EXPECTED_404_GOT_$status"; exit 1; }
           echo "PREVIEW_ROOT_CLOSED"
 
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           headers="$(mktemp)"
-          status="$(curl --silent --show-error --dump-header "$headers" --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/start)"
+          status="$(curl --silent --show-error --dump-header "$headers" --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.manhdungub.workers.dev/auth/google/start)"
           test "$status" = "302" || { echo "OAUTH_START_EXPECTED_302_GOT_$status"; exit 1; }
           OAUTH_HEADERS_FILE="$headers" node --input-type=module <<'NODE'
           import fs from "node:fs";
@@ -37,7 +37,7 @@ jobs:
           const target = new URL(match[1].trim());
           const params = target.searchParams;
           if (target.origin !== "https://accounts.google.com" || target.pathname !== "/o/oauth2/v2/auth") throw new Error("OAUTH_GOOGLE_AUTHORITY_INVALID");
-          if (!params.get("client_id") || params.get("redirect_uri") !== "https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/callback") throw new Error("OAUTH_REDIRECT_URI_MISMATCH");
+          if (!params.get("client_id") || params.get("redirect_uri") !== "https://okx-ai-agent-preview.manhdungub.workers.dev/auth/google/callback") throw new Error("OAUTH_REDIRECT_URI_MISMATCH");
           if (params.get("response_type") !== "code" || params.get("code_challenge_method") !== "S256" || !params.get("code_challenge")) throw new Error("OAUTH_PKCE_CONFIGURATION_INVALID");
           if (!/^[A-Za-z0-9_-]{43}$/.test(params.get("state") || "") || !params.get("nonce")) throw new Error("OAUTH_STATE_OR_NONCE_INVALID");
           if (!params.get("scope")?.split(" ").includes("openid") || !params.get("scope")?.split(" ").includes("email")) throw new Error("OAUTH_SCOPE_INVALID");
@@ -49,8 +49,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          diagnostic="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/sub-diagnostic/start)"
+          diagnostic="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.manhdungub.workers.dev/auth/google/sub-diagnostic/start)"
           test "$diagnostic" = "404" || { echo "SUB_DIAGNOSTIC_EXPECTED_404_GOT_$diagnostic"; exit 1; }
-          execution="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/execute)"
+          execution="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.manhdungub.workers.dev/api/execute)"
           test "$execution" = "404" || { echo "EXECUTION_ROUTE_EXPECTED_404_GOT_$execution"; exit 1; }
           echo "DIAGNOSTIC_AND_EXECUTION_CLOSED"
