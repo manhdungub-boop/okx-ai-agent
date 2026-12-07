@@ -43,12 +43,18 @@ jobs:
           OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
           OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
           OKX_PREVIEW_GOOGLE_REVIEWER_SUB: ${{ secrets.OKX_PREVIEW_GOOGLE_REVIEWER_SUB }}
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
         run: |
           set +x
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_TOKEN_MISSING"; exit 1; }
           test -n "$OKX_PREVIEW_GOOGLE_CLIENT_ID" || { echo "PREVIEW_GOOGLE_CLIENT_ID_MISSING"; exit 1; }
           test -n "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" || { echo "PREVIEW_GOOGLE_CLIENT_SECRET_MISSING"; exit 1; }
           test -n "$OKX_PREVIEW_GOOGLE_REVIEWER_SUB" || { echo "PREVIEW_REVIEWER_SUBJECT_SECRET_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_API_KEY" || { echo "OKX_DEMO_API_KEY_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_SECRET_KEY" || { echo "OKX_DEMO_SECRET_KEY_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_PASSPHRASE" || { echo "OKX_DEMO_PASSPHRASE_MISSING"; exit 1; }
       - name: Assert exact isolated Preview account and inert execution flags
         shell: bash
         env:
@@ -107,6 +113,31 @@ jobs:
           set -euo pipefail
           printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID --config wrangler.isolated-preview.runtime.jsonc
           printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET --config wrangler.isolated-preview.runtime.jsonc
+      - name: Provision OKX Demo API credentials as isolated Preview Worker secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          printf '%s' "$OKX_DEMO_API_KEY" | npx --yes wrangler@4 secret put OKX_DEMO_API_KEY --config wrangler.isolated-preview.runtime.jsonc
+          printf '%s' "$OKX_DEMO_SECRET_KEY" | npx --yes wrangler@4 secret put OKX_DEMO_SECRET_KEY --config wrangler.isolated-preview.runtime.jsonc
+          printf '%s' "$OKX_DEMO_PASSPHRASE" | npx --yes wrangler@4 secret put OKX_DEMO_PASSPHRASE --config wrangler.isolated-preview.runtime.jsonc
+      - name: Reconfirm OKX Demo credentials using read-only API
+        shell: bash
+        env:
+          OKX_DEMO_READONLY_SMOKE: "1"
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+        run: |
+          set +x
+          node scripts/okx-demo-readonly-smoke.mjs
       - name: Verify deployed Worker endpoint without exposing credentials
         shell: bash
         run: |
