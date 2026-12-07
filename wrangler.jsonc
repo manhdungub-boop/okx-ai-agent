@@ -53,7 +53,8 @@
       "OKX_DEMO_OAUTH_SCOPE_ID": "okx-demo-preview-oauth-v1",
       "GOOGLE_REVIEWER_SUBJECTS": "cloudflare-access-owner",
       "OKX_DEMO_ACCESS_REVIEWER_SUBJECT": "cloudflare-access-owner",
-      "OKX_DEMO_ACCESS_REVIEWER_EMAIL": "manhdungub@gmail.com"
+      "OKX_DEMO_ACCESS_REVIEWER_EMAIL": "manhdungub@gmail.com",
+      "OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED": "false"
     },
     "durable_objects": {
       "bindings": [
@@ -70,10 +71,5 @@
   },
   "triggers": {
     "crons": []
-  },
-  "preview": {
-    "vars": {
-      "OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED": "false"
-    }
   }
 }
