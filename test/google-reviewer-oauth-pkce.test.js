@@ -56,14 +56,16 @@ test("Google token exchange posts only to the fixed endpoint with PKCE and bound
 });
 
 test("Google token exchange refuses HTTP redirects without following them", async () => {
-  const error = await assert.rejects(() => exchangeGoogleAuthorizationCode({
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
     code: "code", verifier: "v".repeat(43),
     redirectUri: "https://preview.example.test/auth/google/callback",
     clientId: "client", clientSecret: "secret",
     fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://untrusted.example.test/" } })
-  }));
-  assert.equal(error.message, "GOOGLE_TOKEN_EXCHANGE_FAILED");
-  assert.equal(error.diagnosticCode, "http_status_302");
+  }), error => {
+    assert.equal(error.message, "GOOGLE_TOKEN_EXCHANGE_FAILED");
+    assert.equal(error.diagnosticCode, "http_status_302");
+    return true;
+  });
 });
 
 test("Google token exchange rejects non-success status and non-JSON content type", async () => {
