@@ -26,7 +26,7 @@
     "OKX_DEMO_ACCESS_REVIEWER_SUBJECT": "cloudflare-access-owner",
     "OKX_DEMO_ACCESS_REVIEWER_EMAIL": "manhdungub@gmail.com",
     "GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED": "false",
-    "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.workers.dev"
+    "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.manhdungub.workers.dev"
   },
   "triggers": {"crons": []}
 }
