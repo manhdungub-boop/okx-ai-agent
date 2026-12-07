@@ -238,12 +238,25 @@ function safeJwksFetchFailureCode(error) {
       let response;
       try {
         response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
-          method: "GET", redirect: "error", headers: { accept: "application/json" }
+          method: "GET", redirect: "manual", headers: { accept: "application/json" }
         });
       } catch (error) {
         return new Response(JSON.stringify({ reachable: false, code: "network_error", reason: safeJwksFetchFailureCode(error) }), {
           status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" })
         });
+      }
+      if ([301, 302, 303, 307, 308].includes(response?.status)) {
+        let redirectHost = null;
+        let redirectPath = null;
+        try {
+          const target = new URL(response.headers?.get?.("location") || "", GOOGLE_OIDC_JWKS_URI);
+          redirectHost = target.hostname;
+          redirectPath = target.pathname;
+        } catch { /* Report only sanitized redirect metadata. */ }
+        return new Response(JSON.stringify({
+          reachable: false, code: "redirect_observed", status: response.status,
+          redirectHost, redirectPath
+        }), { status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" }) });
       }
       const contentType = response?.headers?.get?.("content-type") || "";
       const metadata = {

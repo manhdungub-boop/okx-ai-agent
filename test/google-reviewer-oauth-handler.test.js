@@ -480,7 +480,21 @@ test("Google JWKS diagnostic probes the fixed trust URL and returns metadata onl
   assert.equal(JSON.stringify(result).includes("private-key-material"), false);
   assert.equal(observed.url, "https://www.googleapis.com/oauth2/v3/certs");
   assert.equal(observed.init.method, "GET");
-  assert.equal(observed.init.redirect, "error");
+  assert.equal(observed.init.redirect, "manual");
+});
+
+test("Google JWKS diagnostic inspects redirects without following or exposing query values", async () => {
+  let observed;
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(null, { status: 302, headers: { location: "https://oauth2.googleapis.com/oauth2/v3/certs?private=value" } });
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.24" } }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, { reachable: false, code: "redirect_observed", status: 302, redirectHost: "oauth2.googleapis.com", redirectPath: "/oauth2/v3/certs" });
+  assert.equal(observed.init.redirect, "manual");
+  assert.equal(JSON.stringify(result).includes("private"), false);
 });
 
 test("Google JWKS diagnostic returns a safe network failure category", async () => {
