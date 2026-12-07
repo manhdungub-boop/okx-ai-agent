@@ -22,8 +22,17 @@ jobs:
           status="$(curl --silent --show-error --output "$body" --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
           test "$status" = "200" || { echo "PREVIEW_ROOT_EXPECTED_200_GOT_$status"; exit 1; }
           grep -q 'id="auth-status"' "$body" || { echo "PREVIEW_AUTH_STATUS_UI_MISSING"; exit 1; }
-          grep -q 'fetch("/auth/session")' "$body" || { echo "PREVIEW_SESSION_CHECK_MISSING"; exit 1; }
           rm -f "$body"
+          session_body="$(mktemp)"
+          session_status="$(curl --silent --show-error --output "$session_body" --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/session)"
+          test "$session_status" = "200" || { echo "SESSION_STATUS_EXPECTED_200_GOT_$session_status"; exit 1; }
+          SESSION_BODY_FILE="$session_body" node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const result = JSON.parse(fs.readFileSync(process.env.SESSION_BODY_FILE, "utf8"));
+          if (result.authenticated !== false) throw new Error("ANONYMOUS_SESSION_SHAPE_INVALID");
+          console.log("PREVIEW_SESSION_ENDPOINT_VALID");
+          NODE
+          rm -f "$session_body"
           echo "PREVIEW_AUTH_STATUS_UI_AVAILABLE"
 
       - name: Verify Google OAuth start returns a valid PKCE authorization redirect
