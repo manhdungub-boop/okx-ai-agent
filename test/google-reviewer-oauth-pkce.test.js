@@ -201,3 +201,12 @@ test("Google token endpoint probe returns only an allowlisted network error cate
   } });
   assert.deepEqual(result, { reachable: false, code: "network_econnreset" });
 });
+
+test("Google token endpoint probe classifies a safe DNS cause without exposing provider error text", async () => {
+  const result = await probeGoogleTokenEndpoint({ fetchImpl: async () => {
+    const error = new TypeError("fetch failed");
+    error.cause = new Error("getaddrinfo ENOTFOUND oauth2.googleapis.com");
+    throw error;
+  } });
+  assert.deepEqual(result, { reachable: false, code: "network_enotfound" });
+});
