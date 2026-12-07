@@ -58,12 +58,14 @@ jobs:
           NODE
           rm -f "$headers"
 
-      - name: Verify diagnostic and execution routes remain disabled
+      - name: Verify diagnostic and all execution routes remain disabled
         shell: bash
         run: |
           set -euo pipefail
           diagnostic="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/sub-diagnostic/start)"
           test "$diagnostic" = "404" || { echo "SUB_DIAGNOSTIC_EXPECTED_404_GOT_$diagnostic"; exit 1; }
-          execution="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/execute)"
-          test "$execution" = "404" || { echo "EXECUTION_ROUTE_EXPECTED_404_GOT_$execution"; exit 1; }
+          execute_route="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/execute)"
+          test "$execute_route" = "404" || { echo "EXECUTION_ROUTE_EXPECTED_404_GOT_$execute_route"; exit 1; }
+          demo_health="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/demo/execution/health)"
+          test "$demo_health" = "404" || { echo "DEMO_EXECUTION_HEALTH_EXPECTED_404_GOT_$demo_health"; exit 1; }
           echo "DIAGNOSTIC_AND_EXECUTION_CLOSED"
