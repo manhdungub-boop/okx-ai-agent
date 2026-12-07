@@ -158,3 +158,22 @@ test("Google token exchange rejects redirects, timeouts and network errors with 
     ...base, fetchImpl: async () => { throw new Error("secret network detail"); }
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED");
 });
+
+test("Google token exchange keeps public errors generic while attaching safe network and provider diagnostics", async () => {
+  const base = {
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret"
+  };
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => { throw new TypeError("network failure containing secret"); }
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "network_error");
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => new Response(JSON.stringify({ error: "invalid_client" }), {
+      status: 401, headers: { "content-type": "application/json" }
+    })
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_INVALID_CLIENT" && error.diagnosticCode === "provider_invalid_client");
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => new Response("denied", { status: 503, headers: { "content-type": "text/plain" } })
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "http_status_503");
+});

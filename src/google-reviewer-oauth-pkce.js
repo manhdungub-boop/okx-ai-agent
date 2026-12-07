@@ -6,6 +6,14 @@ function fail(code) {
   throw new Error(code);
 }
 
+function failWithDiagnostic(code, diagnosticCode) {
+  const error = new Error(code);
+  if (/^(?:network_error|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
+    Object.defineProperty(error, "diagnosticCode", { value: diagnosticCode, enumerable: false });
+  }
+  throw error;
+}
+
 function cancelQuietly(target) {
   try {
     const pending = target?.cancel?.();
@@ -147,14 +155,19 @@ export async function exchangeGoogleAuthorizationCode({
       }, timeoutMs);
     });
     const exchange = (async () => {
-      const response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
-        method: "POST",
-        redirect: "error",
-        cache: "no-store",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body,
-        signal: controller.signal
-      });
+      let response;
+      try {
+        response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+          method: "POST",
+          redirect: "error",
+          cache: "no-store",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body,
+          signal: controller.signal
+        });
+      } catch {
+        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", controller.signal.aborted ? "timeout" : "network_error");
+      }
       if (!response || response.redirected === true ||
           typeof response.headers?.get !== "function") {
         cancelQuietly(response?.body);
@@ -164,7 +177,7 @@ export async function exchangeGoogleAuthorizationCode({
       if (response.status !== 200) {
         if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
           cancelQuietly(response.body);
-          fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+          failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", "http_status_" + response.status);
         }
         const errorText = await readBoundedBody(response, maxResponseBytes, controller.signal);
         let providerError;
@@ -177,18 +190,18 @@ export async function exchangeGoogleAuthorizationCode({
         if (typeof providerError === "string" && allowedErrors.has(providerError)) {
           fail("GOOGLE_TOKEN_EXCHANGE_" + providerError.toUpperCase());
         }
-        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", "http_status_" + response.status);
       }
       if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
         cancelQuietly(response.body);
-        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", "invalid_content_type");
       }
       const text = await readBoundedBody(response, maxResponseBytes, controller.signal);
       let parsed;
-      try { parsed = JSON.parse(text); } catch { fail("GOOGLE_TOKEN_EXCHANGE_FAILED"); }
+      try { parsed = JSON.parse(text); } catch { failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", "invalid_success_response"); }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
           typeof parsed.id_token !== "string" || !parsed.id_token || parsed.id_token.length > 8192) {
-        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", "invalid_success_response");
       }
       return parsed;
     })();
@@ -197,7 +210,13 @@ export async function exchangeGoogleAuthorizationCode({
   } catch (error) {
     if (typeof error?.message === "string" &&
         /^GOOGLE_TOKEN_EXCHANGE_(?:INVALID_GRANT|INVALID_CLIENT|UNAUTHORIZED_CLIENT|REDIRECT_URI_MISMATCH|ACCESS_DENIED|INVALID_REQUEST|UNSUPPORTED_GRANT_TYPE)$/.test(error.message)) {
-      fail(error.message);
+      failWithDiagnostic(error.message, "provider_" + error.message.slice("GOOGLE_TOKEN_EXCHANGE_".length).toLowerCase());
+    }
+    if (error?.message === "timeout") {
+      failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", "timeout");
+    }
+    if (typeof error?.diagnosticCode === "string") {
+      failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", error.diagnosticCode);
     }
     fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
   } finally {

@@ -285,7 +285,12 @@ export function createGoogleReviewerOAuthHandler({
     } catch (error) {
       const safeGoogleError = typeof error?.message === "string" &&
         error.message.match(/^GOOGLE_TOKEN_EXCHANGE_(INVALID_GRANT|INVALID_CLIENT|UNAUTHORIZED_CLIENT|REDIRECT_URI_MISMATCH|ACCESS_DENIED|INVALID_REQUEST|UNSUPPORTED_GRANT_TYPE)$/);
-      if (diagnosticFlow && safeGoogleError) {
+      const safeDiagnosticCode = typeof error?.diagnosticCode === "string" &&
+        /^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_error|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(error.diagnosticCode)
+        ? error.diagnosticCode : null;
+      if (diagnosticFlow && safeDiagnosticCode) {
+        failureStage = "google_token_exchange:" + safeDiagnosticCode;
+      } else if (diagnosticFlow && safeGoogleError) {
         failureStage = "google_token_exchange:" + safeGoogleError[1].toLowerCase();
       }
       const cookies = [clearCookie(transactionCookieName, "Lax")];
