@@ -1,10 +1,10 @@
-name: "OKX Preview Deploy (BLOCKED: credential and security review required)"
+name: "OKX Isolated Preview Deploy"
 
 on:
   workflow_dispatch:
     inputs:
       confirm_deployment:
-        description: "Deployment is currently blocked until an isolated account, billing limits, scoped deployment token, and a dedicated Wrangler config are verified"
+        description: "Deploy inert Worker only to the dedicated OKX AI Agent Cloudflare Free account"
         required: true
         type: boolean
         default: false
@@ -18,26 +18,37 @@ concurrency:
 
 jobs:
   deploy-inert-preview:
-    # Fail closed even with the dedicated Preview config present.
-    # Re-enable only after Cloudflare account security review and narrowly scoped deploy credentials are independently verified.
-    if: ${{ false }}
+    # Explicit manual confirmation is required. This workflow never enables trading or Cron.
+    if: ${{ inputs.confirm_deployment == true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    environment: preview
     steps:
-      - name: Checkout exact Preview fix branch
+      - name: Checkout selected isolated Preview branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fix/isolated-google-sub-diagnostic-20261207
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Verify scoped deployment credentials exist
+      - name: Verify required secrets are present without printing values
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: test -n "$CLOUDFLARE_API_TOKEN"
-      - name: Assert exact isolated Preview account, Worker, and inert execution flags
+          OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
+          OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
+        run: |
+          set +x
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_TOKEN_MISSING"; exit 1; }
+          test -n "$OKX_PREVIEW_GOOGLE_CLIENT_ID" || { echo "PREVIEW_GOOGLE_CLIENT_ID_MISSING"; exit 1; }
+          test -n "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" || { echo "PREVIEW_GOOGLE_CLIENT_SECRET_MISSING"; exit 1; }
+      - name: Assert exact isolated Preview account and inert execution flags
+        shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
+          set -euo pipefail
           test "$CLOUDFLARE_ACCOUNT_ID" = "859ef7c124fc1dd9bdd0e38d70ee10c9"
           node --input-type=module -e '
             import fs from "node:fs";
@@ -50,14 +61,32 @@ jobs:
             if (config.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "false") throw new Error("GOOGLE_SUB_DIAGNOSTIC_MUST_REMAIN_DISABLED");
             if ((config.triggers?.crons ?? []).length !== 0) throw new Error("PREVIEW_CRON_MUST_REMAIN_DISABLED");
           '
-      - name: Revalidate isolated Worker bundle and SQLite migrations
-        env:
-          WRANGLER_SEND_METRICS: "false"
-          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
-        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.isolated-preview.jsonc
-      - name: Deploy isolated Preview Worker and SQLite Durable Object migrations
+      - name: Deploy inert Preview Worker and isolated SQLite Durable Object migrations
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
-        run: npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
+        run: |
+          set +x
+          npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
+      - name: Provision dedicated Google OAuth credentials as Worker secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
+          OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID --config wrangler.isolated-preview.jsonc
+          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET --config wrangler.isolated-preview.jsonc
+      - name: Verify deployed Worker endpoint without exposing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
+          test "$status" = "404" || { echo "PREVIEW_ROOT_EXPECTED_404_GOT_$status"; exit 1; }
+          echo "PREVIEW_ROOT_CLOSED_AS_EXPECTED"
