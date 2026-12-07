@@ -1,6 +1,9 @@
 name: "Verify isolated Preview deploy token (read only)"
 
 on:
+  push:
+    branches:
+      - fix/isolated-google-sub-diagnostic-20261207
   workflow_dispatch:
 
 permissions:
