@@ -1,4 +1,4 @@
-name: "OKX Preview Deploy (BLOCKED: account isolation required)"
+name: "OKX Preview Deploy (BLOCKED: credential and security review required)"
 
 on:
   workflow_dispatch:
@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   deploy-inert-preview:
-    # Fail closed: wrangler.jsonc still targets the Primary account, not the isolated Preview account.
-    # Re-enable only after a dedicated isolated config, account security review, and scoped credentials are verified.
+    # Fail closed even with the dedicated Preview config present.
+    # Re-enable only after Cloudflare account security review and narrowly scoped deploy credentials are independently verified.
     if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -36,23 +36,28 @@ jobs:
         run: test -n "$CLOUDFLARE_API_TOKEN"
       - name: Assert exact isolated Preview account, Worker, and inert execution flags
         env:
-          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
         run: |
-          test "$CLOUDFLARE_ACCOUNT_ID" = "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          test "$CLOUDFLARE_ACCOUNT_ID" = "92cf091bbac8b4879ec65feb30b4715b"
           node --input-type=module -e '
             import fs from "node:fs";
             const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
+            if (config.name !== "okx-ai-agent-preview") throw new Error("PREVIEW_WORKER_NAME_MISMATCH");
             if (config.account_id !== process.env.CLOUDFLARE_ACCOUNT_ID) throw new Error("PREVIEW_ACCOUNT_SCOPE_MISMATCH");
+            if (config.workers_dev !== true || config.preview_urls !== false) throw new Error("PREVIEW_HOSTING_SCOPE_MISMATCH");
+            if (config.vars?.OKX_DEMO_MODE !== "demo") throw new Error("PREVIEW_DEMO_MODE_REQUIRED");
             if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_EXECUTION_MUST_REMAIN_DISABLED");
+            if (config.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "false") throw new Error("GOOGLE_SUB_DIAGNOSTIC_MUST_REMAIN_DISABLED");
+            if ((config.triggers?.crons ?? []).length !== 0) throw new Error("PREVIEW_CRON_MUST_REMAIN_DISABLED");
           '
       - name: Revalidate isolated Worker bundle and SQLite migrations
         env:
           WRANGLER_SEND_METRICS: "false"
-          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
         run: npx --yes wrangler@4 deploy --dry-run --config wrangler.isolated-preview.jsonc
       - name: Deploy isolated Preview Worker and SQLite Durable Object migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          CLOUDFLARE_ACCOUNT_ID: "92cf091bbac8b4879ec65feb30b4715b"
           WRANGLER_SEND_METRICS: "false"
         run: npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
