@@ -2,6 +2,10 @@ import { createOkxDemoWebCryptoSigner } from "./okx-demo-webcrypto-signer.js";
 import { createOkxDemoWorkerAccountClient } from "./okx-demo-worker-account-client.js";
 import { syncOkxDemoReadOnlySnapshots } from "./okx-demo-snapshot-sync.js";
 import { createOkxDemoExecutionRuntime } from "./okx-demo-execution-runtime.js";
+import { createGoogleReviewerSessionAuthenticator } from "./google-reviewer-session-authenticator.js";
+import { createCloudflareAccessReviewerAuthenticator } from "./cloudflare-access-reviewer-authenticator.js";
+import { getOkxDemoExecutionLedgerStub } from "./okx-demo-execution-ledger-binding.js";
+import { createOkxDemoReadOnlyDiagnosticsHandler } from "./okx-demo-readonly-diagnostics.js";
 export { OkxDemoSnapshotLedger } from "./okx-demo-durable-object-ledger.js";
 
 const MIN_INTERVAL_MS = 60_000;
@@ -85,7 +89,10 @@ export default {
       (url.pathname === "/auth/google/start" && request.method === "GET") ||
       (url.pathname === "/auth/google/callback" && request.method === "GET") ||
       (url.pathname === "/auth/logout" && request.method === "POST");
-    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true" && !oauthRoute) {
+    const diagnosticsRoute = url.pathname === "/internal/diagnostics/okx-demo";
+    const diagnosticsEnabled = env?.OKX_DEMO_READONLY_DIAGNOSTICS_ENABLED === "true";
+    if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true" && !oauthRoute &&
+        !(diagnosticsRoute && diagnosticsEnabled)) {
       return new Response("Not Found", { status: 404, headers: { "cache-control": "no-store" } });
     }
     try {
@@ -93,6 +100,52 @@ export default {
       if (ctx?.access && typeof ctx.access.getIdentity === "function") {
         try { accessIdentity = await ctx.access.getIdentity(); } catch { accessIdentity = null; }
       }
+
+      if (diagnosticsRoute && diagnosticsEnabled) {
+        if (env?.OKX_DEMO_MODE !== "demo" ||
+            env.OKX_DEMO_EXECUTION_ENABLED === "true" ||
+            env.OKX_DEMO_ORDER_WRITES_ENABLED === "true") {
+          return new Response(JSON.stringify({ error: "DIAGNOSTICS_CONFIGURATION_UNSAFE" }), {
+            status: 503,
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+          });
+        }
+        const ledger = getOkxDemoExecutionLedgerStub(env, env.OKX_DEMO_OAUTH_SCOPE_ID);
+        const authenticateRequest = accessIdentity
+          ? createCloudflareAccessReviewerAuthenticator({
+              executionLedger: ledger,
+              identity: accessIdentity,
+              expectedEmail: env.OKX_DEMO_ACCESS_REVIEWER_EMAIL,
+              cryptoProvider: globalThis.crypto,
+              subject: env.OKX_DEMO_ACCESS_REVIEWER_SUBJECT || "cloudflare-access-owner"
+            })
+          : createGoogleReviewerSessionAuthenticator({
+              executionLedger: ledger,
+              cryptoProvider: globalThis.crypto
+            });
+        const signer = createOkxDemoWebCryptoSigner({
+          mode: "demo",
+          readOnly: true,
+          apiKey: env.OKX_DEMO_API_KEY,
+          secretKey: env.OKX_DEMO_SECRET_KEY,
+          passphrase: env.OKX_DEMO_PASSPHRASE,
+          cryptoProvider: globalThis.crypto
+        });
+        const accountClient = createOkxDemoWorkerAccountClient({
+          mode: "demo",
+          readOnly: true,
+          signer,
+          fetchImpl: globalThis.fetch,
+          timeoutMs: 5000
+        });
+        const handleDiagnostics = createOkxDemoReadOnlyDiagnosticsHandler({
+          enabled: true,
+          authenticateRequest,
+          accountClient
+        });
+        return await handleDiagnostics(request);
+      }
+
       const handle = await createOkxDemoExecutionRuntime({ env, accessIdentity });
       return await handle(request);
     } catch {
