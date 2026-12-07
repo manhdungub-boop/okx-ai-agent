@@ -124,10 +124,26 @@ test("cron does not claim a lease when snapshot storage read fails", async () =>
   assert.deepEqual(ledger.calls, []);
 });
 
-test("Worker exposes no public HTTP API", async () => {
-  const response = await worker.fetch(new Request("https://preview.invalid/"));
+test("Worker serves a minimal Preview landing page while execution APIs remain closed", async () => {
+  const response = await worker.fetch(new Request("https://preview.invalid/"), {
+    OKX_DEMO_EXECUTION_ENABLED: "false"
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/html/);
+  assert.match(await response.text(), /href="\/auth\/google\/start"/);
+  const execution = await worker.fetch(
+    new Request("https://preview.invalid/api/demo/execution/health"),
+    { OKX_DEMO_EXECUTION_ENABLED: "false" }
+  );
+  assert.equal(execution.status, 404);
+  assert.equal(await execution.text(), "Not Found");
+});
+
+test("Worker keeps non-GET root requests closed", async () => {
+  const response = await worker.fetch(new Request("https://preview.invalid/", { method: "POST" }), {
+    OKX_DEMO_EXECUTION_ENABLED: "false"
+  });
   assert.equal(response.status, 404);
-  assert.equal(await response.text(), "Not Found");
 });
 
 test("Worker forwards the opt-in Google JWKS diagnostic route to the OAuth handler", async () => {
@@ -150,16 +166,20 @@ test("Worker admits the opt-in Google sub diagnostic route while execution remai
   assert.deepEqual(await response.json(), { error: "DEMO_EXECUTION_UNAVAILABLE" });
 });
 
-test("Worker keeps execution HTTP closed without the explicit Preview flag",async()=>{
- const response=await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"),{OKX_DEMO_EXECUTION_ENABLED:"false"});
- assert.equal(response.status,404);
- assert.equal(await response.text(),"Not Found");
+test("Worker keeps execution HTTP closed without the explicit Preview flag", async () => {
+  const response = await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"), {
+    OKX_DEMO_EXECUTION_ENABLED: "false"
+  });
+  assert.equal(response.status, 404);
+  assert.equal(await response.text(), "Not Found");
 });
 
-test("Worker returns a generic unavailable response when explicitly enabled but not fully configured",async()=>{
- const response=await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"),{OKX_DEMO_EXECUTION_ENABLED:"true"});
- assert.equal(response.status,503);
- assert.deepEqual(await response.json(),{error:"DEMO_EXECUTION_UNAVAILABLE"});
+test("Worker returns a generic unavailable response when explicitly enabled but not fully configured", async () => {
+  const response = await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"), {
+    OKX_DEMO_EXECUTION_ENABLED: "true"
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "DEMO_EXECUTION_UNAVAILABLE" });
 });
 
 test("Worker module exports the Durable Object class for its dedicated binding", () => {

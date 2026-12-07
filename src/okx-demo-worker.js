@@ -78,10 +78,49 @@ export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
   }
 }
 
-// Keep the JWKS diagnostic route explicitly forwarded only on the isolated Preview worker.
+const PREVIEW_LANDING_PAGE = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>OKX AI Agent — Preview</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101827; color: #e5edf7; }
+    main { width: min(92vw, 36rem); box-sizing: border-box; padding: 2rem; border: 1px solid #34445b; border-radius: 1rem; background: #172438; }
+    h1 { margin-top: 0; font-size: 1.7rem; }
+    p { line-height: 1.6; color: #bdcadd; }
+    a { display: inline-block; margin-top: .75rem; padding: .8rem 1rem; border-radius: .6rem; background: #7dd3fc; color: #082f49; font-weight: 700; text-decoration: none; }
+    small { display: block; margin-top: 1.25rem; color: #93a4bb; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>OKX AI Agent — Preview</h1>
+    <p>Đây là môi trường kiểm thử riêng. Đăng nhập Google để tiếp tục kiểm tra xác thực.</p>
+    <a href="/auth/google/start">Đăng nhập bằng Google</a>
+    <small>Chế độ Demo · Chỉ đọc · Không gửi lệnh giao dịch · Không phải Production</small>
+  </main>
+</body>
+</html>`;
+
+/** Isolated Preview Worker: root is a static landing page; trading APIs remain fail-closed. */
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/" && request.method === "GET") {
+      return new Response(PREVIEW_LANDING_PAGE, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store, max-age=0",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        }
+      });
+    }
     const oauthRoute =
       (url.pathname === "/auth/google/start" && request.method === "GET") ||
       (url.pathname === "/auth/google/sub-diagnostic/start" && request.method === "GET") ||
