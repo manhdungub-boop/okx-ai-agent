@@ -20,17 +20,20 @@ jobs:
     timeout-minutes: 3
     environment: preview
     steps:
-      - name: Check OAuth and Cloudflare secret availability without exposing values
+      - name: Check Preview credential availability without exposing values
         shell: bash
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set +x
           set -euo pipefail
           missing=0
-          for name in GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET CLOUDFLARE_API_TOKEN; do
+          for name in GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET OKX_DEMO_API_KEY OKX_DEMO_SECRET_KEY OKX_DEMO_PASSPHRASE CLOUDFLARE_API_TOKEN; do
             if [[ -n "${!name:-}" ]]; then
               echo "${name}: present"
             else
@@ -50,7 +53,8 @@ jobs:
                 const result = data.result;
                 if (data.success !== true || !result || result.usage_model !== "standard" ||
                     !Array.isArray(result.bindings) || result.bindings.length !== 0 ||
-                    !Array.isArray(result.tags) || !result.tags.includes("diagnostic-only")) {
+                    !Array.isArray(result.tags) || !result.tags.includes("diagnostic-only") ||
+                    !result.tags.includes("no-production") || !result.tags.includes("no-trading")) {
                   console.log("Cloudflare diagnostic Worker isolation: NOT VERIFIED");
                   process.exit(1);
                 }
@@ -63,7 +67,7 @@ jobs:
           fi
 
           if [[ "$missing" -ne 0 ]]; then
-            echo "Readiness incomplete. This workflow performs GET only; it does not deploy or submit orders."
+            echo "Readiness incomplete. This workflow performs GET only; it does not deploy, change settings, or submit orders."
             exit 1
           fi
-          echo "OAuth secrets are available and Cloudflare diagnostic isolation is verified."
+          echo "Preview credentials are present and Cloudflare diagnostic isolation is verified."
