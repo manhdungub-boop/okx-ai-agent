@@ -1,6 +1,7 @@
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024;
+// Diagnostic metadata is non-enumerable and never includes provider response bodies or credentials.
 
 function fail(code) {
   throw new Error(code);
