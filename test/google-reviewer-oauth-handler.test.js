@@ -487,7 +487,19 @@ test("Google JWKS diagnostic returns a safe network failure category", async () 
   const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => { throw new TypeError("private transport detail"); } });
   const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.22" } }));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { reachable: false, code: "network_error" });
+  assert.deepEqual(await response.json(), { reachable: false, code: "network_error", reason: "type_error" });
+});
+
+test("Google JWKS diagnostic classifies transport causes without exposing raw error details", async () => {
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => {
+    const error = new TypeError("private transport details");
+    error.cause = { code: "ECONNRESET", message: "must not leak" };
+    throw error;
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.23" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: false, code: "network_error", reason: "connection_error" });
+  assert.equal((await response.clone().text()).includes("must not leak"), false);
 });
 
 test("Google connectivity diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
