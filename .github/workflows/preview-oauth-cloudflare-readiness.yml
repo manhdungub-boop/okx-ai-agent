@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - preview/validate-integrated-demo-readonly-v1
+      - preview/fix-cloudflare-account-isolation-20261207
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,7 @@ concurrency:
 
 jobs:
   readiness:
-    if: github.ref == 'refs/heads/preview/validate-integrated-demo-readonly-v1'
+    if: github.ref == 'refs/heads/preview/validate-integrated-demo-readonly-v1' || github.ref == 'refs/heads/preview/fix-cloudflare-account-isolation-20261207'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: preview
@@ -45,23 +46,31 @@ jobs:
           if [[ -n "${CLOUDFLARE_API_TOKEN:-}" ]]; then
             if curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
               --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-              "https://api.cloudflare.com/client/v4/accounts/92cf091bbac8b4879ec65feb30b4715b/workers/scripts/okx-ai-agent-preview-sub-diagnostic/settings" \
-              --output "${RUNNER_TEMP}/cf-diagnostic-settings.json"; then
+              "https://api.cloudflare.com/client/v4/accounts/859ef7c124fc1dd9bdd0e38d70ee10c9/workers/scripts/okx-ai-agent-preview/settings" \
+              --output "${RUNNER_TEMP}/cf-preview-settings.json"; then
               node --input-type=module -e '
                 import fs from "node:fs";
                 const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
                 const result = data.result;
+                const bindings = Array.isArray(result?.bindings) ? result.bindings : [];
+                const secretNames = new Set(bindings.filter(x => x.type === "secret_text").map(x => x.name));
+                const plain = new Map(bindings.filter(x => x.type === "plain_text").map(x => [x.name, x.text]));
+                const durable = new Set(bindings.filter(x => x.type === "durable_object_namespace").map(x => x.name));
+                const requiredSecrets = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "OKX_DEMO_API_KEY", "OKX_DEMO_SECRET_KEY", "OKX_DEMO_PASSPHRASE"];
+                const secretsPresent = requiredSecrets.every(name => secretNames.has(name));
+                const ledgersPresent = durable.has("OKX_DEMO_LEDGER") && durable.has("OKX_DEMO_EXECUTION_LEDGER");
+                const failClosed = plain.get("OKX_DEMO_MODE") === "demo" &&
+                  plain.get("OKX_DEMO_EXECUTION_ENABLED") === "false" &&
+                  plain.get("OKX_DEMO_ORDER_WRITES_ENABLED") === "false";
                 if (data.success !== true || !result || result.usage_model !== "standard" ||
-                    !Array.isArray(result.bindings) || result.bindings.length !== 0 ||
-                    !Array.isArray(result.tags) || !result.tags.includes("diagnostic-only") ||
-                    !result.tags.includes("no-production") || !result.tags.includes("no-trading")) {
-                  console.log("Cloudflare diagnostic Worker isolation: NOT VERIFIED");
+                    !secretsPresent || !ledgersPresent || !failClosed) {
+                  console.log("Isolated Preview Worker readiness: NOT VERIFIED");
                   process.exit(1);
                 }
-                console.log("Cloudflare diagnostic Worker isolation: VERIFIED");
-              ' "${RUNNER_TEMP}/cf-diagnostic-settings.json" || missing=1
+                console.log("Isolated Preview Worker readiness and Demo fail-closed flags: VERIFIED");
+              ' "${RUNNER_TEMP}/cf-preview-settings.json" || missing=1
             else
-              echo "Cloudflare diagnostic Worker settings GET: DENIED"
+              echo "Cloudflare Preview Worker settings GET: DENIED"
               missing=1
             fi
           fi
@@ -70,4 +79,4 @@ jobs:
             echo "Readiness incomplete. This workflow performs GET only; it does not deploy, change settings, or submit orders."
             exit 1
           fi
-          echo "Preview credentials are present and Cloudflare diagnostic isolation is verified."
+          echo "Preview credentials are present and isolated Preview Worker readiness is verified."
