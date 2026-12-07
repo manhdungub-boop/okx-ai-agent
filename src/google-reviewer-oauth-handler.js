@@ -208,8 +208,9 @@ export function createGoogleReviewerOAuthHandler({
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
-      const bucket = await admissionBucket(request, cryptoProvider, clientSecret);
-      if (!bucket) return json(503, "OAUTH_UNAVAILABLE");
+      const sourceBucket = await admissionBucket(request, cryptoProvider, clientSecret);
+      if (!sourceBucket) return json(503, "OAUTH_UNAVAILABLE");
+      const bucket = await hashHex(cryptoProvider, "okx-google-connectivity-probe", sourceBucket);
       const admission = await executionLedger.admitOAuthStart({ now, bucket });
       if (!admission?.allowed) return json(429, "OAUTH_RATE_LIMITED", { "retry-after": String(Math.max(1, Math.ceil(((admission.retryAt || now + 60000) - now) / 1000))) });
       const result = await probeGoogleTokenEndpoint({ fetchImpl, timeoutMs: 5000 });
