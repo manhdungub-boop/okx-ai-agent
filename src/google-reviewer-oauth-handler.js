@@ -245,6 +245,7 @@ function safeJwksFetchFailureCode(error) {
           status: 200, headers: new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8" })
         });
       }
+      // [enable-sub-diagnostic] Preview-only redirect inspection; never follow this hop.
       if ([301, 302, 303, 307, 308].includes(response?.status)) {
         let redirectHost = null;
         let redirectPath = null;
