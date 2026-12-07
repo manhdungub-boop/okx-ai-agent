@@ -313,6 +313,12 @@ export function createGoogleReviewerOAuthHandler({
       } else if (diagnosticFlow && safeGoogleError) {
         failureStage = "google_token_exchange:" + safeGoogleError[1].toLowerCase();
       }
+      const safeVerifierCode = typeof error?.message === "string" &&
+        /^(?:GOOGLE_JWKS_UNAVAILABLE|GOOGLE_JWKS_CONTENT_TYPE_INVALID|GOOGLE_JWKS_SIZE_INVALID|GOOGLE_JWKS_INVALID|INVALID_GOOGLE_OIDC_CLOCK|GOOGLE_REVIEWER_CONFIGURATION_INVALID)$/.test(error.message)
+        ? error.message : null;
+      if (diagnosticFlow && safeVerifierCode) {
+        failureStage = "google_id_token_verification:" + safeVerifierCode.toLowerCase();
+      }
       const cookies = [clearCookie(transactionCookieName, "Lax")];
       if (diagnosticFlow) {
         const headers = new Headers({
