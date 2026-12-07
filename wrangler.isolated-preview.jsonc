@@ -1,4 +1,5 @@
 {
+  // Standard Preview baseline: temporary Google subject diagnostics and all trading writes remain disabled.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "okx-ai-agent-preview",
   "account_id": "859ef7c124fc1dd9bdd0e38d70ee10c9",
