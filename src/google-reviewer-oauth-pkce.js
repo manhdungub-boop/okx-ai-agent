@@ -24,6 +24,13 @@ function safeNetworkDiagnosticCode(error, aborted = false) {
   if (causeMessage.includes("econnreset") || causeMessage.includes("socket hang up") || causeMessage.includes("connection reset")) return "network_econnreset";
   if (/connect(?:ion)? timeout|timed out/.test(causeMessage)) return "network_connect_timeout";
   if (/tls|ssl|certificate/.test(causeMessage)) return "network_tls_protocol_error";
+  const errorMessage = typeof error?.message === "string" ? error.message.toLowerCase() : "";
+  if (errorMessage.includes("fetch failed") || errorMessage.includes("failed to fetch") ||
+      errorMessage.includes("network request failed") || errorMessage.includes("networkerror")) return "network_fetch_failed";
+  if (errorMessage.includes("invalid url") || errorMessage.includes("absolute url")) return "network_invalid_url";
+  if (errorMessage.includes("redirect")) return "network_redirect_policy_error";
+  if (errorMessage.includes("cache")) return "network_cache_policy_error";
+  if (errorMessage.includes("duplex")) return "network_request_init_error";
   if (error?.cause && typeof error.cause === "object") return "network_cause_error";
   if (error?.name === "TypeError") return "network_type_error";
   return "network_error";
@@ -31,7 +38,7 @@ function safeNetworkDiagnosticCode(error, aborted = false) {
 
 function failWithDiagnostic(code, diagnosticCode) {
   const error = new Error(code);
-  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|cause_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
+  if (/^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|cause_error|fetch_failed|invalid_url|redirect_policy_error|cache_policy_error|request_init_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(diagnosticCode)) {
     Object.defineProperty(error, "diagnosticCode", { value: diagnosticCode, enumerable: false });
   }
   throw error;
