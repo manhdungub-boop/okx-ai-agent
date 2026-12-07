@@ -155,10 +155,32 @@ export async function exchangeGoogleAuthorizationCode({
         body,
         signal: controller.signal
       });
-      if (!response || response.status !== 200 || response.redirected === true ||
-          typeof response.headers?.get !== "function" ||
-          !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
+      if (!response || response.redirected === true ||
+          typeof response.headers?.get !== "function") {
         cancelQuietly(response?.body);
+        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+      }
+      const contentType = response.headers.get("content-type") || "";
+      if (response.status !== 200) {
+        if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+          cancelQuietly(response.body);
+          fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+        }
+        const errorText = await readBoundedBody(response, maxResponseBytes, controller.signal);
+        let providerError;
+        try { providerError = JSON.parse(errorText)?.error; } catch {}
+        const allowedErrors = new Set([
+          "invalid_grant", "invalid_client", "unauthorized_client",
+          "redirect_uri_mismatch", "access_denied", "invalid_request",
+          "unsupported_grant_type"
+        ]);
+        if (typeof providerError === "string" && allowedErrors.has(providerError)) {
+          fail("GOOGLE_TOKEN_EXCHANGE_" + providerError.toUpperCase());
+        }
+        fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+      }
+      if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+        cancelQuietly(response.body);
         fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
       }
       const text = await readBoundedBody(response, maxResponseBytes, controller.signal);
@@ -172,7 +194,11 @@ export async function exchangeGoogleAuthorizationCode({
     })();
     const result = await Promise.race([exchange, timeout]);
     return result;
-  } catch {
+  } catch (error) {
+    if (typeof error?.message === "string" &&
+        /^GOOGLE_TOKEN_EXCHANGE_(?:INVALID_GRANT|INVALID_CLIENT|UNAUTHORIZED_CLIENT|REDIRECT_URI_MISMATCH|ACCESS_DENIED|INVALID_REQUEST|UNSUPPORTED_GRANT_TYPE)$/.test(error.message)) {
+      fail(error.message);
+    }
     fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
   } finally {
     if (timer !== undefined) clearTimeout(timer);
