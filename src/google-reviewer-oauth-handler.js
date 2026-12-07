@@ -306,7 +306,7 @@ export function createGoogleReviewerOAuthHandler({
       const safeGoogleError = typeof error?.message === "string" &&
         error.message.match(/^GOOGLE_TOKEN_EXCHANGE_(INVALID_GRANT|INVALID_CLIENT|UNAUTHORIZED_CLIENT|REDIRECT_URI_MISMATCH|ACCESS_DENIED|INVALID_REQUEST|UNSUPPORTED_GRANT_TYPE)$/);
       const safeDiagnosticCode = typeof error?.diagnosticCode === "string" &&
-        /^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|cause_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(error.diagnosticCode)
+        /^(?:provider_(?:invalid_grant|invalid_client|unauthorized_client|redirect_uri_mismatch|access_denied|invalid_request|unsupported_grant_type)|network_(?:error|type_error|cause_error|fetch_failed|invalid_url|redirect_policy_error|cache_policy_error|request_init_error|econnreset|econnrefused|enotfound|eai_again|etimedout|connect_timeout|headers_timeout|socket_error|tls_certificate_error|tls_protocol_error)|timeout|http_status_[1-5][0-9]{2}|invalid_content_type|invalid_success_response|response_read_error)$/.test(error.diagnosticCode)
         ? error.diagnosticCode : null;
       if (diagnosticFlow && safeDiagnosticCode) {
         failureStage = "google_token_exchange:" + safeDiagnosticCode;
