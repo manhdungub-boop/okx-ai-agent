@@ -203,6 +203,7 @@ export function createGoogleReviewerOAuthHandler({
     }
   }
 
+// Preview-only JWKS probe is rate-limited and returns metadata, never key material.
   async function jwksConnectivity(request) {
     if (env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") return json(404, "NOT_FOUND");
     if (!origin || !originAllowed(request, origin) || request.body !== null) return json(403, "OAUTH_ORIGIN_INVALID");
