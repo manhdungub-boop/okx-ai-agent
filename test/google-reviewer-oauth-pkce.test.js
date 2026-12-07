@@ -46,13 +46,24 @@ test("Google token exchange posts only to the fixed endpoint with PKCE and bound
   });
   assert.equal(observed.url, "https://oauth2.googleapis.com/token");
   assert.equal(observed.init.method, "POST");
-  assert.equal(observed.init.redirect, "error");
+  assert.equal(observed.init.redirect, "manual");
   assert.equal(observed.init.headers["content-type"], "application/x-www-form-urlencoded");
   const body = new URLSearchParams(observed.init.body);
   assert.equal(body.get("code"), "authorization-code");
   assert.equal(body.get("code_verifier"), "v".repeat(43));
   assert.equal(body.get("client_secret"), "preview-client-secret");
   assert.equal(result.id_token, "signed-id-token");
+});
+
+test("Google token exchange refuses HTTP redirects without following them", async () => {
+  const error = await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret",
+    fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://untrusted.example.test/" } })
+  }));
+  assert.equal(error.message, "GOOGLE_TOKEN_EXCHANGE_FAILED");
+  assert.equal(error.diagnosticCode, "http_status_302");
 });
 
 test("Google token exchange rejects non-success status and non-JSON content type", async () => {
@@ -148,7 +159,7 @@ test("Google token exchange rejects redirects, timeouts and network errors with 
       throw new TypeError("redirect blocked with secret response");
     }
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED");
-  assert.equal(observedRedirect, "error");
+  assert.equal(observedRedirect, "manual");
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, timeoutMs: 1,
     fetchImpl: async (_url, init) => new Promise((resolve, reject) => {
@@ -193,7 +204,7 @@ test("Google token endpoint probe confirms network reachability using an empty c
   assert.equal(observed.url, "https://oauth2.googleapis.com/token");
   assert.equal(observed.init.method, "POST");
   assert.equal(observed.init.body, "");
-  assert.equal(observed.init.redirect, "error");
+  assert.equal(observed.init.redirect, "manual");
 });
 
 test("Google token endpoint probe returns only an allowlisted network error category", async () => {
