@@ -18,10 +18,10 @@ function safeNetworkDiagnosticCode(error, aborted = false) {
   ]);
   if (typeof rawCode === "string" && codes.has(rawCode)) return codes.get(rawCode);
   const causeMessage = typeof error?.cause?.message === "string" ? error.cause.message.toLowerCase() : "";
-  if (/\\benotfound\\b/.test(causeMessage)) return "network_enotfound";
-  if (/\\beai_again\\b/.test(causeMessage)) return "network_eai_again";
-  if (/\\beconnrefused\\b/.test(causeMessage)) return "network_econnrefused";
-  if (/\\beconnreset\\b|socket hang up|connection reset/.test(causeMessage)) return "network_econnreset";
+  if (causeMessage.includes("enotfound")) return "network_enotfound";
+  if (causeMessage.includes("eai_again")) return "network_eai_again";
+  if (causeMessage.includes("econnrefused")) return "network_econnrefused";
+  if (causeMessage.includes("econnreset") || causeMessage.includes("socket hang up") || causeMessage.includes("connection reset")) return "network_econnreset";
   if (/connect(?:ion)? timeout|timed out/.test(causeMessage)) return "network_connect_timeout";
   if (/tls|ssl|certificate/.test(causeMessage)) return "network_tls_protocol_error";
   if (error?.cause && typeof error.cause === "object") return "network_cause_error";
