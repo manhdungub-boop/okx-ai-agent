@@ -1,4 +1,5 @@
 name: "OKX Preview One-time Google Subject Diagnostic"
+# Temporary diagnostic is isolated; trading and order writes stay disabled.
 
 on:
   push:
