@@ -1,6 +1,7 @@
 import { createPkceTransaction, exchangeGoogleAuthorizationCode } from "./google-reviewer-oauth-pkce.js";
 
 const TX_COOKIE = "__Host-okx_oauth_tx";
+const SUB_DIAGNOSTIC_COOKIE = "__Host-okx_sub_diagnostic_tx";
 const SESSION_COOKIE = "__Host-okx_reviewer_session";
 const CSRF_COOKIE = "__Host-okx_reviewer_csrf";
 const AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -68,11 +69,10 @@ function clearCookie(name, sameSite, httpOnly = true) {
     (sameSite ? "; SameSite=" + sameSite : "");
 }
 
-function json(status, error, extraHeaders = {}) {
-  return new Response(JSON.stringify({ error }), {
-    status,
-    headers: { ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8", ...extraHeaders }
-  });
+function json(status, error, extraHeaders = {}, cookies = []) {
+  const headers = new Headers({ ...RESPONSE_HEADERS, "content-type": "application/json; charset=utf-8", ...extraHeaders });
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return new Response(JSON.stringify({ error }), { status, headers });
 }
 
 function redirect(location, cookies = []) {
@@ -149,7 +149,13 @@ export function createGoogleReviewerOAuthHandler({
 
   const callbackUri = origin ? origin + "/auth/google/callback" : null;
 
-  async function start(request) {
+  async function start(request, { subDiagnostic = false } = {}) {
+    const diagnosticEmail = env?.OKX_DEMO_ACCESS_REVIEWER_EMAIL;
+    const diagnosticEmailValid = typeof diagnosticEmail === "string" && diagnosticEmail.trim() === diagnosticEmail &&
+      diagnosticEmail.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(diagnosticEmail);
+    if (subDiagnostic && (env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true" || !diagnosticEmailValid)) {
+      return json(404, "NOT_FOUND");
+    }
     if (!origin || !validClientId(clientId) ||
         typeof clientSecret !== "string" || !clientSecret || clientSecret.length > 1024) return json(503, "OAUTH_UNAVAILABLE");
     if (!originAllowed(request, origin)) return json(403, "OAUTH_ORIGIN_INVALID");
@@ -186,8 +192,9 @@ export function createGoogleReviewerOAuthHandler({
         code_challenge_method: "S256",
         prompt: "select_account"
       }).toString();
+      const transactionCookieName = subDiagnostic ? SUB_DIAGNOSTIC_COOKIE : TX_COOKIE;
       return redirect(authorizationUrl.toString(), [
-        TX_COOKIE + "=" + transactionCookie + "; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Lax"
+        transactionCookieName + "=" + transactionCookie + "; Path=/; Max-Age=300; Secure; HttpOnly; SameSite=Lax"
       ]);
     } catch {
       return json(503, "OAUTH_UNAVAILABLE");
@@ -208,8 +215,14 @@ export function createGoogleReviewerOAuthHandler({
         !codes[0] || codes[0].length > 4096 || !/^[A-Za-z0-9_-]{43}$/.test(states[0])) {
       return json(400, "OAUTH_CALLBACK_INVALID");
     }
-    const transactionCookie = readCookie(request, TX_COOKIE);
-    if (!transactionCookie) return json(400, "OAUTH_TRANSACTION_REQUIRED");
+    const normalTransactionCookie = readCookie(request, TX_COOKIE);
+    const diagnosticTransactionCookie = readCookie(request, SUB_DIAGNOSTIC_COOKIE);
+    if (Boolean(normalTransactionCookie) === Boolean(diagnosticTransactionCookie)) {
+      return json(400, "OAUTH_TRANSACTION_REQUIRED");
+    }
+    const subDiagnostic = Boolean(diagnosticTransactionCookie);
+    const transactionCookie = subDiagnostic ? diagnosticTransactionCookie : normalTransactionCookie;
+    const transactionCookieName = subDiagnostic ? SUB_DIAGNOSTIC_COOKIE : TX_COOKIE;
     const now = clock();
     if (!Number.isSafeInteger(now) || now <= 0) return json(503, "OAUTH_UNAVAILABLE");
     try {
@@ -220,6 +233,9 @@ export function createGoogleReviewerOAuthHandler({
           typeof transaction.nonce !== "string" || typeof transaction.codeVerifier !== "string") {
         return json(400, "OAUTH_TRANSACTION_INVALID");
       }
+      if (subDiagnostic && env?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "true") {
+        return json(404, "NOT_FOUND", {}, [clearCookie(transactionCookieName, "Lax")]);
+      }
       const tokenResponse = await exchangeGoogleAuthorizationCode({
         code: codes[0], verifier: transaction.codeVerifier, redirectUri: callbackUri,
         clientId, clientSecret, fetchImpl
@@ -227,10 +243,23 @@ export function createGoogleReviewerOAuthHandler({
       const idTokenRequest = new Request("https://internal.invalid/google-reviewer-callback", {
         headers: { authorization: "Bearer " + tokenResponse.id_token }
       });
-      const principal = await authenticateGoogle(idTokenRequest, { expectedNonce: transaction.nonce });
+      const principal = await authenticateGoogle(idTokenRequest, {
+        expectedNonce: transaction.nonce,
+        ...(subDiagnostic ? { diagnosticEmail: env?.OKX_DEMO_ACCESS_REVIEWER_EMAIL } : {})
+      });
+      if (subDiagnostic) {
+        if (!principal || principal.diagnostic !== true || typeof principal.subject !== "string" ||
+            !principal.subject.trim() || !Array.isArray(principal.roles) || principal.roles.length !== 0) {
+          return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED", {}, [clearCookie(transactionCookieName, "Lax")]);
+        }
+        const headers = new Headers(RESPONSE_HEADERS);
+        headers.set("content-type", "application/json; charset=utf-8");
+        headers.append("set-cookie", clearCookie(transactionCookieName, "Lax"));
+        return new Response(JSON.stringify({ sub: principal.subject }), { status: 200, headers });
+      }
       if (!principal || typeof principal.subject !== "string" || !principal.subject.trim() ||
           !Array.isArray(principal.roles) || !principal.roles.includes("reviewer")) {
-        return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
+        return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED", {}, [clearCookie(transactionCookieName, "Lax")]);
       }
       const sessionSecret = randomSecret(cryptoProvider);
       const sessionHash = await hashHex(cryptoProvider, "okx-google-reviewer-session", sessionSecret);
@@ -244,10 +273,10 @@ export function createGoogleReviewerOAuthHandler({
       return redirect(origin + "/", [
         SESSION_COOKIE + "=" + sessionSecret + "; Path=/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax",
         CSRF_COOKIE + "=" + csrfToken + "; Path=/; Max-Age=43200; Secure; SameSite=Strict",
-        clearCookie(TX_COOKIE, "Lax")
+        clearCookie(transactionCookieName, "Lax")
       ]);
     } catch {
-      return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED");
+      return json(401, "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED", {}, [clearCookie(transactionCookieName, "Lax")]);
     }
   }
 
@@ -293,6 +322,9 @@ export function createGoogleReviewerOAuthHandler({
     if (!(request instanceof Request)) return null;
     const url = new URL(request.url);
     if (url.pathname === "/auth/google/start" && request.method === "GET") return start(request);
+    if (url.pathname === "/auth/google/sub-diagnostic/start" && request.method === "GET") {
+      return start(request, { subDiagnostic: true });
+    }
     if (url.pathname === "/auth/google/callback" && request.method === "GET") return callback(request);
     if (url.pathname === "/auth/logout" && request.method === "POST") return logout(request);
     return null;
