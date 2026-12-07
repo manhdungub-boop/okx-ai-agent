@@ -65,9 +65,13 @@ def is_eligible_crypto_spot(item: dict[str, Any], ticker: dict[str, Any], min_vo
     }
     if base in excluded or base.endswith(("3L", "3S", "5L", "5S")):
         return False
+    raw_volume, raw_last = ticker.get("volCcy24h"), ticker.get("last")
+    # bool is a subclass of int in Python; reject it before float() can turn True into 1.0.
+    if isinstance(raw_volume, bool) or isinstance(raw_last, bool):
+        return False
     try:
-        volume, last = float(ticker.get("volCcy24h") or 0), float(ticker.get("last") or 0)
-    except (TypeError, ValueError):
+        volume, last = float(raw_volume or 0), float(raw_last or 0)
+    except (TypeError, ValueError, OverflowError):
         return False
     return last > 0 and volume >= min_volume
 
