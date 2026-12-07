@@ -130,6 +130,17 @@ test("Worker exposes no public HTTP API", async () => {
   assert.equal(await response.text(), "Not Found");
 });
 
+test("Worker forwards the opt-in Google JWKS diagnostic route to the OAuth handler", async () => {
+  const response = await worker.fetch(
+    new Request("https://preview.invalid/auth/google/sub-diagnostic/jwks", {
+      headers: { "cf-connecting-ip": "192.0.2.44" }
+    }),
+    { GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED: "true" }
+  );
+  assert.notEqual(response.status, 404);
+  assert.notEqual(await response.clone().text(), "Not Found");
+});
+
 test("Worker admits the opt-in Google sub diagnostic route while execution remains disabled", async () => {
   const response = await worker.fetch(
     new Request("https://preview.invalid/auth/google/sub-diagnostic/start"),
