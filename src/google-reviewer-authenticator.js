@@ -1,4 +1,5 @@
 // [enable-sub-diagnostic] Preview-only validation marker; no production behavior.
+// isolated Preview validation trigger
 const MAX_TOKEN_CHARS = 16384;
 const MAX_JWKS_BYTES = 65536;
 export const GOOGLE_OIDC_ISSUER = "https://accounts.google.com";
