@@ -295,3 +295,7 @@ Official OKX references: [bills archive pagination](https://www.okx.com/docs-v5/
 - The endpoint exposes only the last three months. This refresh cannot recover data older than the exchange retention window or prove lifetime accounting completeness.
 
 - Refresh completion is now strict: a run is complete only when it reaches the prior high-water `uTime`. If the endpoint returns a short/empty page first, it reports `HISTORY_GAP` and leaves completeness false; if the page budget is reached first, it reports `CONTINUATION_REQUIRED`. Neither case is promoted to a successful refresh.
+
+Preview safety baseline: temporary Google subject diagnostic routes are disabled; OKX Demo execution and order writes remain disabled.
+OAuth-only Preview smoke checks the closed root, Google PKCE start redirect, and that diagnostic/execution routes return 404. It does not complete a user login or submit exchange orders.
+Post-sanitization Preview smoke verifies the closed root, Google OAuth PKCE start redirect, and disabled diagnostic/execution routes. It does not complete user consent or submit exchange orders.

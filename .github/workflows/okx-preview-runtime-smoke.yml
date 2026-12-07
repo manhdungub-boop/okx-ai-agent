@@ -1,0 +1,71 @@
+name: "OKX Preview Runtime Smoke (OAuth only)"
+
+on:
+  push:
+    branches:
+      - fix/isolated-google-sub-diagnostic-20261207
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[preview-smoke]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify Preview root serves the authentication status UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(mktemp)"
+          status="$(curl --silent --show-error --output "$body" --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
+          test "$status" = "200" || { echo "PREVIEW_ROOT_EXPECTED_200_GOT_$status"; exit 1; }
+          grep -q 'id="auth-status"' "$body" || { echo "PREVIEW_AUTH_STATUS_UI_MISSING"; exit 1; }
+          rm -f "$body"
+          session_body="$(mktemp)"
+          session_status="$(curl --silent --show-error --output "$session_body" --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/session)"
+          test "$session_status" = "200" || { echo "SESSION_STATUS_EXPECTED_200_GOT_$session_status"; exit 1; }
+          SESSION_BODY_FILE="$session_body" node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const result = JSON.parse(fs.readFileSync(process.env.SESSION_BODY_FILE, "utf8"));
+          if (result.authenticated !== false) throw new Error("ANONYMOUS_SESSION_SHAPE_INVALID");
+          console.log("PREVIEW_SESSION_ENDPOINT_VALID");
+          NODE
+          rm -f "$session_body"
+          echo "PREVIEW_AUTH_STATUS_UI_AVAILABLE"
+
+      - name: Verify Google OAuth start returns a valid PKCE authorization redirect
+        shell: bash
+        run: |
+          set -euo pipefail
+          headers="$(mktemp)"
+          status="$(curl --silent --show-error --dump-header "$headers" --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/start)"
+          test "$status" = "302" || { echo "OAUTH_START_EXPECTED_302_GOT_$status"; exit 1; }
+          OAUTH_HEADERS_FILE="$headers" node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const raw = fs.readFileSync(process.env.OAUTH_HEADERS_FILE, "utf8");
+          const match = raw.match(/^location:\s*(.+)$/im);
+          if (!match) throw new Error("OAUTH_LOCATION_HEADER_MISSING");
+          const target = new URL(match[1].trim());
+          const params = target.searchParams;
+          if (target.origin !== "https://accounts.google.com" || target.pathname !== "/o/oauth2/v2/auth") throw new Error("OAUTH_GOOGLE_AUTHORITY_INVALID");
+          if (!params.get("client_id") || params.get("redirect_uri") !== "https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/callback") throw new Error("OAUTH_REDIRECT_URI_MISMATCH");
+          if (params.get("response_type") !== "code" || params.get("code_challenge_method") !== "S256" || !params.get("code_challenge")) throw new Error("OAUTH_PKCE_CONFIGURATION_INVALID");
+          if (!/^[A-Za-z0-9_-]{43}$/.test(params.get("state") || "") || !params.get("nonce")) throw new Error("OAUTH_STATE_OR_NONCE_INVALID");
+          if (!params.get("scope")?.split(" ").includes("openid") || !params.get("scope")?.split(" ").includes("email")) throw new Error("OAUTH_SCOPE_INVALID");
+          console.log("OAUTH_START_PKCE_REDIRECT_VALID");
+          NODE
+          rm -f "$headers"
+
+      - name: Verify diagnostic and all execution routes remain disabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          diagnostic="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/auth/google/sub-diagnostic/start)"
+          test "$diagnostic" = "404" || { echo "SUB_DIAGNOSTIC_EXPECTED_404_GOT_$diagnostic"; exit 1; }
+          execute_route="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/execute)"
+          test "$execute_route" = "404" || { echo "EXECUTION_ROUTE_EXPECTED_404_GOT_$execute_route"; exit 1; }
+          demo_health="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 10 https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/api/demo/execution/health)"
+          test "$demo_health" = "404" || { echo "DEMO_EXECUTION_HEALTH_EXPECTED_404_GOT_$demo_health"; exit 1; }
+          echo "DIAGNOSTIC_AND_EXECUTION_CLOSED"

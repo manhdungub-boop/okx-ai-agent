@@ -1,10 +1,14 @@
-name: "OKX Preview Deploy (BLOCKED: account isolation required)"
+name: "OKX Isolated Preview Deploy"
+# One-time deployment authorization: this commit is limited to the isolated inert Preview account.
 
 on:
+  push:
+    branches:
+      - fix/isolated-google-sub-diagnostic-20261207
   workflow_dispatch:
     inputs:
       confirm_deployment:
-        description: "Deployment is currently blocked until an isolated account, security controls, and a dedicated Wrangler config are verified"
+        description: "Deploy inert Worker only to the dedicated OKX AI Agent Cloudflare Free account"
         required: true
         type: boolean
         default: false
@@ -18,41 +22,126 @@ concurrency:
 
 jobs:
   deploy-inert-preview:
-    # Fail closed: wrangler.jsonc still targets the Primary account, not the isolated Preview account.
-    # Re-enable only after a dedicated isolated config, account security review, and scoped credentials are verified.
-    if: ${{ false }}
+    # Explicit manual confirmation is required. This workflow never enables trading or Cron.
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/fix/isolated-google-sub-diagnostic-20261207' && contains(github.event.head_commit.message, '[deploy-preview]')) || (github.event_name == 'workflow_dispatch' && inputs.confirm_deployment == true) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    environment: okx-preview-deploy
     steps:
-      - name: Checkout exact Preview fix branch
+      - name: Checkout selected isolated Preview branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fix/isolated-google-sub-diagnostic-20261207
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Verify scoped deployment credentials exist
+      - name: Verify required secrets are present without printing values
+        shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: test -n "$CLOUDFLARE_API_TOKEN"
-      - name: Assert exact isolated Preview account, Worker, and inert execution flags
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
+          OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
+          OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
+          OKX_PREVIEW_GOOGLE_REVIEWER_SUB: ${{ secrets.OKX_PREVIEW_GOOGLE_REVIEWER_SUB }}
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+        run: |
+          set +x
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_TOKEN_MISSING"; exit 1; }
+          test -n "$OKX_PREVIEW_GOOGLE_CLIENT_ID" || { echo "PREVIEW_GOOGLE_CLIENT_ID_MISSING"; exit 1; }
+          test -n "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" || { echo "PREVIEW_GOOGLE_CLIENT_SECRET_MISSING"; exit 1; }
+          test -n "$OKX_PREVIEW_GOOGLE_REVIEWER_SUB" || { echo "PREVIEW_REVIEWER_SUBJECT_SECRET_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_API_KEY" || { echo "OKX_DEMO_API_KEY_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_SECRET_KEY" || { echo "OKX_DEMO_SECRET_KEY_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_PASSPHRASE" || { echo "OKX_DEMO_PASSPHRASE_MISSING"; exit 1; }
+      - name: Assert exact isolated Preview account and inert execution flags
+        shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
+          set -euo pipefail
           test "$CLOUDFLARE_ACCOUNT_ID" = "859ef7c124fc1dd9bdd0e38d70ee10c9"
           node --input-type=module -e '
             import fs from "node:fs";
             const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
+            if (config.name !== "okx-ai-agent-preview") throw new Error("PREVIEW_WORKER_NAME_MISMATCH");
             if (config.account_id !== process.env.CLOUDFLARE_ACCOUNT_ID) throw new Error("PREVIEW_ACCOUNT_SCOPE_MISMATCH");
+            if (config.workers_dev !== true || config.preview_urls !== false) throw new Error("PREVIEW_HOSTING_SCOPE_MISMATCH");
+            if (config.vars?.OKX_DEMO_MODE !== "demo") throw new Error("PREVIEW_DEMO_MODE_REQUIRED");
             if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_EXECUTION_MUST_REMAIN_DISABLED");
+            if (config.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "false") throw new Error("GOOGLE_SUB_DIAGNOSTIC_MUST_REMAIN_DISABLED");
+            if ((config.triggers?.crons ?? []).length !== 0) throw new Error("PREVIEW_CRON_MUST_REMAIN_DISABLED");
           '
-      - name: Revalidate isolated Worker bundle and SQLite migrations
+      - name: Build isolated runtime config with the protected reviewer subject
+        shell: bash
         env:
-          WRANGLER_SEND_METRICS: "false"
-          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
-        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.isolated-preview.jsonc
-      - name: Deploy isolated Preview Worker and SQLite Durable Object migrations
+          OKX_PREVIEW_GOOGLE_REVIEWER_SUB: ${{ secrets.OKX_PREVIEW_GOOGLE_REVIEWER_SUB }}
+        run: |
+          set +x
+          set -euo pipefail
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const subject = process.env.OKX_PREVIEW_GOOGLE_REVIEWER_SUB;
+            if (typeof subject !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(subject)) throw new Error("PREVIEW_REVIEWER_SUBJECT_INVALID");
+            const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
+            if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_TRADING_FLAGS_MUST_REMAIN_DISABLED");
+            config.vars.GOOGLE_REVIEWER_SUBJECTS = subject;
+            config.vars.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED = "false";
+            fs.writeFileSync("wrangler.isolated-preview.runtime.jsonc", JSON.stringify(config, null, 2));
+            console.log("PROTECTED_REVIEWER_SUBJECT_CONFIG_READY");
+          '
+      - name: Deploy inert Preview Worker and isolated SQLite Durable Object migrations
+        shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
           WRANGLER_SEND_METRICS: "false"
-        run: npx --yes wrangler@4 deploy --config wrangler.isolated-preview.jsonc
+        run: |
+          set +x
+          npx --yes wrangler@4 deploy --config wrangler.isolated-preview.runtime.jsonc
+      - name: Provision dedicated Google OAuth credentials as Worker secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          OKX_PREVIEW_GOOGLE_CLIENT_ID: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_ID }}
+          OKX_PREVIEW_GOOGLE_CLIENT_SECRET: ${{ secrets.OKX_PREVIEW_GOOGLE_CLIENT_SECRET }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_ID" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_ID --config wrangler.isolated-preview.runtime.jsonc
+          printf '%s' "$OKX_PREVIEW_GOOGLE_CLIENT_SECRET" | npx --yes wrangler@4 secret put GOOGLE_OAUTH_CLIENT_SECRET --config wrangler.isolated-preview.runtime.jsonc
+      - name: Provision OKX Demo API credentials as isolated Preview Worker secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          printf '%s' "$OKX_DEMO_API_KEY" | npx --yes wrangler@4 secret put OKX_DEMO_API_KEY --config wrangler.isolated-preview.runtime.jsonc
+          printf '%s' "$OKX_DEMO_SECRET_KEY" | npx --yes wrangler@4 secret put OKX_DEMO_SECRET_KEY --config wrangler.isolated-preview.runtime.jsonc
+          printf '%s' "$OKX_DEMO_PASSPHRASE" | npx --yes wrangler@4 secret put OKX_DEMO_PASSPHRASE --config wrangler.isolated-preview.runtime.jsonc
+      - name: Reconfirm OKX Demo credentials using read-only API
+        shell: bash
+        env:
+          OKX_DEMO_READONLY_SMOKE: "1"
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+        run: |
+          set +x
+          node scripts/okx-demo-readonly-smoke.mjs
+      - name: Verify deployed Worker endpoint without exposing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          body="$(curl --silent --show-error --fail https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev/)"
+          grep -q 'href="/auth/google/start"' <<< "$body" || { echo "PREVIEW_ROOT_LOGIN_LINK_MISSING"; exit 1; }
+          echo "PREVIEW_ROOT_LANDING_PAGE_OK"

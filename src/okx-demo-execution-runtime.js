@@ -75,8 +75,16 @@ export async function createOkxDemoExecutionRuntime({
   env,executionLedger:ledger,authenticateGoogle,
   fetchImpl,cryptoProvider,clock
  });
+ const sessionStatus=async request=>{
+  const reviewer=await authenticate(request);
+  return new Response(JSON.stringify({authenticated:Boolean(reviewer)}),{
+   status:200,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store, max-age=0","pragma":"no-cache","x-content-type-options":"nosniff","vary":"cookie"}
+  });
+ };
  if(!executionEnabled){
   return async request=>{
+   const url=new URL(request.url);
+   if(request.method==="GET"&&url.pathname==="/auth/session")return sessionStatus(request);
    const oauthResponse=await oauthHandler(request);
    return oauthResponse||new Response("Not Found",{status:404,headers:{"cache-control":"no-store"}});
   };
@@ -205,6 +213,8 @@ export async function createOkxDemoExecutionRuntime({
   }
  });
  return async request=>{
+  const url=new URL(request.url);
+  if(request.method==="GET"&&url.pathname==="/auth/session")return sessionStatus(request);
   const oauthResponse=await oauthHandler(request);
   if(oauthResponse)return oauthResponse;
   return executionHandler(request);

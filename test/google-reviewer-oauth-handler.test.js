@@ -69,34 +69,43 @@ function cookieValue(headers, name) {
   return match?.[1] || null;
 }
 
-function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true } = {}) {
+function makeHarness({ clock = () => 1_800_000_000_000, authResult = true, nonceMatches = true,
+  subDiagnosticEnabled = false, diagnosticEmail = "owner@example.com", authError = null, fetchImpl: fetchOverride = null } = {}) {
   const ledger = makeLedger();
   const exchangeCalls = [];
   let observedNonce = null;
-  const authenticateGoogle = async (_request, { expectedNonce } = {}) => {
-    observedNonce = expectedNonce;
-    if (authResult !== true || !nonceMatches || typeof expectedNonce !== "string") return null;
+  const authenticateGoogle = async (_request, options = {}) => {
+    observedNonce = options.expectedNonce;
+    if (authError) throw new Error(authError);
+    if (authResult !== true || !nonceMatches || typeof options.expectedNonce !== "string") return null;
+    if (options.diagnosticEmail !== undefined) {
+      if (options.diagnosticEmail !== diagnosticEmail) return null;
+      return { subject: "google-subject-123", roles: [], diagnostic: true };
+    }
     return { subject: "google-subject-123", roles: ["reviewer"] };
   };
-  const fetchImpl = async (url, init) => {
+  const fetchImpl = fetchOverride || (async (url, init) => {
     exchangeCalls.push({ url, init });
     return new Response(JSON.stringify({ id_token: "signed-google-id-token" }), {
       status: 200, headers: { "content-type": "application/json" }
     });
+  });
+  const env = {
+    OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
+    GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
+    GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
+    GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED: subDiagnosticEnabled ? "true" : "false",
+    OKX_DEMO_ACCESS_REVIEWER_EMAIL: diagnosticEmail
   };
   const handler = createGoogleReviewerOAuthHandler({
-    env: {
-      OKX_DEMO_PREVIEW_ORIGIN: ORIGIN,
-      GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
-      GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET
-    },
+    env,
     executionLedger: ledger,
     authenticateGoogle,
     fetchImpl,
     cryptoProvider: globalThis.crypto,
     clock
   });
-  return { handler, ledger, exchangeCalls, clock, get observedNonce() { return observedNonce; } };
+  return { handler, ledger, exchangeCalls, clock, env, get observedNonce() { return observedNonce; } };
 }
 
 async function startLogin(handler) {
@@ -107,6 +116,102 @@ async function startLogin(handler) {
     transactionCookie: cookieValue(response.headers, "__Host-okx_oauth_tx")
   };
 }
+
+async function startSubDiagnostic(handler) {
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/start", {
+    headers: { "cf-connecting-ip": "192.0.2.10" }
+  }));
+  const location = response.status === 302 ? new URL(response.headers.get("location")) : null;
+  return {
+    response, location,
+    transactionCookie: cookieValue(response.headers, "__Host-okx_sub_diagnostic_tx")
+  };
+}
+
+test("Google sub diagnostic is disabled by default", async () => {
+  const { handler, ledger } = makeHarness();
+  const result = await startSubDiagnostic(handler);
+  assert.equal(result.response.status, 404);
+  assert.equal(ledger.transactions.size, 0);
+});
+
+test("Google sub diagnostic uses PKCE and a separate host-only transaction cookie", async () => {
+  const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true });
+  const { response, location, transactionCookie } = await startSubDiagnostic(handler);
+  assert.equal(response.status, 302);
+  assert.equal(location.origin, "https://accounts.google.com");
+  assert.equal(location.searchParams.get("redirect_uri"), ORIGIN + "/auth/google/callback");
+  assert.equal(location.searchParams.get("scope"), "openid email");
+  assert.equal(location.searchParams.get("code_challenge_method"), "S256");
+  assert.ok(transactionCookie);
+  assert.match(response.headers.get("set-cookie"), /HttpOnly/);
+  assert.match(response.headers.get("set-cookie"), /Secure/);
+  assert.match(response.headers.get("set-cookie"), /SameSite=Lax/);
+  assert.doesNotMatch(response.headers.get("set-cookie"), /__Host-okx_oauth_tx=/);
+  assert.equal(ledger.transactions.size, 1);
+});
+
+test("Google sub diagnostic returns only the verified subject and creates no reviewer session", async () => {
+  const { handler, ledger, exchangeCalls } = makeHarness({ subDiagnosticEnabled: true });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 200);
+  assert.deepEqual(await callback.json(), { sub: "google-subject-123" });
+  assert.equal(callback.headers.get("cache-control"), "no-store, max-age=0");
+  assert.match(callback.headers.get("set-cookie"), /__Host-okx_sub_diagnostic_tx=; Path=\/; Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
+  assert.doesNotMatch(callback.headers.get("set-cookie"), /reviewer_session|reviewer_csrf/);
+  assert.equal(ledger.sessions.size, 0);
+  assert.equal(ledger.transactions.size, 0);
+  assert.equal(exchangeCalls.length, 1);
+});
+
+test("Google sub diagnostic stops if its opt-in flag is disabled before callback", async () => {
+  const { handler, ledger, exchangeCalls, env } = makeHarness({ subDiagnosticEnabled: true });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  env.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED = "false";
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 404);
+  assert.equal(ledger.transactions.size, 0);
+  assert.equal(ledger.sessions.size, 0);
+  assert.equal(exchangeCalls.length, 0);
+});
+
+test("Google sub diagnostic exposes only allowlisted JWKS failure categories", async () => {
+  const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true, authError: "GOOGLE_JWKS_UNAVAILABLE" });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 401);
+  assert.deepEqual(await callback.json(), {
+    error: "GOOGLE_REVIEWER_AUTHENTICATION_REQUIRED",
+    stage: "google_id_token_verification:google_jwks_unavailable"
+  });
+  assert.equal(ledger.sessions.size, 0);
+  assert.equal(ledger.transactions.size, 0);
+});
+
+test("Google sub diagnostic rejects an unverified identity and creates no session", async () =>{
+  const { handler, ledger } = makeHarness({ subDiagnosticEnabled: true, authResult: false });
+  const start = await startSubDiagnostic(handler);
+  const state = start.location.searchParams.get("state");
+  const callback = await handler(new Request(
+    ORIGIN + "/auth/google/callback?code=auth-code&state=" + encodeURIComponent(state),
+    { headers: { cookie: "__Host-okx_sub_diagnostic_tx=" + start.transactionCookie } }
+  ));
+  assert.equal(callback.status, 401);
+  assert.equal(ledger.sessions.size, 0);
+});
 
 test("OAuth start uses fixed origin/callback, PKCE S256 and a host-only transaction cookie", async () => {
   const { handler, ledger } = makeHarness();
@@ -350,4 +455,95 @@ test("unknown paths are not captured by the OAuth handler", async () => {
   const { handler } = makeHarness();
   assert.equal(await handler(new Request(ORIGIN + "/unrelated")), null);
   assert.equal(await handler(new Request(ORIGIN + "/auth/google/start", { method: "POST" })), null);
+});
+
+
+test("Google JWKS diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
+  const { handler } = makeHarness();
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.20" } }));
+  assert.equal(response.status, 404);
+});
+
+test("Google JWKS diagnostic probes the fixed trust URL and returns metadata only", async () => {
+  let observed;
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(JSON.stringify({ keys: [{ kid: "not-returned", kty: "RSA", n: "private-key-material-must-not-leak", e: "AQAB" }] }), {
+      status: 200, headers: { "content-type": "application/json", "cf-cache-status": "HIT", age: "30" }
+    });
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.21" } }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, { reachable: true, status: 200, contentType: "application/json", cfCacheStatus: "HIT", age: "30", bodyReadable: true, bodyBytes: result.bodyBytes, jsonShapeValid: true, keyCount: 1 });
+  assert.equal(typeof result.bodyBytes, "number");
+  assert.equal(JSON.stringify(result).includes("private-key-material"), false);
+  assert.equal(observed.url, "https://www.googleapis.com/oauth2/v3/certs");
+  assert.equal(observed.init.method, "GET");
+  assert.equal(observed.init.redirect, "manual");
+});
+
+test("Google JWKS diagnostic inspects redirects without following or exposing query values", async () => {
+  let observed;
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(null, { status: 302, headers: { location: "https://oauth2.googleapis.com/oauth2/v3/certs?private=value" } });
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.24" } }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, { reachable: false, code: "redirect_observed", status: 302, redirectHost: "oauth2.googleapis.com", redirectPath: "/oauth2/v3/certs" });
+  assert.equal(observed.init.redirect, "manual");
+  assert.equal(JSON.stringify(result).includes("private"), false);
+});
+
+test("Google JWKS diagnostic returns a safe network failure category", async () => {
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => { throw new TypeError("private transport detail"); } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.22" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: false, code: "network_error", reason: "type_error" });
+});
+
+test("Google JWKS diagnostic classifies transport causes without exposing raw error details", async () => {
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => {
+    const error = new TypeError("private transport details");
+    error.cause = { code: "ECONNRESET", message: "must not leak" };
+    throw error;
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/jwks", { headers: { "cf-connecting-ip": "192.0.2.23" } }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, { reachable: false, code: "network_error", reason: "connection_error" });
+  assert.equal(JSON.stringify(result).includes("must not leak"), false);
+});
+
+test("Google connectivity diagnostic is disabled unless the one-time Preview flag is enabled", async () => {
+  const { handler } = makeHarness();
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.10" } }));
+  assert.equal(response.status, 404);
+});
+
+test("Google connectivity diagnostic probes the token endpoint without sending OAuth credentials", async () => {
+  let observed;
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400, headers: { "content-type": "application/json" } });
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.11" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: true, status: 400 });
+  assert.equal(observed.url, "https://oauth2.googleapis.com/token");
+  assert.equal(observed.init.body, "");
+  assert.equal(observed.init.method, "POST");
+});
+
+test("Google connectivity diagnostic returns safe network failure details in a successful diagnostic response", async () => {
+  const { handler } = makeHarness({ subDiagnosticEnabled: true, fetchImpl: async () => {
+    const error = new TypeError("private transport details");
+    error.cause = { code: "ECONNRESET", message: "must not leak" };
+    throw error;
+  } });
+  const response = await handler(new Request(ORIGIN + "/auth/google/sub-diagnostic/connectivity", { headers: { "cf-connecting-ip": "192.0.2.12" } }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { reachable: false, code: "network_econnreset" });
 });

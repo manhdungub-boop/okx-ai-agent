@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   createPkceTransaction,
   createS256Challenge,
-  exchangeGoogleAuthorizationCode
+  exchangeGoogleAuthorizationCode,
+  probeGoogleTokenEndpoint
 } from "../src/google-reviewer-oauth-pkce.js";
 
 const RFC_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -45,13 +46,26 @@ test("Google token exchange posts only to the fixed endpoint with PKCE and bound
   });
   assert.equal(observed.url, "https://oauth2.googleapis.com/token");
   assert.equal(observed.init.method, "POST");
-  assert.equal(observed.init.redirect, "error");
+  assert.equal(observed.init.redirect, "manual");
   assert.equal(observed.init.headers["content-type"], "application/x-www-form-urlencoded");
   const body = new URLSearchParams(observed.init.body);
   assert.equal(body.get("code"), "authorization-code");
   assert.equal(body.get("code_verifier"), "v".repeat(43));
   assert.equal(body.get("client_secret"), "preview-client-secret");
   assert.equal(result.id_token, "signed-id-token");
+});
+
+test("Google token exchange refuses HTTP redirects without following them", async () => {
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret",
+    fetchImpl: async () => new Response(null, { status: 302, headers: { location: "https://untrusted.example.test/" } })
+  }), error => {
+    assert.equal(error.message, "GOOGLE_TOKEN_EXCHANGE_FAILED");
+    assert.equal(error.diagnosticCode, "http_status_302");
+    return true;
+  });
 });
 
 test("Google token exchange rejects non-success status and non-JSON content type", async () => {
@@ -147,7 +161,7 @@ test("Google token exchange rejects redirects, timeouts and network errors with 
       throw new TypeError("redirect blocked with secret response");
     }
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED");
-  assert.equal(observedRedirect, "error");
+  assert.equal(observedRedirect, "manual");
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, timeoutMs: 1,
     fetchImpl: async (_url, init) => new Promise((resolve, reject) => {
@@ -157,4 +171,58 @@ test("Google token exchange rejects redirects, timeouts and network errors with 
   await assert.rejects(() => exchangeGoogleAuthorizationCode({
     ...base, fetchImpl: async () => { throw new Error("secret network detail"); }
   }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED");
+});
+
+test("Google token exchange keeps public errors generic while attaching safe network and provider diagnostics", async () => {
+  const base = {
+    code: "code", verifier: "v".repeat(43),
+    redirectUri: "https://preview.example.test/auth/google/callback",
+    clientId: "client", clientSecret: "secret"
+  };
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => { throw new TypeError("network failure containing secret"); }
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "network_type_error");
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => { throw new TypeError("fetch failed"); }
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "network_fetch_failed");
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => new Response(JSON.stringify({ error: "invalid_client" }), {
+      status: 401, headers: { "content-type": "application/json" }
+    })
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_INVALID_CLIENT" && error.diagnosticCode === "provider_invalid_client");
+  await assert.rejects(() => exchangeGoogleAuthorizationCode({
+    ...base, fetchImpl: async () => new Response("denied", { status: 503, headers: { "content-type": "text/plain" } })
+  }), error => error.message === "GOOGLE_TOKEN_EXCHANGE_FAILED" && error.diagnosticCode === "http_status_503");
+});
+
+
+test("Google token endpoint probe confirms network reachability using an empty credential-free POST", async () => {
+  let observed;
+  const result = await probeGoogleTokenEndpoint({ fetchImpl: async (url, init) => {
+    observed = { url, init };
+    return new Response(JSON.stringify({ error: "invalid_request" }), { status: 400, headers: { "content-type": "application/json" } });
+  } });
+  assert.deepEqual(result, { reachable: true, status: 400 });
+  assert.equal(observed.url, "https://oauth2.googleapis.com/token");
+  assert.equal(observed.init.method, "POST");
+  assert.equal(observed.init.body, "");
+  assert.equal(observed.init.redirect, "manual");
+});
+
+test("Google token endpoint probe returns only an allowlisted network error category", async () => {
+  const result = await probeGoogleTokenEndpoint({ fetchImpl: async () => {
+    const error = new TypeError("private transport details");
+    error.cause = { code: "ECONNRESET", message: "do not expose" };
+    throw error;
+  } });
+  assert.deepEqual(result, { reachable: false, code: "network_econnreset" });
+});
+
+test("Google token endpoint probe classifies a safe DNS cause without exposing provider error text", async () => {
+  const result = await probeGoogleTokenEndpoint({ fetchImpl: async () => {
+    const error = new TypeError("fetch failed");
+    error.cause = new Error("getaddrinfo ENOTFOUND oauth2.googleapis.com");
+    throw error;
+  } });
+  assert.deepEqual(result, { reachable: false, code: "network_enotfound" });
 });

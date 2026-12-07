@@ -1,4 +1,4 @@
-name: OKX Preview Wrangler Dry Run
+name: OKX Isolated Preview Wrangler Dry Run
 
 on:
   workflow_dispatch:
@@ -25,7 +25,41 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Validate Worker bundle and SQLite Durable Object migrations
+      - name: Verify Cloudflare token read access to confirmed Preview account
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_API_TOKEN_MISSING"; exit 1; }
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/cf-worker-settings.json" --write-out '%{http_code}' \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            --header "Content-Type: application/json" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/okx-ai-agent-preview/settings")"
+          test "$status" = "200" || { echo "CF_TARGET_ACCOUNT_TOKEN_READ_FAILED_$status"; exit 1; }
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const data = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/cf-worker-settings.json", "utf8"));
+            if (data.success !== true || !Array.isArray(data.result?.bindings)) throw new Error("CF_TARGET_WORKER_SETTINGS_INVALID");
+            const names = new Set(data.result.bindings.map(binding => binding.name));
+            for (const name of ["OKX_DEMO_EXECUTION_ENABLED", "OKX_DEMO_ORDER_WRITES_ENABLED", "OKX_DEMO_API_KEY", "GOOGLE_OAUTH_CLIENT_ID"]) {
+              if (!names.has(name)) throw new Error("CF_TARGET_REQUIRED_BINDING_MISSING_" + name);
+            }
+            console.log("CF_TARGET_ACCOUNT_TOKEN_READ_OK");
+          '
+      - name: Assert isolated Preview account and inert flags
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const config = JSON.parse(fs.readFileSync("wrangler.isolated-preview.jsonc", "utf8"));
+            if (config.name !== "okx-ai-agent-preview") throw new Error("PREVIEW_WORKER_NAME_MISMATCH");
+            if (config.account_id !== "859ef7c124fc1dd9bdd0e38d70ee10c9") throw new Error("PREVIEW_ACCOUNT_SCOPE_MISMATCH");
+            if (config.vars?.OKX_DEMO_MODE !== "demo") throw new Error("PREVIEW_DEMO_MODE_REQUIRED");
+            if (config.vars?.OKX_DEMO_EXECUTION_ENABLED !== "false" || config.vars?.OKX_DEMO_ORDER_WRITES_ENABLED !== "false") throw new Error("PREVIEW_EXECUTION_MUST_REMAIN_DISABLED");
+            if (config.vars?.GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED !== "false") throw new Error("GOOGLE_SUB_DIAGNOSTIC_MUST_REMAIN_DISABLED");
+            if ((config.triggers?.crons ?? []).length !== 0) throw new Error("PREVIEW_CRON_MUST_REMAIN_DISABLED");
+          '
+      - name: Validate isolated Worker bundle and SQLite Durable Object migrations
         env:
           WRANGLER_SEND_METRICS: "false"
-        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.jsonc
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.isolated-preview.jsonc

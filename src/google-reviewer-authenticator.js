@@ -1,3 +1,6 @@
+// [enable-sub-diagnostic] Preview-only validation marker; no production behavior.
+// isolated Preview validation trigger
+// [preview-smoke] OAuth-only runtime validation trigger; no auth bypass or trading behavior.
 const MAX_TOKEN_CHARS = 16384;
 const MAX_JWKS_BYTES = 65536;
 export const GOOGLE_OIDC_ISSUER = "https://accounts.google.com";
@@ -59,9 +62,14 @@ export function createGoogleReviewerAuthenticator({
   let cachedUntil = 0;
   async function getJwks(now) {
     if (cachedJwks && now < cachedUntil) return cachedJwks;
-    const response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
-      method: "GET", redirect: "error", headers: { accept: "application/json" }
-    });
+    let response;
+    try {
+      response = await fetchImpl(GOOGLE_OIDC_JWKS_URI, {
+        method: "GET", redirect: "manual", headers: { accept: "application/json" }
+      });
+    } catch {
+      fail("GOOGLE_JWKS_UNAVAILABLE");
+    }
     if (!response || response.status !== 200 || response.ok !== true) fail("GOOGLE_JWKS_UNAVAILABLE");
     const contentType = response.headers?.get?.("content-type") ?? "";
     if (!/^application\/(?:[a-z0-9.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) fail("GOOGLE_JWKS_CONTENT_TYPE_INVALID");
@@ -74,7 +82,7 @@ export function createGoogleReviewerAuthenticator({
     return cachedJwks;
   }
 
-  return async function authenticateGoogleReviewer(request, { expectedNonce } = {}) {
+  return async function authenticateGoogleReviewer(request, { expectedNonce, diagnosticEmail } = {}) {
     // OAuth callback callers must pass the nonce stored in the server-side, single-use transaction.
     // Existing non-browser internal token-verification callers may omit this context.
     if (expectedNonce !== undefined &&
@@ -126,14 +134,26 @@ export function createGoogleReviewerAuthenticator({
       ? !Array.isArray(aud)
       : claims.azp === clientId;
     const tolerance = clockToleranceSeconds;
+    const diagnosticRequested = diagnosticEmail !== undefined;
+    const normalizedDiagnosticEmail = typeof diagnosticEmail === "string"
+      ? diagnosticEmail.trim().toLowerCase() : "";
+    const diagnosticEmailValid = normalizedDiagnosticEmail.length <= 254 &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedDiagnosticEmail);
+    const validSubject = typeof claims.sub === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(claims.sub);
     if (claims.iss !== GOOGLE_OIDC_ISSUER || !audienceMatches || !authorizedPartyMatches ||
-        typeof claims.sub !== "string" || !subjectSet.has(claims.sub) ||
+        !validSubject || (!diagnosticRequested && !subjectSet.has(claims.sub)) ||
+        (diagnosticRequested && (!diagnosticEmailValid || claims.email_verified !== true ||
+          typeof claims.email !== "string" || claims.email.trim().toLowerCase() !== normalizedDiagnosticEmail)) ||
         !Number.isFinite(claims.exp) || claims.exp <= now - tolerance ||
         !Number.isFinite(claims.iat) || claims.iat > now + tolerance ||
         claims.exp <= claims.iat ||
         (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now + tolerance)) ||
         (expectedNonce !== undefined && claims.nonce !== expectedNonce)) return null;
 
+    if (diagnosticRequested) {
+      // Diagnostic identity is never a reviewer principal and must not create a session.
+      return Object.freeze({ subject: claims.sub, roles: Object.freeze([]), diagnostic: true });
+    }
     return Object.freeze({ subject: claims.sub, roles: Object.freeze(["reviewer"]) });
   };
 }

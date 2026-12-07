@@ -43,6 +43,25 @@ test("Preview execution runtime refuses incomplete credentials and reviewer conf
 });
 
 
+test("OAuth-only runtime returns authenticated true only for a valid reviewer session",async()=>{
+ const ledger=makeExecutionLedgerStub();
+ const expires=Date.now()+60_000;
+ ledger.resolveReviewerSession=async()=>({subject:"private-reviewer-subject",absoluteExpiresAt:expires,idleExpiresAt:expires});
+ ledger.touchReviewerSession=async()=>({subject:"private-reviewer-subject",absoluteExpiresAt:expires,idleExpiresAt:expires});
+ const env={OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"false",OKX_DEMO_ORDER_WRITES_ENABLED:"false",OKX_DEMO_OAUTH_SCOPE_ID:"preview-google-reviewer-oauth",GOOGLE_REVIEWER_SUBJECTS:"preview-reviewer",OKX_DEMO_EXECUTION_LEDGER:{idFromName(name){return name;},get(){return ledger;}}};
+ const handle=await createOkxDemoExecutionRuntime({env,fetchImpl:async()=>{throw new Error("NETWORK_SHOULD_NOT_RUN");},cryptoProvider:globalThis.crypto});
+ const response=await handle(new Request("https://preview.example.test/auth/session",{headers:{cookie:`__Host-okx_reviewer_session=${"A".repeat(43)}`}}));
+ assert.equal(response.status,200); assert.deepEqual(await response.json(),{authenticated:true});
+});
+
+test("OAuth-only runtime returns authenticated false when reviewer session is absent",async()=>{
+ const ledger=makeExecutionLedgerStub();
+ const env={OKX_DEMO_MODE:"demo",OKX_DEMO_EXECUTION_ENABLED:"false",OKX_DEMO_ORDER_WRITES_ENABLED:"false",OKX_DEMO_OAUTH_SCOPE_ID:"preview-google-reviewer-oauth",GOOGLE_REVIEWER_SUBJECTS:"preview-reviewer",OKX_DEMO_EXECUTION_LEDGER:{idFromName(name){return name;},get(){return ledger;}}};
+ const handle=await createOkxDemoExecutionRuntime({env,fetchImpl:async()=>{throw new Error("NETWORK_SHOULD_NOT_RUN");},cryptoProvider:globalThis.crypto});
+ const response=await handle(new Request("https://preview.example.test/auth/session"));
+ assert.equal(response.status,200); assert.deepEqual(await response.json(),{authenticated:false});
+});
+
 function makeExecutionLedgerStub() {
  return {
   async createOAuthTransaction(){return true;},

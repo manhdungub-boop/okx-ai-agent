@@ -78,11 +78,69 @@ export async function runOkxDemoSnapshotCron(env, clock = () => Date.now()) {
   }
 }
 
+const PREVIEW_LANDING_PAGE = `<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>OKX AI Agent â Preview</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101827; color: #e5edf7; }
+    main { width: min(92vw, 36rem); box-sizing: border-box; padding: 2rem; border: 1px solid #34445b; border-radius: 1rem; background: #172438; }
+    h1 { margin-top: 0; font-size: 1.7rem; }
+    p { line-height: 1.6; color: #bdcadd; }
+    a { display: inline-block; margin-top: .75rem; padding: .8rem 1rem; border-radius: .6rem; background: #7dd3fc; color: #082f49; font-weight: 700; text-decoration: none; }
+    small { display: block; margin-top: 1.25rem; color: #93a4bb; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>OKX AI Agent â Preview</h1>
+    <p>ÄÃ¢y lÃ  mÃ´i trÆ°á»ng kiá»m thá»­ riÃªng. ÄÄng nháº­p Google Äá» tiáº¿p tá»¥c kiá»m tra xÃ¡c thá»±c.</p>
+    <p id="auth-status" role="status" aria-live="polite">Đang kiểm tra trạng thái đăng nhập…</p>
+    <a id="google-login" href="/auth/google/start">ÄÄng nháº­p báº±ng Google</a>
+    <small>Cháº¿ Äá» Demo Â· Chá» Äá»c Â· KhÃ´ng gá»­i lá»nh giao dá»ch Â· KhÃ´ng pháº£i Production</small>
+  </main>
+  <script>
+    (async () => {
+      const status = document.getElementById("auth-status");
+      const login = document.getElementById("google-login");
+      try {
+        const response = await fetch("/auth/session", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+        if (!response.ok) throw new Error("SESSION_STATUS_UNAVAILABLE");
+        const result = await response.json();
+        if (result.authenticated === true) { status.textContent = "Đã đăng nhập Google"; login.hidden = true; }
+        else { status.textContent = "Chưa đăng nhập Google"; }
+      } catch { status.textContent = "Chưa xác minh được trạng thái đăng nhập. Vui lòng tải lại trang."; }
+    })();
+  </script>
+</body>
+</html>`;
+
+/** Isolated Preview Worker: root is a static landing page; trading APIs remain fail-closed. */
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname === "/" && request.method === "GET") {
+      return new Response(PREVIEW_LANDING_PAGE, {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store, max-age=0",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        }
+      });
+    }
     const oauthRoute =
+      (url.pathname === "/auth/session" && request.method === "GET") ||
       (url.pathname === "/auth/google/start" && request.method === "GET") ||
+      (url.pathname === "/auth/google/sub-diagnostic/start" && request.method === "GET") ||
+      (url.pathname === "/auth/google/sub-diagnostic/connectivity" && request.method === "GET") ||
+      (url.pathname === "/auth/google/sub-diagnostic/jwks" && request.method === "GET") ||
       (url.pathname === "/auth/google/callback" && request.method === "GET") ||
       (url.pathname === "/auth/logout" && request.method === "POST");
     if (env?.OKX_DEMO_EXECUTION_ENABLED !== "true" && !oauthRoute) {
