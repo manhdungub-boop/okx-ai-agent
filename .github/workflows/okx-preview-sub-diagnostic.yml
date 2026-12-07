@@ -24,13 +24,29 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Verify deployment credential presence without printing values
+      - name: Verify deployment and OKX Demo credential presence without printing values
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
         run: |
           set +x
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "PREVIEW_DEPLOY_TOKEN_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_API_KEY" || { echo "OKX_DEMO_API_KEY_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_SECRET_KEY" || { echo "OKX_DEMO_SECRET_KEY_MISSING"; exit 1; }
+          test -n "$OKX_DEMO_PASSPHRASE" || { echo "OKX_DEMO_PASSPHRASE_MISSING"; exit 1; }
+      - name: Validate OKX Demo credentials with read-only account-config request
+        shell: bash
+        env:
+          OKX_DEMO_READONLY_SMOKE: "1"
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+        run: |
+          set +x
+          node scripts/okx-demo-readonly-smoke.mjs
       - name: Assert diagnostic is isolated and trading remains disabled
         shell: bash
         env:
@@ -54,6 +70,21 @@ jobs:
         run: |
           set +x
           npx --yes wrangler@4 deploy --config wrangler.isolated-preview-diagnostic.jsonc
+      - name: Bind OKX Demo API credentials to isolated Preview Worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_SECRET_KEY: ${{ secrets.OKX_DEMO_SECRET_KEY }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          printf '%s' "$OKX_DEMO_API_KEY" | npx --yes wrangler@4 secret put OKX_DEMO_API_KEY --config wrangler.isolated-preview-diagnostic.jsonc
+          printf '%s' "$OKX_DEMO_SECRET_KEY" | npx --yes wrangler@4 secret put OKX_DEMO_SECRET_KEY --config wrangler.isolated-preview-diagnostic.jsonc
+          printf '%s' "$OKX_DEMO_PASSPHRASE" | npx --yes wrangler@4 secret put OKX_DEMO_PASSPHRASE --config wrangler.isolated-preview-diagnostic.jsonc
       - name: Verify diagnostic start is available but trading remains closed
         shell: bash
         run: |
