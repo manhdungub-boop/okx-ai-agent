@@ -52,7 +52,7 @@ export async function probeGoogleTokenEndpoint({ fetchImpl = globalThis.fetch, t
   let timer;
   try {
     const request = fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
-      method: "POST", redirect: "error", cache: "no-store",
+      method: "POST", redirect: "manual", cache: "no-store",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: "", signal: controller.signal
     });
@@ -219,7 +219,7 @@ export async function exchangeGoogleAuthorizationCode({
       try {
         response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
           method: "POST",
-          redirect: "error",
+          redirect: "manual",
           cache: "no-store",
           headers: { "content-type": "application/x-www-form-urlencoded" },
           body,
@@ -232,6 +232,10 @@ export async function exchangeGoogleAuthorizationCode({
           typeof response.headers?.get !== "function") {
         cancelQuietly(response?.body);
         fail("GOOGLE_TOKEN_EXCHANGE_FAILED");
+      }
+      if (response.status >= 300 && response.status < 400) {
+        cancelQuietly(response.body);
+        failWithDiagnostic("GOOGLE_TOKEN_EXCHANGE_FAILED", `http_status_${response.status}`);
       }
       const contentType = response.headers.get("content-type") || "";
       if (response.status !== 200) {
