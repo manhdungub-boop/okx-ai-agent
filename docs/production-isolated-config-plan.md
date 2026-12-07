@@ -28,10 +28,10 @@ The Production Worker must have a unique name, unique Durable Object namespaces,
 
 Before any Demo order-write test:
 1. Verify the Demo API host and Demo account identity using non-mutating authenticated requests.
-2. Verify that the credential is dedicated to the OKX Demo environment, has only the permissions needed for the test, and has no withdrawal or transfer permission.
+2. Verify that the credential is dedicated to the OKX Demo environment, has only the permissions needed for the test, and has no withdrawal or transfer permission. The existing Demo key was previously reported as Read + Trade with no Withdraw/Transfer; keep it confined to Demo and never copy it to Production. Read-only keys are suitable for snapshot tests but cannot validate order submission.
 3. Keep the order-write flags false until the exact test, symbol, side, order type, size cap, price bounds, and cleanup plan are reviewed and explicitly approved.
 4. Use a separate Demo-only approval gate and an idempotency key. Enforce symbol allowlisting, maximum notional, stale-price rejection, duplicate-submit protection, and a kill switch.
-5. Test order submit, query/reconciliation, cancel, and final state only on Demo. Record evidence without logging credentials or sensitive account data.
+5. The current execution HTTP handler exposes propose/approve/reject/submit/reconcile and explicitly has no cancel route. Implement and review a separately authenticated, same-origin Demo-only cancel operation before claiming full lifecycle coverage. Then test submit, query/reconciliation, cancel, and final state only on Demo. Record evidence without logging credentials or sensitive account data.
 6. Revert both Demo write flags to false after the test and verify the final state with read-only checks.
 
 A successful read-only smoke test proves connectivity and account reads only; it does not prove order execution, reconciliation, risk controls, or profitability.
