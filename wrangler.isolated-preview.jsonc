@@ -8,13 +8,29 @@
   "preview_urls": false,
   "durable_objects": {
     "bindings": [
-      {"name": "OKX_DEMO_LEDGER", "class_name": "OkxDemoSnapshotLedger"},
-      {"name": "OKX_DEMO_EXECUTION_LEDGER", "class_name": "OkxDemoExecutionLedger"}
+      {
+        "name": "OKX_DEMO_LEDGER",
+        "class_name": "OkxDemoSnapshotLedger"
+      },
+      {
+        "name": "OKX_DEMO_EXECUTION_LEDGER",
+        "class_name": "OkxDemoExecutionLedger"
+      }
     ]
   },
   "migrations": [
-    {"tag": "v1", "new_sqlite_classes": ["OkxDemoSnapshotLedger"]},
-    {"tag": "v2", "new_sqlite_classes": ["OkxDemoExecutionLedger"]}
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "OkxDemoSnapshotLedger"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "OkxDemoExecutionLedger"
+      ]
+    }
   ],
   "vars": {
     "OKX_DEMO_MODE": "demo",
@@ -22,11 +38,10 @@
     "OKX_DEMO_ORDER_WRITES_ENABLED": "false",
     "OKX_DEMO_EXECUTION_SCOPE_ID": "okx-demo-preview-v1",
     "OKX_DEMO_OAUTH_SCOPE_ID": "okx-demo-preview-oauth-v1",
-    "GOOGLE_REVIEWER_SUBJECTS": "113179886917161122091",
-    "OKX_DEMO_ACCESS_REVIEWER_SUBJECT": "113179886917161122091",
-    "OKX_DEMO_ACCESS_REVIEWER_EMAIL": "manhdungub@gmail.com",
     "GOOGLE_REVIEWER_SUB_DIAGNOSTIC_ENABLED": "false",
     "OKX_DEMO_PREVIEW_ORIGIN": "https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev"
   },
-  "triggers": {"crons": []}
+  "triggers": {
+    "crons": []
+  }
 }
