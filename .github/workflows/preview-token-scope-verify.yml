@@ -21,7 +21,7 @@ jobs:
       - name: Verify Cloudflare token status without exposing it
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
         run: |
           set +x
           set -euo pipefail
@@ -37,7 +37,7 @@ jobs:
       - name: Verify token can read only the dedicated Preview account
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_OKX_859 }}
           CLOUDFLARE_ACCOUNT_ID: "859ef7c124fc1dd9bdd0e38d70ee10c9"
         run: |
           set +x
