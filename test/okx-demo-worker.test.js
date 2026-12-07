@@ -130,6 +130,15 @@ test("Worker exposes no public HTTP API", async () => {
   assert.equal(await response.text(), "Not Found");
 });
 
+test("Worker admits the opt-in Google sub diagnostic route while execution remains disabled", async () => {
+  const response = await worker.fetch(
+    new Request("https://preview.invalid/auth/google/sub-diagnostic/start"),
+    { OKX_DEMO_EXECUTION_ENABLED: "false" }
+  );
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "DEMO_EXECUTION_UNAVAILABLE" });
+});
+
 test("Worker keeps execution HTTP closed without the explicit Preview flag",async()=>{
  const response=await worker.fetch(new Request("https://preview.invalid/api/demo/execution/health"),{OKX_DEMO_EXECUTION_ENABLED:"false"});
  assert.equal(response.status,404);
