@@ -411,6 +411,18 @@ class IndicatorTests(unittest.TestCase):
         ticker = {"last":"60000","volCcy24h":"5000000"}
         self.assertTrue(is_eligible_crypto_spot(item,ticker,1000000))
 
+    def test_universe_rejects_boolean_market_price_and_volume(self):
+        from agent import is_eligible_crypto_spot
+        item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"1","instId":"BTC-USDT"}
+        valid_volume = {"volCcy24h":"5000000"}
+        for bad_price in (True, False):
+            with self.subTest(last=bad_price):
+                self.assertFalse(is_eligible_crypto_spot(item, {**valid_volume, "last": bad_price}, 1000000))
+        valid_price = {"last":"60000"}
+        for bad_volume in (True, False):
+            with self.subTest(volume=bad_volume):
+                self.assertFalse(is_eligible_crypto_spot(item, {**valid_price, "volCcy24h": bad_volume}, 1000000))
+
     def test_universe_rejects_unknown_category(self):
         from agent import is_eligible_crypto_spot
         item = {"state":"live","quoteCcy":"USDT","baseCcy":"BTC","instCategory":"","instId":"BTC-USDT"}
