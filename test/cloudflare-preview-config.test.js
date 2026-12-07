@@ -6,7 +6,7 @@ const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.met
 
 test("Cloudflare config targets the isolated Demo Preview entry point behind Access", () => {
   assert.equal(config.name, "okx-ai-agent-preview");
-  assert.equal(config.account_id, "92cf091bbac8b4879ec65feb30b4715b");
+  assert.equal(config.account_id, "859ef7c124fc1dd9bdd0e38d70ee10c9");
   assert.equal(config.main, "src/okx-demo-worker-cloudflare.js");
   assert.equal(config.workers_dev, true);
   assert.equal(config.preview_urls, false);
@@ -40,10 +40,10 @@ const isolatedConfig = JSON.parse(await readFile(new URL("../wrangler.isolated-p
 
 test("isolated OKX Preview config targets only the dedicated account and its workers.dev origin", () => {
   assert.equal(isolatedConfig.name, "okx-ai-agent-preview");
-  assert.equal(isolatedConfig.account_id, "92cf091bbac8b4879ec65feb30b4715b");
+  assert.equal(isolatedConfig.account_id, "859ef7c124fc1dd9bdd0e38d70ee10c9");
   assert.equal(isolatedConfig.vars?.GOOGLE_REVIEWER_SUBJECTS, "113179886917161122091");
   assert.equal(isolatedConfig.vars?.OKX_DEMO_ACCESS_REVIEWER_SUBJECT, "113179886917161122091");
-  assert.equal(isolatedConfig.vars?.OKX_DEMO_PREVIEW_ORIGIN, "https://okx-ai-agent-preview.manhdungub.workers.dev");
+  assert.equal(isolatedConfig.vars?.OKX_DEMO_PREVIEW_ORIGIN, "https://okx-ai-agent-preview.okx-ai-agent-preview.workers.dev");
   assert.equal(isolatedConfig.workers_dev, true);
   assert.equal(isolatedConfig.preview_urls, false);
 });
