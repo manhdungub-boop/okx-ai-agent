@@ -71,6 +71,18 @@ class IndicatorTests(unittest.TestCase):
     def test_analyze_history_guard(self):
         self.assertIsNone(analyze("BTC-USDT", [candle(100.0)] * 30))
 
+    def test_risk_summary_handles_fail_closed_state_without_equity_marks(self):
+        from agent import format_paper_risk_summary
+        summary = format_paper_risk_summary({
+            "entries_allowed": False,
+            "halt_reason": "MISSING_POSITION_MARK",
+        })
+        self.assertIn("equity=unavailable", summary)
+        self.assertIn("daily=unavailable", summary)
+        self.assertIn("peak_DD=unavailable", summary)
+        self.assertIn("new_entries_allowed=False", summary)
+        self.assertIn("MISSING_POSITION_MARK", summary)
+
     def test_scan_does_not_count_market_with_unusable_candle_history(self):
         from agent import run_once
         with TemporaryDirectory() as directory:
