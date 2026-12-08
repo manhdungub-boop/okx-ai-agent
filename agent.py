@@ -12,6 +12,23 @@ from paper_risk import update_paper_risk_state
 
 BASE_URL = "https://www.okx.com"
 
+def format_paper_risk_summary(risk_state: dict[str, Any]) -> str:
+    """Format risk telemetry without weakening fail-closed state semantics."""
+    def number_field(key: str, digits: int, suffix: str = "") -> str:
+        value = risk_state.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return "unavailable"
+        return f"{value:.{digits}f}{suffix}"
+
+    return (
+        f"Paper risk: equity={number_field('last_equity', 4, ' USDT')} | "
+        f"daily={number_field('daily_pnl_pct', 2, '%')} | "
+        f"peak_DD={number_field('peak_drawdown_pct', 2, '%')} | "
+        f"new_entries_allowed={bool(risk_state.get('entries_allowed', False))} | "
+        f"reason={risk_state.get('halt_reason') or 'none'}"
+    )
+
+
 class MarketDataError(RuntimeError):
     pass
 
@@ -383,13 +400,7 @@ def run_once() -> int:
         max_drawdown_pct=float(os.getenv("PAPER_MAX_DRAWDOWN_PCT", "10")),
         estimated_exit_cost_rate=estimated_exit_cost_rate,
     )
-    print(
-        f"Paper risk: equity={risk_state['last_equity']:.4f} USDT | "
-        f"daily={risk_state['daily_pnl_pct']:.2f}% | "
-        f"peak_DD={risk_state['peak_drawdown_pct']:.2f}% | "
-        f"new_entries_allowed={risk_state['entries_allowed']} | "
-        f"reason={risk_state['halt_reason']}"
-    )
+    print(format_paper_risk_summary(risk_state))
     alerts = []
     completed_markets = 0
     failed_markets = 0
